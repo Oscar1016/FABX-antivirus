@@ -15,14 +15,20 @@ namespace Fabx.Core.Identity
     /// </summary>
     public static class FileSignature
     {
+        /// <summary>Never throws: anything that cannot be checked counts as unsigned (untrusted).</summary>
         public static SignatureInfo Check(string path)
         {
-            if (!File.Exists(path)) return SignatureInfo.Unsigned;
-
-            var embedded = VerifyEmbedded(path);
-            if (embedded is not null) return embedded;
-
-            return VerifyCatalog(path, "SHA256") ?? VerifyCatalog(path, "SHA1") ?? SignatureInfo.Unsigned;
+            try
+            {
+                if (!File.Exists(path)) return SignatureInfo.Unsigned;
+                var embedded = VerifyEmbedded(path);
+                if (embedded is not null) return embedded;
+                return VerifyCatalog(path, "SHA256") ?? VerifyCatalog(path, "SHA1") ?? SignatureInfo.Unsigned;
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                return SignatureInfo.Unsigned;
+            }
         }
 
         // Returns null when the file has no embedded signature (so the catalog should be tried).

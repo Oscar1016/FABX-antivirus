@@ -38,6 +38,37 @@ namespace Fabx.Core.Tests
             Assert.Null(ProcessIdentity.Capture(pid));
         }
 
+        [Fact] // review: PID reuse — a process that started after the event is not the one we are looking for
+        public void Capture_rejects_a_process_started_after_the_event()
+        {
+            var eventTime = DateTime.UtcNow.AddSeconds(-5);
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Assert.Null(ProcessIdentity.Capture(p.Id, notStartedAfterUtc: eventTime));
+                Assert.NotNull(ProcessIdentity.Capture(p.Id, notStartedAfterUtc: DateTime.UtcNow.AddSeconds(5)));
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact] // review: an attacker-chosen image path (alternate data stream etc.) must not make identification throw
+        public void Hashing_and_signature_check_of_odd_paths_never_throw()
+        {
+            var f = TempFiles.NewFile("a.txt");
+            var oddPaths = new[]
+            {
+                f + ":evil.exe",
+                @"\\?\GLOBALROOT\Device\Nope\x.exe",
+                @"C:\con\x",
+                "bad\0path",
+            };
+            foreach (var odd in oddPaths)
+            {
+                Assert.NotNull(ProcessIdentity.Sha256Of(odd));
+                Assert.NotNull(FileSignature.Check(odd));
+            }
+        }
+
         private static string Sha256Of(string path)
         {
             using var sha = SHA256.Create();

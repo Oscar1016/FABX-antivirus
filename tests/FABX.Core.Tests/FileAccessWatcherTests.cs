@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Fabx.Core.Tests
 {
+    [Collection(AuditPolicyCollection.Name)]
     public class FileAccessWatcherTests
     {
         [Fact, Trait("Category", "RequiresAdmin")]

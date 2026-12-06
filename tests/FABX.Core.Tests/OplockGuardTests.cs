@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -61,6 +62,86 @@ namespace Fabx.Core.Tests
             g.Arm();
             File.Delete(f);
             Assert.True(SpinWait.SpinUntil(() => !g.IsArmed, 1500));
+        }
+
+        [Fact] // review: hold limit must not depend on what the decision does after cancellation
+        public void Hold_ends_at_timeout_even_if_a_cancellation_callback_blocks()
+        {
+            var f = TempFiles.NewFile("cebo.txt");
+            using var g = new OplockGuard(f, TimeSpan.FromMilliseconds(300), (_, ct) =>
+            {
+                ct.Register(() => Thread.Sleep(3000));
+                return new TaskCompletionSource<bool>().Task;
+            });
+            g.Arm();
+            using var p = TestHelper.Start("open", f, TempFiles.NewPath());
+            Assert.True(p.WaitForExit(1500), "reader held past the timeout");
+        }
+
+        [Fact] // review: a reader that denied sharing must not leave the guard disarmed for good
+        public async Task Rearms_after_a_reader_that_denied_sharing()
+        {
+            var f = TempFiles.NewFile("cebo.txt");
+            using var g = new OplockGuard(f, TimeSpan.FromMilliseconds(300), (_, _) => Task.CompletedTask);
+            g.Arm();
+            var reader = Task.Run(() =>
+            {
+                using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None);
+                Thread.Sleep(300);
+            });
+            Assert.Same(reader, await Task.WhenAny(reader, Task.Delay(3000)));
+            Assert.True(SpinWait.SpinUntil(() => g.IsArmed, 3000), "guard never re-armed");
+        }
+
+        [Fact] // review: arming must not block for long on someone else's oplock (a holder that never acknowledges)
+        public void Arm_is_bounded_when_another_oplock_holder_never_acknowledges()
+        {
+            var f = TempFiles.NewFile("cebo.txt");
+            using var a = new OplockGuard(f, TimeSpan.FromSeconds(10), (_, _) => new TaskCompletionSource<bool>().Task);
+            a.Arm();
+            Assert.True(a.IsArmed);
+            using var b = new OplockGuard(f, TimeSpan.FromMilliseconds(300), (_, _) => Task.CompletedTask);
+            var sw = Stopwatch.StartNew();
+            b.Arm();
+            Assert.True(sw.ElapsedMilliseconds < 1800, $"Arm blocked {sw.ElapsedMilliseconds} ms");
+            Assert.False(b.IsArmed);
+            var disposeTime = Stopwatch.StartNew();
+            b.Dispose();
+            Assert.True(disposeTime.ElapsedMilliseconds < 500, "Dispose waited on the blocked request");
+        }
+
+        [Fact]
+        public void State_reports_gone_for_a_missing_file()
+        {
+            using var g = new OplockGuard(TempFiles.NewPath("missing.txt"), TimeSpan.FromMilliseconds(300), (_, _) => Task.CompletedTask);
+            g.Arm();
+            Assert.Equal(OplockGuardState.Gone, g.State);
+        }
+
+        [Fact] // review: disposing an armed guard must leave no I/O pointing at freed memory
+        public void Dispose_while_armed_repeatedly_is_safe()
+        {
+            var f = TempFiles.NewFile("cebo.txt");
+            for (var i = 0; i < 300; i++)
+            {
+                using var g = new OplockGuard(f, TimeSpan.FromMilliseconds(300), (_, _) => Task.CompletedTask);
+                g.Arm();
+            }
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            for (var i = 0; i < 50; i++) File.ReadAllBytes(f);
+            using var last = new OplockGuard(f, TimeSpan.FromMilliseconds(300), (_, _) => Task.CompletedTask);
+            last.Arm();
+            Assert.True(last.IsArmed);
+        }
+
+        [Fact]
+        public void Rejects_invalid_hold_timeout()
+        {
+            var f = TempFiles.NewFile("cebo.txt");
+            Assert.Throws<ArgumentOutOfRangeException>(() => new OplockGuard(f, TimeSpan.Zero, (_, _) => Task.CompletedTask));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new OplockGuard(f, Timeout.InfiniteTimeSpan, (_, _) => Task.CompletedTask));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new OplockGuard(f, TimeSpan.FromMinutes(5), (_, _) => Task.CompletedTask));
         }
 
         private static (DateTime Before, DateTime After) ReadOpenTimes(string resultFile)

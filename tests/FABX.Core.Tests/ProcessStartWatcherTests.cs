@@ -14,7 +14,7 @@ namespace Fabx.Core.Tests
         {
             Elevation.RequireAdmin();
             var got = new BlockingCollection<ProcessStartEvent>();
-            using var w = new ProcessStartWatcher();
+            using var w = new ProcessStartWatcher("FABX-Test-" + Guid.NewGuid().ToString("N"));
             w.ProcessStarted += got.Add;
             w.Start();
             Thread.Sleep(500); // session ready

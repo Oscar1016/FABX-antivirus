@@ -7,6 +7,7 @@ using Xunit;
 
 namespace Fabx.Core.Tests
 {
+    [Collection(AuditPolicyCollection.Name)]
     public class FileAuditRuleTests
     {
         [Fact, Trait("Category", "RequiresAdmin")]

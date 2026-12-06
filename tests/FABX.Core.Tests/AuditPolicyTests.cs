@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Fabx.Core.Tests
 {
+    [Collection(AuditPolicyCollection.Name)]
     public class AuditPolicyTests
     {
         [Fact, Trait("Category", "RequiresAdmin")] // Review Focus 3

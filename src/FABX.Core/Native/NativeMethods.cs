@@ -88,6 +88,16 @@ namespace Fabx.Core.Native
         public const uint FILE_SHARE_ALL = 0x1 | 0x2 | 0x4; // read | write | delete
         public const uint OPEN_EXISTING = 3;
         public const uint FILE_FLAG_OVERLAPPED = 0x40000000;
+        public const uint FILE_FLAG_OPEN_REQUIRING_OPLOCK = 0x00040000;
+        public const int ERROR_FILE_NOT_FOUND = 2;
+        public const int ERROR_PATH_NOT_FOUND = 3;
+        public const int ERROR_ACCESS_DENIED = 5;
+        public const int ERROR_SHARING_VIOLATION = 32;
+        public const int ERROR_NOT_SUPPORTED = 50;
+        public const int ERROR_INVALID_PARAMETER = 87;
+        public const int ERROR_OPLOCK_NOT_GRANTED = 300;
+        public const int ERROR_CANNOT_BREAK_OPLOCK = 808;
+        public const int ERROR_OPERATION_ABORTED = 995;
         public const uint FSCTL_REQUEST_OPLOCK = 0x00090240;
         public const int ERROR_IO_PENDING = 997;
         public const ushort REQUEST_OPLOCK_CURRENT_VERSION = 1;
@@ -139,10 +149,13 @@ namespace Fabx.Core.Native
             public Guid AuditCategoryGuid;
         }
 
+        // These return BOOLEAN (1 byte), not BOOL.
         [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool AuditQuerySystemPolicy(Guid[] subCategoryGuids, uint policyCount, out IntPtr auditPolicy);
 
         [DllImport("advapi32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.U1)]
         public static extern bool AuditSetSystemPolicy(AUDIT_POLICY_INFORMATION[] auditPolicy, uint policyCount);
 
         [DllImport("advapi32.dll")]

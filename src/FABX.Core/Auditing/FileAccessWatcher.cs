@@ -46,8 +46,12 @@ namespace Fabx.Core.Auditing
         private readonly ManualResetEventSlim _stop = new(false);
         private Thread? _thread;
         private EventBookmark? _bookmark;
+        private int _disposed;
 
         public event Action<FileAccessEvent>? FileAccessed;
+
+        /// <summary>Errors from reading the log or from a subscriber; the watcher keeps running.</summary>
+        public event Action<Exception>? Error;
 
         public FileAccessWatcher(IEnumerable<string> watchedPaths)
         {
@@ -66,11 +70,12 @@ namespace Fabx.Core.Auditing
 
         public void SetWatchedPaths(IEnumerable<string> paths) => _paths = ToSet(paths);
 
+        /// <summary>Idempotent. The stop signal is never disposed, so a reader thread that outlives the join cannot fault on it.</summary>
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
             _stop.Set();
             _thread?.Join(TimeSpan.FromSeconds(2));
-            _stop.Dispose();
         }
 
         private void Loop()
@@ -78,8 +83,13 @@ namespace Fabx.Core.Auditing
             while (!_stop.Wait(PollInterval))
             {
                 try { ReadNew(); }
-                catch (EventLogException) { /* log cleared or busy: try again next tick */ }
+                catch (Exception e) when (e is not OutOfMemoryException) { Report(e); } // log cleared or busy: try again next tick
             }
+        }
+
+        private void Report(Exception e)
+        {
+            try { Error?.Invoke(e); } catch (Exception) { /* a faulty error handler must not stop the watcher */ }
         }
 
         private void ReadNew()
@@ -93,7 +103,10 @@ namespace Fabx.Core.Auditing
                     _bookmark = record.Bookmark;
                     var parsed = Parse(record, DateTime.UtcNow);
                     if (parsed is not null && _paths.Contains(Normalize(parsed.ObjectPath)))
-                        FileAccessed?.Invoke(parsed);
+                    {
+                        try { FileAccessed?.Invoke(parsed); }
+                        catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
+                    }
                 }
             }
         }

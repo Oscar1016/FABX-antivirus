@@ -1,0 +1,150 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace Fabx.Core.Native
+{
+    /// <summary>All Win32 / NT declarations FABX uses, in one place.</summary>
+    internal static class NativeMethods
+    {
+        // ---- Processes -------------------------------------------------------------------
+
+        public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        public const uint PROCESS_SUSPEND_RESUME = 0x0800;
+        public const uint STILL_ACTIVE = 259;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern SafeProcessHandle OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder exeName, ref int size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct PROCESS_BASIC_INFORMATION
+        {
+            public IntPtr ExitStatus;
+            public IntPtr PebBaseAddress;
+            public IntPtr AffinityMask;
+            public IntPtr BasePriority;
+            public IntPtr UniqueProcessId;
+            public IntPtr InheritedFromUniqueProcessId;
+        }
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtQueryInformationProcess(SafeProcessHandle process, int processInformationClass,
+            out PROCESS_BASIC_INFORMATION info, int length, out int returnLength);
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtSuspendProcess(SafeProcessHandle process);
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtResumeProcess(SafeProcessHandle process);
+
+        // ---- Authenticode (wintrust) -----------------------------------------------------
+
+        public static readonly Guid WINTRUST_ACTION_GENERIC_VERIFY_V2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+
+        public const uint WTD_UI_NONE = 2;
+        public const uint WTD_REVOKE_NONE = 0;
+        public const uint WTD_CHOICE_FILE = 1;
+        public const uint WTD_CHOICE_CATALOG = 2;
+        public const uint WTD_STATEACTION_VERIFY = 1;
+        public const uint WTD_STATEACTION_CLOSE = 2;
+        public const uint WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00001000;
+
+        public const int TRUST_E_NOSIGNATURE = unchecked((int)0x800B0100);
+        public const int TRUST_E_SUBJECT_FORM_UNKNOWN = unchecked((int)0x800B0003);
+        public const int TRUST_E_PROVIDER_UNKNOWN = unchecked((int)0x800B0001);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct WINTRUST_FILE_INFO
+        {
+            public uint cbStruct;
+            public string pcwszFilePath;
+            public IntPtr hFile;
+            public IntPtr pgKnownSubject;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct WINTRUST_CATALOG_INFO
+        {
+            public uint cbStruct;
+            public uint dwCatalogVersion;
+            public string pcwszCatalogFilePath;
+            public string pcwszMemberTag;
+            public string pcwszMemberFilePath;
+            public IntPtr hMemberFile;
+            public IntPtr pbCalculatedFileHash;
+            public uint cbCalculatedFileHash;
+            public IntPtr pcCatalogContext;
+            public IntPtr hCatAdmin;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WINTRUST_DATA
+        {
+            public uint cbStruct;
+            public IntPtr pPolicyCallbackData;
+            public IntPtr pSIPClientData;
+            public uint dwUIChoice;
+            public uint fdwRevocationChecks;
+            public uint dwUnionChoice;
+            public IntPtr pInfo; // WINTRUST_FILE_INFO* or WINTRUST_CATALOG_INFO*
+            public uint dwStateAction;
+            public IntPtr hWVTStateData;
+            public IntPtr pwszURLReference;
+            public uint dwProvFlags;
+            public uint dwUIContext;
+            public IntPtr pSignatureSettings;
+        }
+
+        [DllImport("wintrust.dll", CharSet = CharSet.Unicode)]
+        public static extern int WinVerifyTrust(IntPtr hwnd, ref Guid actionId, ref WINTRUST_DATA data);
+
+        [DllImport("wintrust.dll")]
+        public static extern IntPtr WTHelperProvDataFromStateData(IntPtr stateData);
+
+        [DllImport("wintrust.dll")]
+        public static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr provData, uint signerIndex, bool counterSigner, uint counterSignerIndex);
+
+        [DllImport("wintrust.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool CryptCATAdminAcquireContext2(out IntPtr catAdmin, IntPtr subsystem, string hashAlgorithm, IntPtr strongHashPolicy, uint flags);
+
+        [DllImport("wintrust.dll", SetLastError = true)]
+        public static extern bool CryptCATAdminReleaseContext(IntPtr catAdmin, uint flags);
+
+        [DllImport("wintrust.dll", SetLastError = true)]
+        public static extern bool CryptCATAdminCalcHashFromFileHandle2(IntPtr catAdmin, SafeFileHandle file, ref uint hashSize, byte[]? hash, uint flags);
+
+        [DllImport("wintrust.dll", SetLastError = true)]
+        public static extern IntPtr CryptCATAdminEnumCatalogFromHash(IntPtr catAdmin, byte[] hash, uint hashSize, uint flags, IntPtr previousCatInfo);
+
+        [DllImport("wintrust.dll", SetLastError = true)]
+        public static extern bool CryptCATAdminReleaseCatalogContext(IntPtr catAdmin, IntPtr catInfo, uint flags);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct CATALOG_INFO
+        {
+            public uint cbStruct;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string wszCatalogFile;
+        }
+
+        [DllImport("wintrust.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool CryptCATCatalogInfoFromContext(IntPtr catInfo, ref CATALOG_INFO info, uint flags);
+
+        // ---- Certificates (crypt32) ------------------------------------------------------
+
+        public const uint CERT_NAME_SIMPLE_DISPLAY_TYPE = 4;
+
+        [DllImport("crypt32.dll", CharSet = CharSet.Unicode)]
+        public static extern uint CertGetNameString(IntPtr certContext, uint type, uint flags, IntPtr typePara, StringBuilder? name, uint nameSize);
+    }
+}

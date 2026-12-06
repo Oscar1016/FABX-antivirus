@@ -22,8 +22,8 @@ namespace Fabx.Core.Tests
             using var p = TestHelper.Start("wait");
             ProcessStartEvent? e = null;
             var deadline = DateTime.UtcNow.AddSeconds(3);
-            while (DateTime.UtcNow < deadline && got.TryTake(out var x, 200))
-                if (x.Pid == p.Id) { e = x; break; }
+            while (e is null && DateTime.UtcNow < deadline)
+                if (got.TryTake(out var x, 100) && x.Pid == p.Id) e = x;
             p.Kill();
 
             Assert.NotNull(e);

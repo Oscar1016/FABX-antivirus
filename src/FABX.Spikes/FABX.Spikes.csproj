@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Fabx.Spikes</RootNamespace>
+    <AssemblyTitle>FABX feasibility measurements</AssemblyTitle>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FABX.Core\FABX.Core.csproj" />
+    <ProjectReference Include="..\..\tests\FABX.TestHelper\FABX.TestHelper.csproj" />
+  </ItemGroup>
+</Project>

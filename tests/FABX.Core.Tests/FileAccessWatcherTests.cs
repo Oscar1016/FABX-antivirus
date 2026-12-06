@@ -39,6 +39,36 @@ namespace Fabx.Core.Tests
         }
 
         [Fact, Trait("Category", "RequiresAdmin")]
+        public void Delivers_events_within_1500_ms_of_the_open()
+        {
+            Elevation.RequireAdmin();
+            var original = AuditPolicy.GetFileSystem();
+            var f = TempFiles.NewFile("latency.txt");
+            try
+            {
+                AuditPolicy.SetFileSystem(original | AuditSetting.Success);
+                FileAuditRule.AddReadAudit(f);
+                var got = new BlockingCollection<FileAccessEvent>();
+                using var w = new FileAccessWatcher(new[] { f });
+                w.FileAccessed += got.Add;
+                w.Start();
+                System.Threading.Thread.Sleep(200);
+
+                using var p = TestHelper.Start("open", f, TempFiles.NewPath());
+                p.WaitForExit();
+                Assert.True(got.TryTake(out var e, TimeSpan.FromSeconds(3)), "no audit event within 3 s");
+                // Windows makes Security-log events readable ~1 s after logging them (measured, see docs/viabilidad.md).
+                Assert.True(e!.ReceivedUtc - e.LoggedUtc < TimeSpan.FromMilliseconds(1500),
+                    $"event arrived {(e.ReceivedUtc - e.LoggedUtc).TotalMilliseconds} ms after it was logged");
+            }
+            finally
+            {
+                FileAuditRule.RemoveReadAudit(f);
+                AuditPolicy.SetFileSystem(original);
+            }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
         public void Ignores_files_that_are_not_watched()
         {
             Elevation.RequireAdmin();

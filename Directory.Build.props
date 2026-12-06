@@ -17,7 +17,7 @@
   <!-- .NET Framework cannot load assemblies from paths longer than 260 characters.
        When the repo lives in a deep folder, set FABX_OUT to a short folder to build there. -->
   <PropertyGroup Condition="'$(FABX_OUT)' != ''">
-    <BaseOutputPath>$(FABX_OUT)$(MSBuildProjectName)bin</BaseOutputPath>
+    <BaseOutputPath>$(FABX_OUT)\$(MSBuildProjectName)\bin\</BaseOutputPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(CI)' == 'true'">
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>

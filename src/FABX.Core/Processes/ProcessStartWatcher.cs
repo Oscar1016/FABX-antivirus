@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using Fabx.Core.Identity;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Session;
 
@@ -67,10 +68,13 @@ namespace Fabx.Core.Processes
         {
             if ((int)data.ID != ProcessStartEventId || data.ProviderName != Provider) return;
             var received = DateTime.UtcNow;
+            var pid = Convert.ToInt32(data.PayloadByName("ProcessID"));
+            var image = data.PayloadStringByName("ImageName");
+            if (string.IsNullOrEmpty(image)) image = ProcessIdentity.ImagePathOf(pid) ?? string.Empty;
             ProcessStarted?.Invoke(new ProcessStartEvent(
-                Convert.ToInt32(data.PayloadByName("ProcessID")),
+                pid,
                 Convert.ToInt32(data.PayloadByName("ParentProcessID")),
-                data.PayloadByName("ImageName") as string ?? string.Empty,
+                image,
                 data.TimeStamp.ToUniversalTime(),
                 received));
         }

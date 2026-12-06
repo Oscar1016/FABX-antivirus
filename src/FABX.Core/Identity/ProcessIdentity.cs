@@ -24,10 +24,8 @@ namespace Fabx.Core.Identity
             if (handle.IsInvalid) return null;
             if (!GetExitCodeProcess(handle, out var exitCode) || exitCode != STILL_ACTIVE) return null;
 
-            var buffer = new StringBuilder(32768);
-            var size = buffer.Capacity;
-            if (!QueryFullProcessImageName(handle, 0, buffer, ref size)) return null;
-            var imagePath = buffer.ToString();
+            var imagePath = ImagePathOf(handle);
+            if (imagePath is null) return null;
 
             var start = GetProcessTimes(handle, out var creation, out _, out _, out _)
                 ? DateTime.FromFileTimeUtc(creation)
@@ -38,6 +36,20 @@ namespace Fabx.Core.Identity
                 : 0;
 
             return new ProcessIdentity(pid, parent, imagePath, Sha256Of(imagePath), FileSignature.Check(imagePath), start);
+        }
+
+        /// <summary>Full Win32 image path of a running process, or null if it cannot be opened.</summary>
+        public static string? ImagePathOf(int pid)
+        {
+            using var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            return handle.IsInvalid ? null : ImagePathOf(handle);
+        }
+
+        private static string? ImagePathOf(Microsoft.Win32.SafeHandles.SafeProcessHandle handle)
+        {
+            var buffer = new StringBuilder(32768);
+            var size = buffer.Capacity;
+            return QueryFullProcessImageName(handle, 0, buffer, ref size) ? buffer.ToString() : null;
         }
 
         /// <summary>Uppercase hex SHA-256 of a file, or an empty string if it cannot be read.</summary>

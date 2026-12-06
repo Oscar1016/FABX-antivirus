@@ -54,7 +54,7 @@ Descartados para el *cómo*: driver de núcleo (inviable sin firma EV + Microsof
 
 ### 5.1 Piezas
 
-- **Servicio de Windows** (`LocalSystem`, inicio automático, reinicio automático si se cae, permisos por defecto: solo administradores pueden pararlo). Hace todo lo que necesita privilegios: cebos, reglas de auditoría, leer el registro de seguridad, congelar procesos, reglas de firewall. Sin ventana. Guarda su estado (procesos congelados pendientes, aprobaciones, inventario de cambios) en una carpeta de `ProgramData` solo para administradores.
+- **Servicio de Windows** (`LocalSystem`, inicio automático, reinicio automático si se cae, permisos por defecto: solo administradores pueden pararlo). Hace todo lo que necesita privilegios: cebos, sesiones ETW de procesos y archivos, oplocks, congelar procesos, reglas de firewall. Sin ventana. Guarda su estado (procesos congelados pendientes, aprobaciones, inventario de cambios) en una carpeta de `ProgramData` solo para administradores.
 - **App de bandeja** (una por usuario con sesión, sin privilegios, arranca al iniciar sesión mediante el mecanismo estándar del instalador; nunca claves `Run` escritas por el servicio). Muestra avisos, ventanas de decisión e historial.
 - **Comunicación** servicio ↔ bandeja por *named pipe* local con ACL restringida. El servicio comprueba que el cliente es nuestra app instalada (ruta en `Program Files` y hash igual al instalado).
 - **Las aprobaciones se confirman con el aviso de Windows (UAC).** Un malware que corre como el usuario podría inyectarse en la bandeja o simular clics en "Es mío". Por eso las decisiones que *dejan pasar* algo ("Es mío", "Permitir internet", "Confío") las confirma un pequeño ayudante que se eleva con UAC: ese aviso sale en el escritorio seguro, donde ningún programa puede pulsar por el usuario. Las decisiones que *bloquean* ("Cerrar", "Mantener bloqueado") no piden nada. Las aprobaciones son poco frecuentes.
@@ -68,18 +68,18 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 - Archivos y carpetas falsos donde buscan los ladrones: navegadores que el usuario no tiene, carteras de cripto, Telegram, Steam, FileZilla, archivos tipo `contraseñas.txt` (ocultos en escritorio/documentos para no ensuciar), etc. Contenido con formato plausible, nunca datos válidos.
 - **Regla de oro:** un cebo nunca sustituye, mezcla ni modifica datos reales. Solo se crea donde la aplicación real **no existe**. Excepción a validar: un perfil falso dentro de `User Data` de un navegador instalado (para que el ladrón tropiece con él primero) solo si su nombre no coincide con los patrones de perfil del navegador (`Default`, `Profile N`, `Guest Profile`, `System Profile`…) **y** una prueba demuestra que el navegador lo ignora (no lo muestra, no lo repara, no lo sincroniza). Si hay cualquier duda, no se pone.
 - **La lista de rutas va en un JSON aparte, no como textos dentro del ejecutable**: los antivirus buscan ejecutables que contienen la lista de rutas de carteras y navegadores típica de los ladrones.
-- **Detección:** regla de auditoría (SACL) de lectura en cada cebo; el servicio activa la subcategoría de auditoría "Sistema de archivos" (guardando el estado anterior) y se suscribe en tiempo real a los eventos de acceso (4656/4663) del registro de seguridad. En el momento del evento se capturan ruta, hash y firma del proceso (el PID puede desaparecer o reutilizarse).
-- **Retención con oplock (mejor esfuerzo):** en cada cebo el servicio mantiene un oplock exclusivo. Cualquier apertura que pida leer datos lo rompe y la apertura queda en espera hasta que el servicio responde; en ese hueco se intenta identificar y congelar al proceso *antes de que lea*. Si no se identifica a tiempo (tiempo máximo corto), se libera y actúa la auditoría. El oplock se vuelve a poner tras cada aviso. Las aperturas que solo piden atributos no lo rompen. Su viabilidad se valida con una prueba temprana (§6); si no funciona, la capa 1 queda en "congelar en cuanto llega el evento".
+- **Detección (actualizado tras `docs/viabilidad.md`):** ETW de archivos (eventos de apertura del núcleo, sesión ETW privada del servicio): dice qué proceso abrió cada cebo en ~35 ms (p95 67 ms), cuesta ~0,1 % de CPU y **no requiere cambiar la directiva de auditoría**. En el momento del evento se capturan ruta, hash y firma del proceso (el PID puede desaparecer o reutilizarse). La auditoría de Windows (SACL + 4656/4663) se descartó como detector principal: sus eventos tardan ~1 s en ser legibles y no se escriben hasta que la apertura termina.
+- **Retención con oplock (validada):** en cada cebo el servicio mantiene un oplock exclusivo. Cualquier apertura que pida leer datos lo rompe y queda en espera; en ese hueco ETW identifica al lector (~56 ms) y se le congela **antes de que lea**: 30 de 30 en las pruebas. Tiempo máximo de retención corto (≈1,5 s); pase lo que pase, se libera y se vuelve a armar (reintentando mientras haya otro handle abierto). Las aperturas que solo piden atributos no lo rompen.
 - **Cualquier** proceso que abra un cebo es sospechoso. Excepciones mínimas que solo se registran: el propio servicio, Defender (`MsMpEng.exe`) y el indexador de Windows.
 
 ### 5.3 Capa 2 — Guardia de archivos reales
 
-- SACL de lectura (sin tocar contenido) en los archivos secretos reales: datos de inicio de sesión, `Local State` y cookies de navegadores Chromium (Chrome, Edge, Brave, Opera, Vivaldi…) y Firefox; almacenamiento local de Discord; sesión/cookie de Roblox; Telegram; carteras instaladas. Solo archivos concretos, no carpetas enteras, para que el registro de seguridad no se llene.
+- Se vigilan con ETW de archivos (sin tocar su contenido ni sus permisos) los archivos secretos reales: datos de inicio de sesión, `Local State` y cookies de navegadores Chromium (Chrome, Edge, Brave, Opera, Vivaldi…) y Firefox; almacenamiento local de Discord; sesión/cookie de Roblox; Telegram; carteras instaladas.
 - **Dueños legítimos** por **editor de la firma + nombre del ejecutable**, no por ruta (las apps cambian de carpeta en cada versión): p. ej. `chrome.exe` firmado por Google LLC, `msedge.exe` por Microsoft, `Discord.exe` por Discord Inc., el cliente de Roblox por Roblox Corporation. La tabla de dueños va en el JSON y se actualiza con cada versión del programa. Si lo abre otro proceso → se congela y se pregunta.
 - **Los programas de Microsoft no son dueños por defecto** (un ladrón puede usar `powershell`, `cmd`, `robocopy`, `rundll32`, `mshta`…): también se congelan. Lista corta de procesos del sistema que solo se registran (Defender, indexador…).
 - **Nunca se congela** un proceso crítico de Windows (`csrss`, `lsass`, `winlogon`, `services`, `System`…) ni `explorer.exe`: solo se avisa.
 - Navegador lanzado de forma rara (oculto, con `--remote-debugging-port`, técnica típica para robar cookies, o por un padre sin firmar): se congelan el navegador hijo y el padre.
-- **Limitación aceptada:** el evento llega después de abrir, así que el ladrón puede haber leído el archivo antes de quedar congelado. Por eso existe la capa 3. Mejora opcional para quien lo construya: retener con oplock los archivos reales mientras su app dueña está cerrada (muchos ladrones cierran el navegador antes de robar), siempre con tiempo máximo para no bloquear nunca al navegador legítimo.
+- **Limitación aceptada:** el aviso llega 35–70 ms después de abrir, así que el ladrón puede haber leído el archivo antes de quedar congelado. Por eso existe la capa 3. Mejora (viable según las pruebas): retener con oplock los archivos reales mientras su app dueña está cerrada (muchos ladrones cierran el navegador antes de robar), con tiempo máximo para no bloquear nunca al navegador legítimo.
 
 ### 5.4 Capa 3 — Cuarentena de internet (la que impide el envío)
 
@@ -121,16 +121,12 @@ Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) 
 ### 5.7 Instalar, mantenerse y desinstalar
 
 - MSI estándar; pide administrador. Comprueba Windows 11 22H2+ y Smart App Control.
-- **Autocomprobación** al arrancar y cada pocos minutos: si la directiva de auditoría, una SACL o un cebo han desaparecido (directivas de grupo, actualización de Windows, limpieza), se vuelven a poner y se anota.
-- **Desinstalar** (desde "Aplicaciones instaladas"): si hay procesos congelados pendientes, muestra la lista y pregunta. Quita solo los cebos que creó y siguen intactos (según su inventario con hashes); si en una carpeta de cebos hay archivos que no son suyos, los deja y lo dice. Quita SACLs, reglas de firewall propias, servicio y bandeja, y **restaura la directiva de auditoría anterior**.
+- **Autocomprobación** al arrancar y cada pocos minutos: si un cebo ha desaparecido o una sesión ETW se ha parado (actualización de Windows, limpieza, otro programa), se vuelve a poner y se anota.
+- **Desinstalar** (desde "Aplicaciones instaladas"): si hay procesos congelados pendientes, muestra la lista y pregunta. Quita solo los cebos que creó y siguen intactos (según su inventario con hashes); si en una carpeta de cebos hay archivos que no son suyos, los deja y lo dice. Quita sesiones ETW, reglas de firewall propias, servicio y bandeja. (Ya no hay directiva de auditoría que restaurar.)
 
 ## 6. Pruebas
 
-- **Pruebas tempranas de viabilidad (antes de construir el resto)**, porque sus resultados pueden cambiar partes del diseño:
-  1. Latencia real desde que se abre un archivo auditado hasta que el servicio recibe el evento.
-  2. Retención con oplock en un cebo: ¿queda el lector en espera y da tiempo a identificarlo?
-  3. Latencia del ETW de procesos nuevos.
-  4. Perfil falso dentro de `User Data`: ¿Chrome/Edge lo ignoran de verdad?
+- **Pruebas tempranas de viabilidad: hechas** (Plan 1). Resultados y conclusiones en `docs/viabilidad.md`; este diseño ya está actualizado con ellas. Pendiente: mirar una vez el selector de perfiles de Chrome/Edge con el perfil falso, durante el periodo de aprendizaje.
 - Pruebas unitarias de la lógica de decisión (rutas, firmas, dueños, permitidos, qué se congela y qué no).
 - CI en GitHub Actions: los runners son Windows Server, no Windows 11. Cubren compilación, pruebas unitarias, instalar/desinstalar y el ladrón falso. El comportamiento en Windows 11 se valida a mano en el PC del usuario (y en una máquina virtual con Windows 11 si hay).
 - Prueba en el PC del usuario con Chrome, Discord y Roblox durante el periodo de aprendizaje.
@@ -142,7 +138,7 @@ Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) 
 - Sin ofuscar, sin empaquetadores (UPX, etc.), sin descargar ni ejecutar código, sin inyectar en otros procesos, sin lanzar PowerShell, sin claves `Run`, sin tocar Defender.
 - Metadatos completos (nombre, descripción, versión, copyright) en ejecutables y MSI.
 - Listas de rutas en JSON, no en el ejecutable (§5.2).
-- El programa nunca lee el contenido de los archivos reales del usuario: solo pone reglas de auditoría.
+- El programa nunca lee el contenido de los archivos reales del usuario: solo observa quién los abre (ETW).
 - Compilación determinista en GitHub Actions desde el código público, hashes SHA-256 publicados y atestación de origen de GitHub.
 - Si Defender marca una versión: enviarla a Microsoft como falso positivo y avisarlo en las notas de versión.
 - Expectativa honesta: algún motor minoritario de VirusTotal puede marcarlo mientras no esté firmado.

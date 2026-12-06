@@ -82,6 +82,49 @@ namespace Fabx.Core.Native
         public static extern bool AdjustTokenPrivileges(SafeAccessTokenHandle token, bool disableAll, ref TOKEN_PRIVILEGES newState,
             uint bufferLength, IntPtr previousState, IntPtr returnLength);
 
+        // ---- Files and oplocks -----------------------------------------------------------
+
+        public const uint GENERIC_READ = 0x80000000;
+        public const uint FILE_SHARE_ALL = 0x1 | 0x2 | 0x4; // read | write | delete
+        public const uint OPEN_EXISTING = 3;
+        public const uint FILE_FLAG_OVERLAPPED = 0x40000000;
+        public const uint FSCTL_REQUEST_OPLOCK = 0x00090240;
+        public const int ERROR_IO_PENDING = 997;
+        public const ushort REQUEST_OPLOCK_CURRENT_VERSION = 1;
+        public const uint OPLOCK_LEVEL_CACHE_READ = 0x1;
+        public const uint OPLOCK_LEVEL_CACHE_HANDLE = 0x2;
+        public const uint OPLOCK_LEVEL_CACHE_WRITE = 0x4;
+        public const uint REQUEST_OPLOCK_INPUT_FLAG_REQUEST = 0x1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct REQUEST_OPLOCK_INPUT_BUFFER
+        {
+            public ushort StructureVersion;
+            public ushort StructureLength;
+            public uint RequestedOplockLevel;
+            public uint Flags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct REQUEST_OPLOCK_OUTPUT_BUFFER
+        {
+            public ushort StructureVersion;
+            public ushort StructureLength;
+            public uint OriginalOplockLevel;
+            public uint NewOplockLevel;
+            public uint Flags;
+            public uint AccessMode;
+            public ushort ShareMode;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern SafeFileHandle CreateFile(string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes,
+            uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern unsafe bool DeviceIoControl(SafeFileHandle device, uint ioControlCode, void* inBuffer, int inBufferSize,
+            void* outBuffer, int outBufferSize, IntPtr bytesReturned, System.Threading.NativeOverlapped* overlapped);
+
         // ---- Audit policy ----------------------------------------------------------------
 
         public const uint POLICY_AUDIT_EVENT_SUCCESS = 0x1;

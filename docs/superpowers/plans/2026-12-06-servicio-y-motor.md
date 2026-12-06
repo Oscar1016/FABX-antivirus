@@ -66,6 +66,7 @@ tests/FABX.Service.Tests/       directorios con permisos y prueba de humo en mod
 
 **Files:**
 - Create: `src/FABX.Core/Config/FabxConfig.cs`, `src/FABX.Core/Config/ConfigLoader.cs`
+- Modify: `tests/FABX.Core.Tests/Infrastructure.cs` (+ `TempFiles.NewDir(string relative) -> string`, crea y devuelve una carpeta temporal propia)
 - Test: `tests/FABX.Core.Tests/ConfigLoaderTests.cs`
 
 **Interfaces:**
@@ -123,8 +124,7 @@ tests/FABX.Service.Tests/       directorios con permisos y prueba de humo en mod
 
 ```csharp
 [Fact] public void Expands_tokens_for_a_profile_with_spanish_name()   // Review Focus 5
-{   var p = new UserProfile("S-1-5-21-1", TempFiles.NewPath(@"Users\José Núñez").TrimEnd('\\', 'f','i','l','e','.','t','m','p'));
-    // (usar un helper que cree la carpeta de perfil y devuelva su ruta)
+{   var p = NewProfile("José Núñez");
     var r = PathPattern.Expand(@"{AppData}\Exodus\seed.seco", p).Single();
     Assert.Equal(Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus\seed.seco"), r); }
 
@@ -241,7 +241,8 @@ public void User_writable_paths(string path, bool expected) => Assert.Equal(expe
 [Fact] public void Leftover_tmp_file_does_not_break_loading()   // Review Focus 2 (corte de luz a mitad de Save)
 {   var dir = TempFiles.NewDir("state"); var store = new StateStore(dir); store.Save(store.Load());
     File.WriteAllText(Path.Combine(dir, "state.json.tmp"), "basura");
-    Assert.Null(new StateStore(dir).LastLoadErrorAfterLoad()); }   // helper: Load() then LastLoadError
+    var again = new StateStore(dir); again.Load();
+    Assert.Null(again.LastLoadError); }
 
 [Fact] public void Unsigned_approval_is_by_hash_and_signed_by_publisher()
 {   var s = new FabxState();
@@ -406,7 +407,7 @@ public void Ignores_unwatched_files_and_its_own_opens()
 **Interfaces:**
 - Produces: `sealed record EngineAlert(Verdict Verdict, string Reason, ProcessIdentity Who, string? Resource, DateTime TimeUtc)`; `interface IEngineActions { bool Freeze(IReadOnlyList<int> pids); void QuarantineNetwork(ProcessIdentity who); void Alert(EngineAlert alert); }`; `sealed class DefaultEngineActions : IEngineActions` (congela con `ProcessFreezer`; red → escribe en el historial "cuarentena de red pendiente del Plan 3"; avisos → historial).
 - Produces: `sealed class History` con `History(string directory)`, `void Append(EngineAlert a)` (una línea JSON por aviso en `history.jsonl`, rota a `history.1.jsonl` al pasar de 1 MB, guarda 3), `IReadOnlyList<string> ReadLast(int n)`.
-- Produces: `sealed class FabxEngine : IDisposable` con `FabxEngine(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options)` donde `sealed record EngineOptions(string FileSessionName, string ProcessSessionName, IReadOnlyList<UserProfile> Profiles)`; `void Start()`; `void Handle(SecurityEvent e, ProcessIdentity? who)` (público para tests: aplica `Decide` y acciones). `Start` resuelve rutas de cebos y archivos vigilados para los perfiles, arranca `ProcessStartWatcher`, `FileOpenWatcher` y un `OplockGuard` por cada cebo **que exista** (crearlos es Plan 3); su `onBreak` espera hasta `HoldTimeoutMs` el `FileOpenEvent` de ese cebo de un PID ajeno y, si llega, decide y congela **antes** de liberar.
+- Produces: `sealed class FabxEngine : IDisposable` con `FabxEngine(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options)` donde `sealed record EngineOptions(string FileSessionName, string ProcessSessionName, IReadOnlyList<UserProfile> Profiles, string? ConfigError = null)`; `void Start()`; `void Handle(SecurityEvent e, ProcessIdentity? who)` (público para tests: aplica `Decide` y acciones). `Start` resuelve rutas de cebos y archivos vigilados para los perfiles, arranca `ProcessStartWatcher`, `FileOpenWatcher` y un `OplockGuard` por cada cebo **que exista** (crearlos es Plan 3); su `onBreak` espera hasta `HoldTimeoutMs` el `FileOpenEvent` de ese cebo de un PID ajeno y, si llega, decide y congela **antes** de liberar.
 - Reglas del motor (no del `DecisionEngine`):
   - Identidad con `ProcessIdentity.Capture(pid, notStartedAfterUtc: e.TimeUtc)`; si es `null` (proceso ido o PID reutilizado) → historial "proceso ya terminado", sin acciones (Review Focus 3).
   - Cada proceso (PID + hora de inicio) se congela y avisa **una sola vez**; eventos posteriores del mismo proceso se ignoran (Review Focus 4).
@@ -452,7 +453,7 @@ public void Ignores_unwatched_files_and_its_own_opens()
     Assert.True(File.Exists(Path.Combine(dir, "history.1.jsonl")));
     Assert.True(new FileInfo(Path.Combine(dir, "history.jsonl")).Length <= 1_100_000); }
 ```
-(`NewEngine` construye `FabxEngine` con `SafeDefault()` sin aprendizaje, `StateStore` temporal y `FakeActions`, sin llamar a `Start`. `engine.Tree` y `engine.ReportStartupProblems()` son `internal` con `InternalsVisibleTo("FABX.Core.Tests")`.)
+(`NewEngine` construye `FabxEngine` con `SafeDefault()` sin aprendizaje, `StateStore` temporal (con un `state.json` corrupto si `corruptState`), `EngineOptions.ConfigError = configError` y `FakeActions`, sin llamar a `Start`. `engine.Tree` y `engine.ReportStartupProblems()` son `internal` con `InternalsVisibleTo("FABX.Core.Tests")`. `RecordingActions` es un `IEngineActions` de los tests que registra y delega.)
 
 - [ ] **Step 2: Escribir el test de integración (admin)**
 
@@ -490,7 +491,7 @@ public void Stealer_opening_a_decoy_is_frozen_before_it_reads()
 
 **Interfaces:**
 - Produces: `static string ServiceDirectories.EnsureStateDirectory(string path)` — crea la carpeta con DACL protegida: SYSTEM y Administradores control total, nadie más. Por defecto `%ProgramData%\FABX`.
-- Produces: `FABX.Service.exe` — sin argumentos: `ServiceBase.Run(new FabxService())`; `--console [--config <ruta>] [--state <carpeta>]`: arranca el motor en primer plano y para con Enter o Ctrl+C. `FabxService.OnStart` carga config (`<exe>\config\fabx.json`), estado, perfiles reales y arranca `FabxEngine` con `DefaultEngineActions`; `OnStop` lo para. Los procesos congelados **siguen congelados** al parar.
+- Produces: `FABX.Service.exe` — sin argumentos: `ServiceBase.Run(new FabxService())`; `--console [--config <ruta>] [--state <carpeta>]`: arranca el motor en primer plano, escribe la línea `FABX en marcha` en la salida estándar cuando está listo, y para con Enter o Ctrl+C. `FabxService.OnStart` carga config (`<exe>\config\fabx.json`), estado, perfiles reales y arranca `FabxEngine` con `DefaultEngineActions`; `OnStop` lo para. Los procesos congelados **siguen congelados** al parar.
 - `config/fabx.json` inicial: cebos de carteras y navegadores que no estén en el PC (Exodus, Electrum, Atomic, Chromium falso, `{Desktop}\contraseñas.txt` oculto), archivos vigilados de Chrome, Edge, Brave, Firefox, Discord y Roblox con sus dueños (`Google LLC`/`chrome.exe`, `Microsoft Corporation`/`msedge.exe`, `Brave Software, Inc.`/`brave.exe`, `Mozilla Corporation`/`firefox.exe`, `Discord Inc.`/`Discord.exe`, `Roblox Corporation`/`RobloxPlayerBeta.exe`), `LogOnly` de Defender e indexador. (Plan 3 completa la lista y crea los cebos.)
 
 - [ ] **Step 1: Escribir los tests que fallan**
@@ -538,3 +539,9 @@ public void Console_mode_freezes_a_decoy_reader_and_stops_cleanly()
 - [ ] **Step 4: Ejecutar** sin elevar → PASS los no-admin.
 - [ ] **Step 5: Pedir permiso al usuario y ejecutar elevado** (un aviso de UAC) todos los `Category=RequiresAdmin` de los dos proyectos de tests (Tasks 6, 8 y 9), con el mismo método del Plan 1 (`Start-Process powershell -Verb RunAs` con `-Command`, sin cambiar la política de ejecución), y leer los resultados.
 - [ ] **Step 6: Commit** `feat(service): windows service host`; actualizar `CLAUDE.md` (cómo arrancar en modo consola) y `README.md` (estado del proyecto).
+
+## Fuera de este plan (para no perderlo)
+
+- **Plan 3 (capas):** crear y retirar cebos con inventario; firewall real para `QuarantineNetwork` (reglas por ejecutable, cortar conexiones abiertas); navegador lanzado de forma rara (`--remote-debugging-port`, oculto, padre sin firmar: necesita la línea de comandos del proceso); oplock sobre archivos reales con la app dueña cerrada; autocomprobación periódica (cebos que faltan, sesiones ETW caídas → reiniciarlas); lista completa de rutas.
+- **Plan 4:** bandeja, pipe con verificación del cliente, confirmaciones con UAC para aprobar, historial visible, idiomas.
+- **Plan 5:** instalador MSI (servicio con recuperación automática, desinstalación limpia), CI en GitHub Actions, primera versión.

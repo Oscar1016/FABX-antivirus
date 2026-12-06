@@ -82,6 +82,29 @@ namespace Fabx.Core.Native
         public static extern bool AdjustTokenPrivileges(SafeAccessTokenHandle token, bool disableAll, ref TOKEN_PRIVILEGES newState,
             uint bufferLength, IntPtr previousState, IntPtr returnLength);
 
+        // ---- Audit policy ----------------------------------------------------------------
+
+        public const uint POLICY_AUDIT_EVENT_SUCCESS = 0x1;
+        public const uint POLICY_AUDIT_EVENT_FAILURE = 0x2;
+        public const uint POLICY_AUDIT_EVENT_NONE = 0x4;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct AUDIT_POLICY_INFORMATION
+        {
+            public Guid AuditSubCategoryGuid;
+            public uint AuditingInformation;
+            public Guid AuditCategoryGuid;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool AuditQuerySystemPolicy(Guid[] subCategoryGuids, uint policyCount, out IntPtr auditPolicy);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool AuditSetSystemPolicy(AUDIT_POLICY_INFORMATION[] auditPolicy, uint policyCount);
+
+        [DllImport("advapi32.dll")]
+        public static extern void AuditFree(IntPtr buffer);
+
         // ---- Authenticode (wintrust) -----------------------------------------------------
 
         public static readonly Guid WINTRUST_ACTION_GENERIC_VERIFY_V2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");

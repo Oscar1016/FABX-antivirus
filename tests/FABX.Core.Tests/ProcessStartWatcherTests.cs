@@ -1,0 +1,34 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Threading;
+using Fabx.Core.Processes;
+using Xunit;
+
+namespace Fabx.Core.Tests
+{
+    public class ProcessStartWatcherTests
+    {
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Reports_new_helper_process_quickly()
+        {
+            Elevation.RequireAdmin();
+            var got = new BlockingCollection<ProcessStartEvent>();
+            using var w = new ProcessStartWatcher();
+            w.ProcessStarted += got.Add;
+            w.Start();
+            Thread.Sleep(500); // session ready
+
+            using var p = TestHelper.Start("wait");
+            ProcessStartEvent? e = null;
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline && got.TryTake(out var x, 200))
+                if (x.Pid == p.Id) { e = x; break; }
+            p.Kill();
+
+            Assert.NotNull(e);
+            Assert.Equal(Process.GetCurrentProcess().Id, e!.ParentPid);
+            Assert.EndsWith("FABX.TestHelper.exe", e.ImageFileName, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

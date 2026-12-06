@@ -1,0 +1,25 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Company>Xia and FABX contributors</Company>
+    <Product>FABX</Product>
+    <Description>FABX - Fake Antivirus Blocker by Xia. Decoy-based infostealer blocker for Windows 11.</Description>
+    <Copyright>Copyright (c) 2026 Xia and FABX contributors. MIT License.</Copyright>
+    <Version>0.1.0</Version>
+    <NeutralLanguage>es</NeutralLanguage>
+  </PropertyGroup>
+  <!-- .NET Framework cannot load assemblies from paths longer than 260 characters.
+       When the repo lives in a deep folder, set FABX_OUT to a short folder to build there. -->
+  <PropertyGroup Condition="'$(FABX_OUT)' != ''">
+    <BaseOutputPath>$(FABX_OUT)$(MSBuildProjectName)bin</BaseOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(CI)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+</Project>

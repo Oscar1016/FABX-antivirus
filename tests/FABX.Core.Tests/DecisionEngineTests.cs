@@ -1,0 +1,99 @@
+using System;
+using Fabx.Core.Config;
+using Fabx.Core.Engine;
+using Fabx.Core.Identity;
+using Fabx.Core.State;
+using Xunit;
+
+namespace Fabx.Core.Tests
+{
+    public class DecisionEngineTests
+    {
+        private const int OwnPid = 999;
+        private const string P = @"C:\cebos\seed.seco";
+        private static readonly DateTime Now = new DateTime(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+
+        private static readonly GuardedFileSpec ChromeSpec = new GuardedFileSpec
+        {
+            Path = @"C:\Users\ana\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+            Label = "contraseñas de Chrome",
+            Owners = { new OwnerSpec { Signer = "Google LLC", ExeName = "chrome.exe" } },
+        };
+
+        [Fact] public void Own_process_is_ignored() => Assert.Equal(Verdict.Ignore, Engine().Decide(Decoy(pid: OwnPid), Unsigned("fabx.exe", pid: OwnPid), NotLearning(), Now, false).Verdict);
+        [Fact] public void Critical_windows_process_is_never_frozen_only_alerted() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(), Ms("csrss.exe"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Critical_windows_process_starting_is_ignored() => Assert.Equal(Verdict.Ignore, Engine().Decide(Started(), Ms("svchost.exe"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Defender_reading_a_decoy_is_only_logged() => Assert.Equal(Verdict.LogOnly, Engine().Decide(Decoy(), Signed("MsMpEng.exe", "Microsoft Windows Publisher"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Unknown_process_opening_a_decoy_is_frozen() => Assert.Equal(Verdict.Freeze, Engine().Decide(Decoy(), Unsigned("Hack Launcher.exe"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Signed_unknown_app_opening_a_decoy_is_frozen_too() => Assert.Equal(Verdict.Freeze, Engine().Decide(Decoy(), Signed("cmd.exe", "Microsoft Windows"), NotLearning(), Now, false).Verdict);
+        [Fact] public void During_learning_decoys_only_alert() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(), Unsigned("x.exe"), Learning(), Now, false).Verdict);
+        [Fact] public void Approved_decoy_reader_is_logged() => Assert.Equal(Verdict.LogOnly, Engine().Decide(Decoy(path: P), Signed("backup.exe", "Acme"), WithApproval(ApprovalKind.Resource, Signed("backup.exe", "Acme"), P), Now, false).Verdict);
+        [Fact] public void Owner_reading_its_own_file_is_ignored() => Assert.Equal(Verdict.Ignore, Engine().Decide(ChromeLoginData(), Signed("chrome.exe", "Google LLC"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Powershell_copying_browser_passwords_is_frozen() => Assert.Equal(Verdict.Freeze, Engine().Decide(ChromeLoginData(), Signed("powershell.exe", "Microsoft Windows"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Fake_chrome_with_invalid_signature_is_not_an_owner() => Assert.Equal(Verdict.Freeze, Engine().Decide(ChromeLoginData(), Invalid("chrome.exe", "Google LLC"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Approved_reader_of_a_guarded_file_is_logged() => Assert.Equal(Verdict.LogOnly, Engine().Decide(ChromeLoginData(), Signed("backup.exe", "Acme"), WithApproval(ApprovalKind.Resource, Signed("backup.exe", "Acme"), ChromeSpec.Path), Now, false).Verdict);
+        [Fact] public void During_learning_guarded_files_only_alert() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(ChromeLoginData(), Unsigned("x.exe"), Learning(), Now, false).Verdict);
+        [Fact] public void Signed_new_process_is_ignored() => Assert.Equal(Verdict.Ignore, Engine().Decide(Started(), Signed("RobloxPlayerBeta.exe", "Roblox Corporation"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Unsigned_new_program_in_downloads_loses_internet() => Assert.Equal(Verdict.QuarantineNetwork, Engine().Decide(Started(), Unsigned(@"C:\Users\ana\Downloads\Hack Launcher.exe"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Quarantine_applies_during_learning_too() => Assert.Equal(Verdict.QuarantineNetwork, Engine().Decide(Started(), Unsigned(@"C:\Users\ana\Downloads\a.exe"), Learning(), Now, false).Verdict);
+        [Fact] public void Approved_unsigned_program_keeps_internet() => Assert.Equal(Verdict.Ignore, Engine().Decide(Started(), Unsigned(@"C:\Users\ana\a.exe", sha: "AA"), WithApproval(ApprovalKind.Network, Unsigned(@"C:\Users\ana\a.exe", sha: "AA"), null), Now, false).Verdict);
+        [Fact] public void Unsigned_program_in_program_files_is_left_alone() => Assert.Equal(Verdict.Ignore, Engine().Decide(Started(), Unsigned(@"C:\Program Files\Old\old.exe"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Unsigned_elevated_program_is_frozen_with_admin_warning() => Assert.Equal(Verdict.FreezeAndWarnAdmin, Engine().Decide(Started(), Unsigned(@"C:\Users\ana\Downloads\x.exe", elevated: true), NotLearning(), Now, false).Verdict);
+        [Fact] public void Approved_elevated_unsigned_program_falls_back_to_network_rule() => Assert.Equal(Verdict.QuarantineNetwork, Engine().Decide(Started(), Unsigned(@"C:\Users\ana\Downloads\x.exe", elevated: true), WithApproval(ApprovalKind.AdminRun, Unsigned(@"C:\Users\ana\Downloads\x.exe"), null), Now, false).Verdict);
+        [Fact] public void Script_host_started_by_quarantined_program_is_frozen() => Assert.Equal(Verdict.Freeze, Engine().Decide(Started(), Signed("powershell.exe", "Microsoft Windows", @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"), NotLearning(), Now, parentQuarantined: true).Verdict);
+        [Fact] public void Process_without_a_readable_path_is_only_logged_when_it_starts() => Assert.Equal(Verdict.LogOnly, Engine().Decide(Started(), Unsigned("") with { ImagePath = "" }, NotLearning(), Now, false).Verdict);
+
+        [Fact]
+        public void Reason_names_what_was_opened()
+        {
+            var d = Engine().Decide(Decoy(), Unsigned("Hack Launcher.exe"), NotLearning(), Now, false);
+            Assert.Contains("cartera Exodus", d.Reason);
+            Assert.Contains("contraseñas de Chrome", Engine().Decide(ChromeLoginData(), Unsigned("x.exe"), NotLearning(), Now, false).Reason);
+        }
+
+        [Fact]
+        public void Learning_lasts_learning_days()
+        {
+            var s = new FabxState { InstalledUtc = Now.AddDays(-2.9) };
+            Assert.True(DecisionEngine.InLearning(s, new FabxConfig { LearningDays = 3 }, Now));
+            s.InstalledUtc = Now.AddDays(-3.1);
+            Assert.False(DecisionEngine.InLearning(s, new FabxConfig { LearningDays = 3 }, Now));
+            Assert.False(DecisionEngine.InLearning(new FabxState { InstalledUtc = Now }, new FabxConfig { LearningDays = 0 }, Now));
+        }
+
+        // ---- helpers -----------------------------------------------------------------------
+
+        private static DecisionEngine Engine()
+        {
+            var config = FabxConfig.SafeDefault();
+            config.LogOnly.Add(new ProcessMatch { ExeName = "MsMpEng.exe", Signer = "Microsoft Windows Publisher" });
+            config.GuardedFiles.Add(ChromeSpec);
+            return new DecisionEngine(config, OwnPid);
+        }
+
+        private static DecoyOpened Decoy(int pid = 100, string path = P) => new DecoyOpened(pid, Now, path, "cartera Exodus");
+        private static GuardedFileOpened ChromeLoginData() => new GuardedFileOpened(100, Now, ChromeSpec.Path, ChromeSpec);
+        private static ProcessStarted Started() => new ProcessStarted(100, Now, 1);
+
+        private static ProcessIdentity Unsigned(string nameOrPath, int pid = 100, string sha = "AA", bool elevated = false) =>
+            new ProcessIdentity(pid, 1, nameOrPath.IndexOf('\\') >= 0 ? nameOrPath : @"C:\Users\ana\Downloads\" + nameOrPath, sha, SignatureInfo.Unsigned, Now.AddSeconds(-1), elevated);
+
+        private static ProcessIdentity Signed(string name, string signer, string? path = null) =>
+            new ProcessIdentity(100, 1, path ?? @"C:\Program Files\App\" + name, "BB", new SignatureInfo(SignatureState.Valid, signer), Now.AddSeconds(-1));
+
+        private static ProcessIdentity Invalid(string name, string signer) =>
+            new ProcessIdentity(100, 1, @"C:\Users\ana\Downloads\" + name, "CC", new SignatureInfo(SignatureState.Invalid, signer), Now.AddSeconds(-1));
+
+        private static ProcessIdentity Ms(string name) => Signed(name, "Microsoft Windows", @"C:\Windows\System32\" + name);
+
+        private static FabxState Learning() => new FabxState { InstalledUtc = Now.AddDays(-1) };
+        private static FabxState NotLearning() => new FabxState { InstalledUtc = Now.AddDays(-10) };
+
+        private static FabxState WithApproval(ApprovalKind kind, ProcessIdentity who, string? resource)
+        {
+            var s = NotLearning();
+            s.Approvals.Add(Approvals.For(kind, who, resource));
+            return s;
+        }
+    }
+}

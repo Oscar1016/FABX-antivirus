@@ -25,6 +25,46 @@ namespace Fabx.Core.Tests
         [Fact] public void Critical_windows_process_starting_is_ignored() => Assert.Equal(Verdict.Ignore, Engine().Decide(Started(), Ms("svchost.exe"), NotLearning(), Now, false).Verdict);
         [Fact] public void Defender_reading_a_decoy_is_only_logged() => Assert.Equal(Verdict.LogOnly, Engine().Decide(Decoy(), Signed("MsMpEng.exe", "Microsoft Windows Publisher"), NotLearning(), Now, false).Verdict);
         [Fact]
+        public void Browser_started_with_remote_debugging_is_frozen_with_its_parent()
+        {
+            var d = Engine().Decide(BrowserStart("chrome.exe --remote-debugging-port=9222", Signed("Code.exe", "Microsoft Corporation")), Signed("chrome.exe", "Google LLC"), NotLearning(), Now, false);
+            Assert.Equal(Verdict.Freeze, d.Verdict);
+            Assert.True(d.IncludeParent);
+            Assert.Contains("robar cookies", d.Reason);
+        }
+
+        [Fact] public void During_learning_an_odd_browser_launch_only_alerts() =>
+            Assert.Equal(Verdict.AlertOnly, Engine().Decide(BrowserStart("chrome.exe --headless", null), Signed("chrome.exe", "Google LLC"), Learning(), Now, false).Verdict);
+
+        [Fact]
+        public void Approved_parent_may_debug_the_browser()
+        {
+            var parent = Signed("Code.exe", "Microsoft Corporation");
+            Assert.Equal(Verdict.LogOnly, Engine().Decide(BrowserStart("chrome.exe --remote-debugging-port=9222", parent), Signed("chrome.exe", "Google LLC"),
+                WithApproval(ApprovalKind.Resource, parent, DecisionEngine.BrowserDebuggingResource), Now, false).Verdict);
+        }
+
+        [Fact]
+        public void Odd_browser_launch_by_a_program_without_internet_is_frozen_even_while_learning()
+        {
+            var d = Engine().Decide(BrowserStart("chrome.exe --headless", Unsigned(@"C:\Users\ana\Downloads\x.exe")), Signed("chrome.exe", "Google LLC"), Learning(), Now, parentQuarantined: true);
+            Assert.Equal(Verdict.Freeze, d.Verdict);
+            Assert.True(d.IncludeParent);
+        }
+
+        [Fact]
+        public void Browser_opened_by_a_program_without_internet_is_frozen()
+        {
+            var d = Engine().Decide(BrowserStart("chrome.exe https://example.com", null), Signed("chrome.exe", "Google LLC"), Learning(), Now, parentQuarantined: true);
+            Assert.Equal(Verdict.Freeze, d.Verdict);
+            Assert.False(d.IncludeParent);
+            Assert.Equal("un programa sin internet abrió el navegador", d.Reason);
+        }
+
+        [Fact] public void Normal_browser_start_is_ignored() =>
+            Assert.Equal(Verdict.Ignore, Engine().Decide(BrowserStart("chrome.exe https://example.com", null), Signed("chrome.exe", "Google LLC"), NotLearning(), Now, false).Verdict);
+
+        [Fact]
         public void Decoy_owner_is_logged_and_the_decoy_retired()
         {
             var d = Engine().Decide(DecoyWithOwner("Exodus.exe", "Exodus Movement, Inc."), Signed("Exodus.exe", "Exodus Movement, Inc."), NotLearning(), Now, false);
@@ -101,6 +141,7 @@ namespace Fabx.Core.Tests
             new DecoyOpened(100, Now, P, "cartera Exodus", new DecoySpec { Path = P, Label = "cartera Exodus", Owners = { new OwnerSpec { ExeName = exe, Signer = signer } } });
         private static GuardedFileOpened ChromeLoginData() => new GuardedFileOpened(100, Now, ChromeSpec.Path, ChromeSpec);
         private static ProcessStarted Started() => new ProcessStarted(100, Now, 1);
+        private static ProcessStarted BrowserStart(string commandLine, ProcessIdentity? parent) => new ProcessStarted(100, Now, 1, commandLine, parent);
 
         private static ProcessIdentity Unsigned(string nameOrPath, int pid = 100, string sha = "AA", bool elevated = false) =>
             new ProcessIdentity(pid, 1, nameOrPath.IndexOf('\\') >= 0 ? nameOrPath : @"C:\Users\ana\Downloads\" + nameOrPath, sha, SignatureInfo.Unsigned, Now.AddSeconds(-1), elevated);

@@ -9,6 +9,29 @@ namespace Fabx.Core.Tests
     public class RulesTests
     {
         [Theory]
+        [InlineData("\"C:\\x\\chrome.exe\" --remote-debugging-port=9222 --headless", true)]
+        [InlineData("chrome.exe --headless=new https://a.b", true)]
+        [InlineData("chrome.exe --remote-debugging-pipe", true)]
+        [InlineData("firefox.exe -headless", true)]
+        [InlineData("firefox.exe --MARIONETTE", true)]
+        [InlineData("chrome.exe \"--remote-debugging-port=9222\"", true)]
+        [InlineData("chrome.exe --type=renderer --headless", false)]
+        [InlineData("chrome.exe https://a.b/?q=--headless", false)]
+        [InlineData("chrome.exe --headlessness", false)]
+        [InlineData("chrome.exe https://example.com", false)]
+        [InlineData(null, false)]
+        public void Browser_debug_launch(string? commandLine, bool expected) =>
+            Assert.Equal(expected, ProcessRules.IsBrowserDebugLaunch(FabxConfig.SafeDefault(), commandLine));
+
+        [Theory]
+        [InlineData(@"C:\Program Files\Google\Chrome\Application\chrome.exe", true)]
+        [InlineData(@"C:\Program Files (x86)\Microsoft\Edge\Application\MSEDGE.EXE", true)]
+        [InlineData(@"C:\Users\ana\AppData\Local\Programs\Opera\opera.exe", true)]
+        [InlineData(@"C:\Windows\System32\notepad.exe", false)]
+        public void Browsers_are_known_by_exe_name(string path, bool expected) =>
+            Assert.Equal(expected, ProcessRules.IsBrowser(FabxConfig.SafeDefault(), new ProcessIdentity(1, 0, path, "AA", SignatureInfo.Unsigned, DateTime.UtcNow)));
+
+        [Theory]
         [InlineData(@"C:\Users\ana\Downloads\Hack Launcher.exe", true)]
         [InlineData(@"C:\ProgramData\x\miner.exe", true)]
         [InlineData(@"E:\usb\tool.exe", true)]

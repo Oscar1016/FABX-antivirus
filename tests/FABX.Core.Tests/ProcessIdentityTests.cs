@@ -11,6 +11,21 @@ namespace Fabx.Core.Tests
     public class ProcessIdentityTests
     {
         [Fact]
+        public void Reads_the_command_line_of_another_process()
+        {
+            using var p = Tests.TestHelper.Start("wait", "--remote-debugging-port=9222");
+            try
+            {
+                System.Threading.Thread.Sleep(200);
+                Assert.Contains("--remote-debugging-port=9222", ProcessIdentity.CommandLineOf(p.Id));
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void Command_line_of_a_missing_process_is_null() => Assert.Null(ProcessIdentity.CommandLineOf(int.MaxValue - 1));
+
+        [Fact]
         public void Capture_running_helper()
         {
             using var p = TestHelper.Start("wait");

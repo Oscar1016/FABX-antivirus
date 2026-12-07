@@ -86,6 +86,27 @@ namespace Fabx.Core.Identity
             return GetProcessTimes(handle, out var creation, out _, out _, out _) ? DateTime.FromFileTimeUtc(creation) : null;
         }
 
+        /// <summary>
+        /// The command line a running process was started with (class 60 of NtQueryInformationProcess, which
+        /// needs only limited query rights), or null if it cannot be read. Never throws.
+        /// </summary>
+        public static string? CommandLineOf(int pid)
+        {
+            using var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (handle.IsInvalid) return null;
+            var size = 0;
+            var status = NtQueryInformationProcess(handle, ProcessCommandLineInformation, IntPtr.Zero, 0, out size);
+            if (status != STATUS_INFO_LENGTH_MISMATCH || size <= 0 || size > 1 << 20) return null;
+            var buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (NtQueryInformationProcess(handle, ProcessCommandLineInformation, buffer, size, out _) != 0) return null;
+                var text = Marshal.PtrToStructure<UNICODE_STRING>(buffer);
+                return text.Buffer == IntPtr.Zero ? "" : Marshal.PtrToStringUni(text.Buffer, text.Length / 2);
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+
         /// <summary>Full Win32 image path of a running process, or null if it cannot be opened.</summary>
         public static string? ImagePathOf(int pid)
         {

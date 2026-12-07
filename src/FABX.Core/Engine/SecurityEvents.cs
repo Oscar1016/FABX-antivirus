@@ -14,5 +14,7 @@ namespace Fabx.Core.Engine
     public sealed record GuardedFileOpened(int Pid, DateTime TimeUtc, string Path, GuardedFileSpec Spec) : SecurityEvent(Pid, TimeUtc);
 
     /// <summary>Layer 3: a new process started.</summary>
-    public sealed record ProcessStarted(int Pid, DateTime TimeUtc, int ParentPid) : SecurityEvent(Pid, TimeUtc);
+    /// <param name="CommandLine">Read by the engine for browsers (remote debugging, headless).</param>
+    /// <param name="Parent">The parent, identified by the engine for browsers (it may get frozen too).</param>
+    public sealed record ProcessStarted(int Pid, DateTime TimeUtc, int ParentPid, string? CommandLine = null, Identity.ProcessIdentity? Parent = null) : SecurityEvent(Pid, TimeUtc);
 }

@@ -13,6 +13,9 @@ namespace Fabx.Core.Engine
     /// </summary>
     public sealed class DecisionEngine
     {
+        /// <summary>Approval resource: this program may open browsers for remote debugging (developer tools).</summary>
+        public const string BrowserDebuggingResource = "browser-debugging";
+
         private readonly FabxConfig _config;
         private readonly int _ownPid;
 
@@ -68,20 +71,35 @@ namespace Fabx.Core.Engine
                     if (!freezing) return new Decision(Verdict.AlertOnly, $"leyó un archivo protegido ({onlyAlert}): {g.Spec.Label}");
                     return new Decision(Verdict.Freeze, $"leyó un archivo protegido: {g.Spec.Label}");
 
-                case ProcessStarted:
-                    return DecideStart(who, state, parentQuarantined);
+                case ProcessStarted start:
+                    return DecideStart(start, who, state, nowUtc, parentQuarantined);
 
                 default:
                     return new Decision(Verdict.Ignore, "evento desconocido");
             }
         }
 
-        private Decision DecideStart(ProcessIdentity who, FabxState state, bool parentQuarantined)
+        private Decision DecideStart(ProcessStarted start, ProcessIdentity who, FabxState state, DateTime nowUtc, bool parentQuarantined)
         {
             // Alive but without a readable path: Windows' minimal processes (Registry, MemCompression...).
             if (string.IsNullOrEmpty(who.ImagePath)) return new Decision(Verdict.LogOnly, "proceso sin ruta legible");
+
+            var isBrowser = ProcessRules.IsBrowser(_config, who);
+            if (isBrowser && ProcessRules.IsBrowserDebugLaunch(_config, start.CommandLine))
+            {
+                const string reason = "navegador lanzado con depuración remota u oculto (técnica para robar cookies)";
+                if (start.Parent is not null && Approvals.IsApproved(state, ApprovalKind.Resource, start.Parent, BrowserDebuggingResource))
+                    return new Decision(Verdict.LogOnly, reason + " (aprobado)");
+                // Launched by a program without internet: layer 3, so even while learning.
+                if (parentQuarantined) return new Decision(Verdict.Freeze, reason, IncludeParent: true);
+                if (!FreezingActive(state, _config, nowUtc))
+                    return new Decision(Verdict.AlertOnly, reason + (InLearning(state, _config, nowUtc) ? " (periodo de aprendizaje, solo aviso)" : " (congelado aún no activado, solo aviso)"));
+                return new Decision(Verdict.Freeze, reason, IncludeParent: true);
+            }
             if (parentQuarantined && ProcessRules.IsScriptHost(_config, who))
                 return new Decision(Verdict.Freeze, "un programa sin internet lanzó un intérprete de comandos");
+            if (parentQuarantined && isBrowser)
+                return new Decision(Verdict.Freeze, "un programa sin internet abrió el navegador");
             if (who.Signature.State == SignatureState.Valid) return new Decision(Verdict.Ignore, "programa firmado");
             if (who.IsElevated && !Approvals.IsApproved(state, ApprovalKind.AdminRun, who, null))
             {

@@ -311,7 +311,15 @@ namespace Fabx.Core.Engine
             }
 
             var isStart = e is ProcessStarted;
-            var parentQuarantined = isStart && ProcessRules.IsScriptHost(_config, identity) && IsParentQuarantined(identity);
+            var isBrowser = isStart && ProcessRules.IsBrowser(_config, identity);
+            // How a browser was launched, and by whom, decides whether it is driven to steal cookies.
+            if (isBrowser && e is ProcessStarted browserStart)
+                e = browserStart with
+                {
+                    CommandLine = browserStart.CommandLine ?? ProcessIdentity.CommandLineOf(identity.Pid),
+                    Parent = browserStart.Parent ?? IdentifyParent(identity),
+                };
+            var parentQuarantined = isStart && (isBrowser || ProcessRules.IsScriptHost(_config, identity)) && IsParentQuarantined(identity);
             var parentFrozen = isStart && IsParentFrozen(identity);
 
             var (quarantine, retire) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen);
@@ -686,6 +694,13 @@ namespace Fabx.Core.Engine
             }
         }
 
+        /// <summary>The live parent that started before <paramref name="who"/> (not a newer process with a reused PID), identified.</summary>
+        private ProcessIdentity? IdentifyParent(ProcessIdentity who)
+        {
+            var parent = ProcessIdentity.Peek(who.ParentPid);
+            return parent is null || parent.StartTimeUtc > who.StartTimeUtc ? null : Identify(parent, who.StartTimeUtc);
+        }
+
         private bool IsParentFrozen(ProcessIdentity who)
         {
             var parent = ProcessIdentity.Peek(who.ParentPid);
@@ -727,16 +742,20 @@ namespace Fabx.Core.Engine
             AddPending(who.Pid, who.StartTimeUtc, who.ImagePath, decision.Reason, now);
 
             if (!Tree.TryGetParent(who.Pid, out _)) Tree.Started(who.Pid, who.ParentPid, who.StartTimeUtc);
-            foreach (var pid in Tree.Descendants(who.Pid))
+            FreezeDescendants(who.Pid, $"hijo del proceso {who.Pid}: {decision.Reason}", now);
+
+            // The program that launched the browser to drive it is the real culprit (§5.3).
+            if (decision.IncludeParent && e is ProcessStarted { Parent: { } parent } && CanFreezeParent(parent))
             {
-                // Only the process the tree saw start: a child that exited may have left its PID to another.
-                if (!Tree.TryGetStart(pid, out var treeStart) || ProcessIdentity.Peek(pid) is not { } child) continue;
-                if ((child.StartTimeUtc - treeStart).Duration() > SameStartTolerance) continue;
-                if (IsNeverFreezeImage(child.ImagePath) || _frozen.Contains((pid, child.StartTimeUtc))) continue;
-                if (!SafeFreeze(new[] { pid })) continue;
-                _frozen.Add((pid, child.StartTimeUtc));
-                _acted[(pid, child.StartTimeUtc)] = FreezeRank;
-                AddPending(pid, child.StartTimeUtc, child.ImagePath, $"hijo del proceso {who.Pid}: {decision.Reason}", now);
+                var parentKey = (parent.Pid, parent.StartTimeUtc);
+                if (_frozen.Contains(parentKey) || SafeFreeze(new[] { parent.Pid }))
+                {
+                    if (_frozen.Add(parentKey))
+                        AddPending(parent.Pid, parent.StartTimeUtc, parent.ImagePath, $"lanzó el proceso {who.Pid}: {decision.Reason}", now);
+                    _acted[parentKey] = FreezeRank;
+                    if (!Tree.TryGetParent(parent.Pid, out _)) Tree.Started(parent.Pid, parent.ParentPid, parent.StartTimeUtc);
+                    FreezeDescendants(parent.Pid, $"hijo del proceso {parent.Pid}: {decision.Reason}", now);
+                }
             }
             Save();
             SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, who, ResourceOf(e), now));
@@ -746,6 +765,28 @@ namespace Fabx.Core.Engine
             return decision.Verdict == Verdict.FreezeAndWarnAdmin && PathRules.IsUserWritable(who.ImagePath)
                 && !Approvals.IsApproved(_state, ApprovalKind.Network, who, null) && MarkQuarantined(who);
         }
+
+        // Every descendant the tree saw start, except Windows processes that are never frozen.
+        private void FreezeDescendants(int rootPid, string reason, DateTime now)
+        {
+            foreach (var pid in Tree.Descendants(rootPid))
+            {
+                // Only the process the tree saw start: a child that exited may have left its PID to another.
+                if (!Tree.TryGetStart(pid, out var treeStart) || ProcessIdentity.Peek(pid) is not { } child) continue;
+                if ((child.StartTimeUtc - treeStart).Duration() > SameStartTolerance) continue;
+                if (IsNeverFreezeImage(child.ImagePath) || _frozen.Contains((pid, child.StartTimeUtc))) continue;
+                if (!SafeFreeze(new[] { pid })) continue;
+                _frozen.Add((pid, child.StartTimeUtc));
+                _acted[(pid, child.StartTimeUtc)] = FreezeRank;
+                AddPending(pid, child.StartTimeUtc, child.ImagePath, reason, now);
+            }
+        }
+
+        // Never FABX, explorer (the user opening a browser from the desktop) or another process that is never frozen;
+        // and only the parent that is still the same process (its PID was not reused).
+        private bool CanFreezeParent(ProcessIdentity parent) =>
+            parent.Pid != OwnPid && parent.Pid > 4 && !IsNeverFreeze(parent)
+            && ProcessIdentity.Peek(parent.Pid) is { } live && (live.StartTimeUtc - parent.StartTimeUtc).Duration() <= SameStartTolerance;
 
         /// <summary>Records the quarantine (in memory and, by hash, in the state). False if it already was.</summary>
         private bool MarkQuarantined(ProcessIdentity who)

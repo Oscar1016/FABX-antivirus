@@ -465,6 +465,49 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void Odd_browser_launch_freezes_the_browser_and_its_parent()
+        {
+            var (engine, fake) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            Thread.Sleep(50);
+            using var browser = TestHelper.Start("wait", "--remote-debugging-port=9222");
+            try
+            {
+                var who = ProcessIdentity.Capture(browser.Id)! with
+                {
+                    ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    ParentPid = parent.Id,
+                    Signature = new SignatureInfo(SignatureState.Valid, "Google LLC"),
+                    IsElevated = false,
+                };
+                engine.Handle(new ProcessStarted(browser.Id, DateTime.UtcNow, parent.Id), who);
+                Assert.Contains(fake.Frozen, f => f.Contains(browser.Id));
+                Assert.Contains(fake.Frozen, f => f.Contains(parent.Id));
+                Assert.Contains(engine.CurrentState.Pending, x => x.Pid == parent.Id);
+            }
+            finally { parent.Kill(); browser.Kill(); }
+        }
+
+        [Fact]
+        public void Normal_browser_start_freezes_nothing()
+        {
+            var (engine, fake) = NewEngine();
+            using var browser = TestHelper.Start("wait", "https://example.com");
+            try
+            {
+                var who = ProcessIdentity.Capture(browser.Id)! with
+                {
+                    ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    Signature = new SignatureInfo(SignatureState.Valid, "Google LLC"),
+                    IsElevated = false,
+                };
+                engine.Handle(new ProcessStarted(browser.Id, DateTime.UtcNow, who.ParentPid), who);
+                Assert.Empty(fake.Frozen);
+            }
+            finally { browser.Kill(); }
+        }
+
+        [Fact]
         public void Self_check_lets_the_actions_clean_up()
         {
             var (engine, fake) = NewEngine();

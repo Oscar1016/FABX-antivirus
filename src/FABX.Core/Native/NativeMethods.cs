@@ -41,6 +41,13 @@ namespace Fabx.Core.Native
         public static extern int NtQueryInformationProcess(SafeProcessHandle process, int processInformationClass,
             out PROCESS_BASIC_INFORMATION info, int length, out int returnLength);
 
+        public const int ProcessCommandLineInformation = 60;
+        public const int STATUS_INFO_LENGTH_MISMATCH = unchecked((int)0xC0000004);
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtQueryInformationProcess(SafeProcessHandle process, int processInformationClass,
+            IntPtr info, int length, out int returnLength);
+
         public const int TokenElevation = 20;
 
         [DllImport("advapi32.dll", SetLastError = true)]

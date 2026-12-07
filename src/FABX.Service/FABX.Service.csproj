@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Fabx.Service</RootNamespace>
+    <AssemblyTitle>FABX service</AssemblyTitle>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.ServiceProcess" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FABX.Core\FABX.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="config\fabx.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

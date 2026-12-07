@@ -1,0 +1,80 @@
+{
+  "learningDays": 3,
+  "holdTimeoutMs": 1500,
+
+  "decoys": [
+    { "path": "{AppData}\\Exodus\\exodus.wallet\\seed.seco", "label": "cartera Exodus", "hidden": false },
+    { "path": "{AppData}\\Electrum\\wallets\\default_wallet", "label": "cartera Electrum", "hidden": false },
+    { "path": "{AppData}\\atomic\\Local Storage\\leveldb\\000003.log", "label": "cartera Atomic", "hidden": false },
+    { "path": "{LocalAppData}\\Chromium\\User Data\\Default\\Login Data", "label": "contraseñas de Chromium", "hidden": false },
+    { "path": "{Desktop}\\contraseñas.txt", "label": "contraseñas.txt del escritorio", "hidden": true }
+  ],
+
+  "guardedFiles": [
+    { "path": "{LocalAppData}\\Google\\Chrome\\User Data\\*\\Login Data", "label": "contraseñas de Chrome",
+      "owners": [ { "signer": "Google LLC", "exeName": "chrome.exe" } ] },
+    { "path": "{LocalAppData}\\Google\\Chrome\\User Data\\*\\Network\\Cookies", "label": "cookies de Chrome",
+      "owners": [ { "signer": "Google LLC", "exeName": "chrome.exe" } ] },
+    { "path": "{LocalAppData}\\Google\\Chrome\\User Data\\*\\Web Data", "label": "tarjetas y autocompletar de Chrome",
+      "owners": [ { "signer": "Google LLC", "exeName": "chrome.exe" } ] },
+    { "path": "{LocalAppData}\\Google\\Chrome\\User Data\\Local State", "label": "clave de cifrado de Chrome",
+      "owners": [ { "signer": "Google LLC", "exeName": "chrome.exe" } ] },
+
+    { "path": "{LocalAppData}\\Microsoft\\Edge\\User Data\\*\\Login Data", "label": "contraseñas de Edge",
+      "owners": [ { "signer": "Microsoft Corporation", "exeName": "msedge.exe" } ] },
+    { "path": "{LocalAppData}\\Microsoft\\Edge\\User Data\\*\\Network\\Cookies", "label": "cookies de Edge",
+      "owners": [ { "signer": "Microsoft Corporation", "exeName": "msedge.exe" } ] },
+    { "path": "{LocalAppData}\\Microsoft\\Edge\\User Data\\*\\Web Data", "label": "tarjetas y autocompletar de Edge",
+      "owners": [ { "signer": "Microsoft Corporation", "exeName": "msedge.exe" } ] },
+    { "path": "{LocalAppData}\\Microsoft\\Edge\\User Data\\Local State", "label": "clave de cifrado de Edge",
+      "owners": [ { "signer": "Microsoft Corporation", "exeName": "msedge.exe" } ] },
+
+    { "path": "{LocalAppData}\\BraveSoftware\\Brave-Browser\\User Data\\*\\Login Data", "label": "contraseñas de Brave",
+      "owners": [ { "signer": "Brave Software, Inc.", "exeName": "brave.exe" } ] },
+    { "path": "{LocalAppData}\\BraveSoftware\\Brave-Browser\\User Data\\*\\Network\\Cookies", "label": "cookies de Brave",
+      "owners": [ { "signer": "Brave Software, Inc.", "exeName": "brave.exe" } ] },
+    { "path": "{LocalAppData}\\BraveSoftware\\Brave-Browser\\User Data\\Local State", "label": "clave de cifrado de Brave",
+      "owners": [ { "signer": "Brave Software, Inc.", "exeName": "brave.exe" } ] },
+
+    { "path": "{AppData}\\Mozilla\\Firefox\\Profiles\\*\\logins.json", "label": "contraseñas de Firefox",
+      "owners": [ { "signer": "Mozilla Corporation", "exeName": "firefox.exe" } ] },
+    { "path": "{AppData}\\Mozilla\\Firefox\\Profiles\\*\\key4.db", "label": "clave de contraseñas de Firefox",
+      "owners": [ { "signer": "Mozilla Corporation", "exeName": "firefox.exe" } ] },
+    { "path": "{AppData}\\Mozilla\\Firefox\\Profiles\\*\\cookies.sqlite", "label": "cookies de Firefox",
+      "owners": [ { "signer": "Mozilla Corporation", "exeName": "firefox.exe" } ] },
+
+    { "path": "{AppData}\\discord\\Local Storage\\leveldb\\*.ldb", "label": "sesión de Discord",
+      "owners": [ { "signer": "Discord Inc.", "exeName": "Discord.exe" } ] },
+    { "path": "{AppData}\\discord\\Local Storage\\leveldb\\*.log", "label": "sesión de Discord",
+      "owners": [ { "signer": "Discord Inc.", "exeName": "Discord.exe" } ] },
+
+    { "path": "{LocalAppData}\\Roblox\\LocalStorage\\RobloxCookies.dat", "label": "sesión de Roblox",
+      "owners": [ { "signer": "Roblox Corporation", "exeName": "RobloxPlayerBeta.exe" },
+                  { "signer": "Roblox Corporation", "exeName": "RobloxStudioBeta.exe" } ] }
+  ],
+
+  "logOnly": [
+    { "exeName": "MsMpEng.exe", "signer": "Microsoft Windows Publisher" },
+    { "exeName": "SearchProtocolHost.exe", "signer": "Microsoft Windows" },
+    { "exeName": "SearchIndexer.exe", "signer": "Microsoft Windows" },
+    { "exeName": "SearchFilterHost.exe", "signer": "Microsoft Windows" }
+  ],
+
+  "neverFreeze": [
+    { "exeName": "csrss.exe", "signer": "Microsoft Windows" },
+    { "exeName": "lsass.exe", "signer": "Microsoft Windows" },
+    { "exeName": "winlogon.exe", "signer": "Microsoft Windows" },
+    { "exeName": "wininit.exe", "signer": "Microsoft Windows" },
+    { "exeName": "services.exe", "signer": "Microsoft Windows" },
+    { "exeName": "smss.exe", "signer": "Microsoft Windows" },
+    { "exeName": "svchost.exe", "signer": "Microsoft Windows" },
+    { "exeName": "explorer.exe", "signer": "Microsoft Windows" },
+    { "exeName": "dwm.exe", "signer": "Microsoft Windows" },
+    { "exeName": "fontdrvhost.exe", "signer": "Microsoft Windows" }
+  ],
+
+  "scriptHosts": [
+    "powershell.exe", "pwsh.exe", "cmd.exe", "curl.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
+    "regsvr32.exe", "RegAsm.exe", "MSBuild.exe", "InstallUtil.exe", "AppLaunch.exe", "certutil.exe", "bitsadmin.exe"
+  ]
+}

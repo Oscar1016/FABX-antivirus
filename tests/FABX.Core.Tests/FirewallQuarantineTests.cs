@@ -1,0 +1,116 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using Fabx.Core.Identity;
+using Fabx.Core.Network;
+using Xunit;
+
+namespace Fabx.Core.Tests
+{
+    public class FirewallQuarantineTests
+    {
+        /// <summary>A copy of the test helper in a folder of its own: the rule only affects this copy.</summary>
+        internal static string CopyHelper()
+        {
+            var exe = TempFiles.NewPath(@"bloqueado\FABX.TestHelper.exe");
+            File.Copy(TestHelper.Path, exe);
+            return exe;
+        }
+
+        internal static string NewGroup() => "FABX-Test-" + Guid.NewGuid().ToString("N");
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Blocked_program_cannot_connect_and_unblocking_removes_the_rule()
+        {
+            Elevation.RequireAdmin();
+            var fw = new WindowsFirewallQuarantine(NewGroup());
+            var exe = CopyHelper();
+            try
+            {
+                Assert.True(fw.Block(exe, ProcessIdentity.Sha256Of(exe)));
+                Assert.True(fw.Block(exe, ProcessIdentity.Sha256Of(exe)));   // idempotent
+                Assert.Equal(new[] { exe }, fw.BlockedPaths());
+                var result = TempFiles.NewPath();
+                var sw = Stopwatch.StartNew();
+                using (var p = Process.Start(new ProcessStartInfo(exe, $"connect 192.0.2.1 443 \"{result}\"") { UseShellExecute = false, CreateNoWindow = true })!)
+                    Assert.True(p.WaitForExit(5000));
+                Assert.Equal("10013", File.ReadAllText(result).Trim());   // WSAEACCES: the firewall refuses it without sending anything
+                Assert.True(sw.ElapsedMilliseconds < 2000, $"{sw.ElapsedMilliseconds} ms");
+                Assert.True(fw.Unblock(exe));
+                Assert.Empty(fw.BlockedPaths());
+            }
+            finally { fw.RemoveAll(); }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Two_programs_with_the_same_name_get_their_own_rules()
+        {
+            Elevation.RequireAdmin();
+            var fw = new WindowsFirewallQuarantine(NewGroup());
+            var a = CopyHelper();
+            var b = CopyHelper();
+            try
+            {
+                Assert.True(fw.Block(a, "AA"));
+                Assert.True(fw.Block(b, "AA"));
+                Assert.True(fw.Unblock(a));
+                Assert.Equal(new[] { b }, fw.BlockedPaths());
+            }
+            finally { fw.RemoveAll(); }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Rules_of_deleted_programs_are_removed()
+        {
+            Elevation.RequireAdmin();
+            var fw = new WindowsFirewallQuarantine(NewGroup());
+            var exe = CopyHelper();
+            try
+            {
+                Assert.True(fw.Block(exe, "AA"));
+                File.Delete(exe);
+                Assert.Equal(1, fw.RemoveOrphans());
+                Assert.Empty(fw.BlockedPaths());
+            }
+            finally { fw.RemoveAll(); }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Open_connections_of_a_process_are_cut()
+        {
+            Elevation.RequireAdmin();
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                var result = TempFiles.NewPath();
+                using var p = TestHelper.Start("hold", port.ToString(), result);
+                using var accepted = listener.AcceptTcpClient();
+                Assert.True(SpinWait.SpinUntil(() => TempFiles.ReadAllLinesShared(result).Contains("connected"), 3000));
+                Assert.Equal(1, TcpConnections.CutIPv4(p.Id));
+                Assert.True(p.WaitForExit(3000));
+                Assert.Contains("closed", TempFiles.ReadAllLinesShared(result));
+            }
+            finally { listener.Stop(); }
+        }
+
+        [Fact]
+        public void Without_admin_rights_blocking_fails_without_throwing()
+        {
+            if (Elevation.IsElevated()) return;
+            var fw = new WindowsFirewallQuarantine(NewGroup());
+            Assert.False(fw.Block(@"C:\nope\x.exe", "AA"));
+            Assert.Empty(fw.BlockedPaths());
+            Assert.Equal(0, fw.RemoveOrphans());
+        }
+
+        [Fact]
+        public void Cutting_a_process_without_connections_cuts_nothing() =>
+            Assert.Equal(0, TcpConnections.CutIPv4(int.MaxValue - 1));
+    }
+}

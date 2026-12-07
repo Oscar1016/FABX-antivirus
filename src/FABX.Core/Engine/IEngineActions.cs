@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Fabx.Core.Freezing;
 using Fabx.Core.Identity;
+using Fabx.Core.Network;
 
 namespace Fabx.Core.Engine
 {
@@ -19,18 +21,28 @@ namespace Fabx.Core.Engine
         /// <summary>Thaws a process frozen while it was being identified, when the decision says it may go on.</summary>
         bool Resume(int pid);
 
+        /// <summary>Takes the program off the internet. The engine records the decision itself; this records only problems and extras.</summary>
         void QuarantineNetwork(ProcessIdentity who);
 
         /// <summary>Every decision except Ignore, and FABX's own problems.</summary>
         void Alert(EngineAlert alert);
+
+        /// <summary>The actions' part of the periodic self-check (orphan firewall rules).</summary>
+        void SelfCheck();
     }
 
-    /// <summary>Freezes with <see cref="ProcessFreezer"/> and writes everything to the history.</summary>
+    /// <summary>Freezes with <see cref="ProcessFreezer"/>, quarantines with the firewall, and writes everything to the history.</summary>
     public sealed class DefaultEngineActions : IEngineActions
     {
         private readonly History _history;
+        private readonly INetworkQuarantine? _network;
 
-        public DefaultEngineActions(History history) => _history = history;
+        /// <param name="network">Null: the network quarantine is not available (it is only recorded).</param>
+        public DefaultEngineActions(History history, INetworkQuarantine? network = null)
+        {
+            _history = history;
+            _network = network;
+        }
 
         public bool Freeze(IReadOnlyList<int> pids)
         {
@@ -43,9 +55,31 @@ namespace Fabx.Core.Engine
 
         public bool Resume(int pid) => ProcessFreezer.Resume(pid);
 
-        // The real firewall rules come in Plan 3; until then the decision is only recorded.
-        public void QuarantineNetwork(ProcessIdentity who) =>
-            Alert(new EngineAlert(Verdict.QuarantineNetwork, "cuarentena de red pendiente del Plan 3 (todavía no se bloquea)", who, null, DateTime.UtcNow));
+        public void QuarantineNetwork(ProcessIdentity who)
+        {
+            if (_network is null)
+            {
+                Alert(new EngineAlert(Verdict.LogOnly, "cuarentena de red no disponible", who, null, DateTime.UtcNow));
+                return;
+            }
+            var exe = Path.GetFileName(who.ImagePath);
+            if (!_network.Block(who.ImagePath, who.Sha256))
+                Alert(new EngineAlert(Verdict.AlertOnly, $"no se pudo crear la regla del firewall para {exe}", who, null, DateTime.UtcNow));
+            else if (!_network.IsEnforcing())
+                // The rule exists and will apply when the firewall is back; FABX never turns the firewall on itself.
+                Alert(new EngineAlert(Verdict.AlertOnly, $"el firewall de Windows está apagado o lo controla otro programa: {exe} no queda sin internet", who, null, DateTime.UtcNow));
+            var cut = TcpConnections.CutIPv4(who.Pid);
+            if (cut > 0)
+                Alert(new EngineAlert(Verdict.LogOnly, $"cortadas {cut} conexiones de {exe}", who, null, DateTime.UtcNow));
+        }
+
+        public void SelfCheck()
+        {
+            if (_network is null) return;
+            var removed = _network.RemoveOrphans();
+            if (removed > 0)
+                Alert(new EngineAlert(Verdict.LogOnly, $"quitadas {removed} reglas del firewall de programas que ya no existen", null, null, DateTime.UtcNow));
+        }
 
         public void Alert(EngineAlert alert)
         {

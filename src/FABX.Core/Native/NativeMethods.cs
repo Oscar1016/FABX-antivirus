@@ -235,6 +235,35 @@ namespace Fabx.Core.Native
         public static extern unsafe bool DeviceIoControl(SafeFileHandle device, uint ioControlCode, void* inBuffer, int inBufferSize,
             void* outBuffer, int outBufferSize, IntPtr bytesReturned, System.Threading.NativeOverlapped* overlapped);
 
+        // ---- TCP connections -------------------------------------------------------------
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MIB_TCPROW_OWNER_PID
+        {
+            public uint State;
+            public uint LocalAddr;
+            public uint LocalPort;
+            public uint RemoteAddr;
+            public uint RemotePort;
+            public uint OwningPid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MIB_TCPROW
+        {
+            public uint State;
+            public uint LocalAddr;
+            public uint LocalPort;
+            public uint RemoteAddr;
+            public uint RemotePort;
+        }
+
+        [DllImport("iphlpapi.dll")]
+        public static extern int GetExtendedTcpTable(IntPtr tcpTable, ref int size, bool order, int ipVersion, int tableClass, uint reserved);
+
+        [DllImport("iphlpapi.dll")]
+        public static extern int SetTcpEntry(ref MIB_TCPROW row);
+
         // ---- Audit policy ----------------------------------------------------------------
 
         public const uint POLICY_AUDIT_EVENT_SUCCESS = 0x1;

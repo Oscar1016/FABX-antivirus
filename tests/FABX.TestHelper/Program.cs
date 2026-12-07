@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 
 namespace Fabx.TestHelper
@@ -19,6 +21,8 @@ namespace Fabx.TestHelper
                 case "tick" when args.Length == 2: return Tick(args[1]);
                 case "open" when args.Length == 3: return Open(args[1], args[2]);
                 case "wait": Thread.Sleep(Timeout.Infinite); return 0;
+                case "connect" when args.Length == 4: return Connect(args[1], args[2], args[3]);
+                case "hold" when args.Length == 3: return Hold(args[1], args[2]);
                 default: return Usage();
             }
         }
@@ -61,9 +65,50 @@ namespace Fabx.TestHelper
             return exitCode;
         }
 
+        // Tries a TCP connection for up to 3 s and writes the SocketError number: 0 connected, 10060 timed out,
+        // 10013 refused by the firewall. Tests only ever use 192.0.2.1 (TEST-NET-1, leads nowhere) or 127.0.0.1.
+        private static int Connect(string ip, string port, string resultFile)
+        {
+            int code;
+            using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                try
+                {
+                    var pending = socket.BeginConnect(IPAddress.Parse(ip), int.Parse(port, CultureInfo.InvariantCulture), null, null);
+                    if (pending.AsyncWaitHandle.WaitOne(3000))
+                    {
+                        socket.EndConnect(pending);
+                        code = 0;
+                    }
+                    else code = (int)SocketError.TimedOut;
+                }
+                catch (SocketException e) { code = (int)e.SocketErrorCode; }
+            }
+            File.WriteAllText(resultFile, code.ToString(CultureInfo.InvariantCulture));
+            return 0;
+        }
+
+        // Connects to 127.0.0.1:<port>, writes "connected", reads until the connection ends, then writes "closed".
+        private static int Hold(string port, string resultFile)
+        {
+            using var log = new StreamWriter(new FileStream(resultFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { AutoFlush = true };
+            using var client = new TcpClient();
+            client.Connect(IPAddress.Loopback, int.Parse(port, CultureInfo.InvariantCulture));
+            log.WriteLine("connected");
+            try
+            {
+                var buffer = new byte[256];
+                var stream = client.GetStream();
+                while (stream.Read(buffer, 0, buffer.Length) > 0) { }
+            }
+            catch (IOException) { }
+            log.WriteLine("closed");
+            return 0;
+        }
+
         private static int Usage()
         {
-            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait");
+            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile>");
             return 1;
         }
     }

@@ -365,6 +365,8 @@ namespace Fabx.Core.Tests
         public bool Resume(int pid) { lock (Resumed) Resumed.Add(pid); return true; }
         public void QuarantineNetwork(ProcessIdentity who) { lock (Quarantined) Quarantined.Add(who); }
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); }
+        public int SelfChecks;
+        public void SelfCheck() => Interlocked.Increment(ref SelfChecks);
     }
 
     /// <summary>
@@ -395,6 +397,7 @@ namespace Fabx.Core.Tests
         public bool Resume(int pid) => _inner.Resume(pid);
         public void QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }
+        public void SelfCheck() => _inner.SelfCheck();
     }
 
     public class FabxEngineIntegrationTests

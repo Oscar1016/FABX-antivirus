@@ -56,6 +56,8 @@ namespace Fabx.Core.Engine
             switch (e)
             {
                 case DecoyOpened d:
+                    if (d.Spec is not null && ProcessRules.IsDecoyOwner(d.Spec, who))
+                        return new Decision(Verdict.LogOnly, "la aplicación real usa este cebo: se retira", RetireDecoy: true);
                     if (Approvals.IsApproved(state, ApprovalKind.Resource, who, d.Path)) return new Decision(Verdict.LogOnly, $"abrió un cebo (aprobado): {d.Label}");
                     if (!freezing) return new Decision(Verdict.AlertOnly, $"abrió un cebo ({onlyAlert}): {d.Label}");
                     return new Decision(Verdict.Freeze, $"abrió un cebo: {d.Label}");

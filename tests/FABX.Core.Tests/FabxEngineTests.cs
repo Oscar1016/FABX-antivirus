@@ -213,7 +213,7 @@ namespace Fabx.Core.Tests
             var profile = Profiles.NewProfile("ana", @"AppData\Roaming\discord\Local Storage\leveldb\000003.ldb");
             var config = FabxConfig.SafeDefault();
             config.GuardedFiles.Add(new GuardedFileSpec { Path = @"{AppData}\discord\Local Storage\leveldb\*.ldb", Label = "sesión de Discord" });
-            var guarded = FabxEngine.ResolveGuarded(config, new[] { profile }, new System.Collections.Generic.Dictionary<string, string>());
+            var guarded = FabxEngine.ResolveGuarded(config, new[] { profile }, Array.Empty<string>());
             var folder = Path.Combine(profile.ProfileDir, @"AppData\Roaming\discord\Local Storage\leveldb");
             Assert.NotNull(guarded.Match(Path.Combine(folder, "000003.ldb")));
             Assert.NotNull(guarded.Match(Path.Combine(folder, "000099.ldb")));   // created after start
@@ -259,7 +259,7 @@ namespace Fabx.Core.Tests
             var (decoys, realFiles) = FabxEngine.ResolveDecoys(config, new[] { profile }, state);
 
             Assert.Equal(new[] { exodus }, decoys.Keys);
-            Assert.Equal("cartera Exodus", decoys[exodus]);
+            Assert.Equal("cartera Exodus", decoys[exodus].Label);
             Assert.Equal(2, realFiles.Count);   // Electrum (never created by FABX) and the replaced Atomic file
         }
 
@@ -303,7 +303,7 @@ namespace Fabx.Core.Tests
                 var shell = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Windows\System32\cmd.exe", "EE",
                     new SignatureInfo(SignatureState.Valid, "Microsoft Windows"), DateTime.UtcNow);
                 engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
-                Assert.Empty(fake.Frozen);
+                Assert.DoesNotContain(fake.Frozen, pids => pids.Contains(shell.Pid));   // the parent was only frozen while its rule was created
             }
             finally { parent.Kill(); }
         }
@@ -319,7 +319,118 @@ namespace Fabx.Core.Tests
             Assert.Contains("abrió un cebo: cartera Exodus", h.ReadLast(5)[0]);
         }
 
+        [Fact] // Review Focus 4
+        public void Quarantine_freezes_the_program_while_the_rule_is_created()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe"));
+                Assert.Equal(new[] { "freeze " + p.Id, "quarantine " + p.Id, "resume " + p.Id }, fake.Calls);
+                Assert.Single(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact] // an elevated unsigned program is already frozen: the quarantine neither freezes nor thaws it
+        public void Quarantine_of_a_frozen_program_leaves_it_frozen()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe") with { IsElevated = true });
+                Assert.Equal(new[] { "freeze " + p.Id, "quarantine " + p.Id }, fake.Calls);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void Prepare_decoys_plants_them_and_watches_only_fabx_files()
+        {
+            var profile = TestDecoys.Profile("ana", @"AppData\Roaming\Electrum\config");   // the real Electrum is installed
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(TestDecoys.Exodus, TestDecoys.Electrum), profile: profile);
+            engine.PrepareDecoys();
+            var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            Assert.True(File.Exists(decoy));
+            Assert.Equal(new[] { decoy }, engine.DecoyPaths);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.StartsWith("cebos: 1 creados, 1 omitidos"));
+            Assert.Equal(3, engine.CurrentState.Inventory.Count);
+        }
+
+        [Fact] // Review Focus 1
+        public void Real_app_starting_from_its_install_folder_retires_the_decoy_first()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(TestDecoys.Exodus), profile: profile);
+            engine.PrepareDecoys();
+            var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            Assert.True(File.Exists(decoy));
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                var exe = Path.Combine(profile.ProfileDir, @"AppData\Local\exodus\app-1\Exodus.exe");
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), SignedLive(p, exe, "Exodus Movement, Inc."));
+                Assert.False(File.Exists(decoy));
+                Assert.False(Directory.Exists(Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus")));
+                Assert.Empty(fake.Frozen);
+                Assert.Empty(engine.DecoyPaths);
+                Assert.Empty(engine.CurrentState.Inventory);
+                Assert.Contains(fake.Alerts, a => a.Reason == "apareció la aplicación real de cartera Exodus: cebo retirado");
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact] // Review Focus 1
+        public void Real_app_opening_its_decoy_is_not_frozen_and_the_decoy_is_retired()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var spec = TestDecoys.Exodus;
+            spec.Owners.Add(new OwnerSpec { Signer = "Exodus Movement, Inc.", ExeName = "Exodus.exe" });
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(spec), profile: profile);
+            engine.PrepareDecoys();
+            var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, decoy, "cartera Exodus"), SignedLive(p, @"C:\Users\ana\AppData\Local\exodus\Exodus.exe", "Exodus Movement, Inc."));
+                Assert.Empty(fake.Frozen);
+                Assert.False(File.Exists(decoy));
+                Assert.Empty(engine.CurrentState.Inventory);
+                Assert.Empty(engine.DecoyPaths);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact] // a stealer that only shares the real app's file name is still frozen
+        public void Unsigned_program_named_like_the_owner_opening_a_decoy_is_frozen()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var spec = TestDecoys.Exodus;
+            spec.Owners.Add(new OwnerSpec { Signer = "Exodus Movement, Inc.", ExeName = "Exodus.exe" });
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(spec), profile: profile);
+            engine.PrepareDecoys();
+            var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, decoy, "cartera Exodus"), UnsignedLive(p, @"C:\Users\ana\Downloads\Exodus.exe"));
+                Assert.Single(fake.Frozen);
+                Assert.True(File.Exists(decoy));
+            }
+            finally { p.Kill(); }
+        }
+
         // ---- helpers -----------------------------------------------------------------------
+
+        /// <summary>The live test helper, presented with another path and a valid signature.</summary>
+        internal static ProcessIdentity SignedLive(Process p, string imagePath, string signer) =>
+            ProcessIdentity.Capture(p.Id)! with { ImagePath = imagePath, Signature = new SignatureInfo(SignatureState.Valid, signer), IsElevated = false };
+
+        /// <summary>The live test helper, presented with another path and no signature.</summary>
+        internal static ProcessIdentity UnsignedLive(Process p, string imagePath) =>
+            ProcessIdentity.Capture(p.Id)! with { ImagePath = imagePath, Signature = SignatureInfo.Unsigned, IsElevated = false };
 
         internal static EngineAlert SampleAlert(string reason) =>
             new EngineAlert(Verdict.Freeze, reason, new ProcessIdentity(42, 1, @"C:\Users\José Núñez\Downloads\x.exe", "AA", SignatureInfo.Unsigned, DateTime.UtcNow), @"C:\cebo", DateTime.UtcNow);
@@ -339,14 +450,16 @@ namespace Fabx.Core.Tests
         }
 
         /// <param name="learning">In the learning period (layers 1-2 only alert); otherwise learning is over and freezing is on.</param>
-        private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false, bool learning = false)
+        private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false, bool learning = false,
+            FabxConfig? config = null, UserProfile? profile = null)
         {
-            var config = FabxConfig.SafeDefault();
+            config ??= FabxConfig.SafeDefault();
             config.LearningDays = learning ? 3 : 0;
             var dir = TempFiles.NewDir("state");
             if (corruptState) File.WriteAllText(Path.Combine(dir, "state.json"), "{ roto");
             var fake = new FakeActions();
-            var options = new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"), Array.Empty<UserProfile>(), configError);
+            var options = new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"),
+                profile is null ? Array.Empty<UserProfile>() : new[] { profile }, configError);
             var engine = new FabxEngine(config, new StateStore(dir), fake, options);
             engine.CurrentState.FreezingEnabled = !learning;
             return (engine, fake);
@@ -360,10 +473,12 @@ namespace Fabx.Core.Tests
         public List<int> Resumed { get; } = new();
         public List<ProcessIdentity> Quarantined { get; } = new();
         public List<EngineAlert> Alerts { get; } = new();
+        /// <summary>"freeze &lt;pids&gt;", "resume &lt;pid&gt;", "quarantine &lt;pid&gt;", in order.</summary>
+        public List<string> Calls { get; } = new();
 
-        public bool Freeze(IReadOnlyList<int> pids) { lock (Frozen) Frozen.Add(pids.ToList()); return true; }
-        public bool Resume(int pid) { lock (Resumed) Resumed.Add(pid); return true; }
-        public void QuarantineNetwork(ProcessIdentity who) { lock (Quarantined) Quarantined.Add(who); }
+        public bool Freeze(IReadOnlyList<int> pids) { lock (Frozen) { Frozen.Add(pids.ToList()); Calls.Add("freeze " + string.Join(" ", pids)); } return true; }
+        public bool Resume(int pid) { lock (Frozen) { Resumed.Add(pid); Calls.Add("resume " + pid); } return true; }
+        public void QuarantineNetwork(ProcessIdentity who) { lock (Frozen) { Quarantined.Add(who); Calls.Add("quarantine " + who.Pid); } }
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); }
         public int SelfChecks;
         public void SelfCheck() => Interlocked.Increment(ref SelfChecks);

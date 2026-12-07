@@ -20,7 +20,7 @@ namespace Fabx.Core.Decoys
     public sealed record PlantReport(IReadOnlyList<string> Created, IReadOnlyList<SkippedDecoy> Skipped);
 
     /// <param name="Removed">Decoy files deleted (FABX's own folders go with them and are not listed).</param>
-    /// <param name="LeftAlone">Files and folders not deleted because they changed, hold something else, or became links.</param>
+    /// <param name="LeftAlone">Files and folders not deleted: changed, holding something else, links, or in use.</param>
     public sealed record RetireReport(IReadOnlyList<string> Removed, IReadOnlyList<string> LeftAlone);
 
     /// <summary>
@@ -97,9 +97,7 @@ namespace Fabx.Core.Decoys
 
             if (Exists(file))
             {
-                var mine = Find(state, file, CreatedKind.File);
-                reason = mine is not null && mine.Sha256.Length > 0 && string.Equals(mine.Sha256, ProcessIdentity.Sha256Of(file), StringComparison.OrdinalIgnoreCase)
-                    ? "" : NotFabxFile;
+                reason = IsIntactDecoy(state, file) ? "" : NotFabxFile;
                 return false;
             }
 
@@ -195,27 +193,52 @@ namespace Fabx.Core.Decoys
         /// Deletes the chosen inventory items: a file only if it still has the recorded hash, a folder only
         /// if it is empty, and never a link or anything reached through one (each item is opened without
         /// following links and its final path checked before deleting through that same handle).
-        /// Every chosen entry leaves the inventory, deleted or not: what is left is no longer FABX's.
+        /// What was not deleted leaves the inventory (it is no longer FABX's), except a file that is only
+        /// in use right now and the FABX folders that still hold only FABX items: those are retried later.
         /// </summary>
         public static RetireReport Retire(FabxState state, Func<CreatedItem, bool> which)
         {
             var chosen = state.Inventory.Where(i => i is not null && which(i)).ToList();
             var removed = new List<string>();
             var leftAlone = new List<string>();
+            var kept = new HashSet<CreatedItem>();
             foreach (var file in chosen.Where(i => i.Kind == CreatedKind.File))
             {
                 if (!Exists(file.Path)) continue;
-                if (TryDeleteFile(file.Path, file.Sha256)) removed.Add(file.Path);
-                else leftAlone.Add(file.Path);
+                switch (TryDeleteFile(file.Path, file.Sha256))
+                {
+                    case Deletion.Done: removed.Add(file.Path); break;
+                    case Deletion.InUse: leftAlone.Add(file.Path); kept.Add(file); break;
+                    default: leftAlone.Add(file.Path); break;
+                }
             }
+            var remaining = new HashSet<string>(state.Inventory.Where(i => i is not null && (!chosen.Contains(i) || kept.Contains(i))).Select(i => i.Path), StringComparer.OrdinalIgnoreCase);
             foreach (var folder in chosen.Where(i => i.Kind == CreatedKind.Folder).OrderByDescending(i => i.Path.Count(c => c == '\\')))
             {
-                if (!Exists(folder.Path)) continue;
-                if (!TryDeleteEmptyFolder(folder.Path)) leftAlone.Add(folder.Path);
+                if (!Exists(folder.Path) || TryDeleteEmptyFolder(folder.Path)) continue;
+                leftAlone.Add(folder.Path);
+                if (IsCleanFabxFolder(folder.Path, remaining))
+                {
+                    kept.Add(folder);
+                    remaining.Add(folder.Path);
+                }
             }
-            var treated = new HashSet<CreatedItem>(chosen);
-            state.Inventory.RemoveAll(i => i is null || treated.Contains(i));
+            var dropped = new HashSet<CreatedItem>(chosen.Where(i => !kept.Contains(i)));
+            state.Inventory.RemoveAll(i => i is null || dropped.Contains(i));
             return new RetireReport(removed, leftAlone);
+        }
+
+        private enum Deletion { Done, InUse, NotFabx }
+
+        // Still a real folder (not a link) holding only items the inventory keeps.
+        private static bool IsCleanFabxFolder(string path, HashSet<string> remaining)
+        {
+            try
+            {
+                var attributes = File.GetAttributes(path);
+                return (attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0 && !HasForeignEntries(path, remaining);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
         }
 
         /// <summary>
@@ -245,20 +268,23 @@ namespace Fabx.Core.Decoys
             return result;
         }
 
-        private static bool TryDeleteFile(string path, string sha256)
+        private static Deletion TryDeleteFile(string path, string sha256)
         {
             using var handle = CreateFile(path, GENERIC_READ | DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, IntPtr.Zero, OPEN_EXISTING,
                 FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
-            if (handle.IsInvalid || IsReparsePoint(handle) || !FinalPathIs(handle, path)) return false;
+            if (handle.IsInvalid) return Marshal.GetLastWin32Error() == ERROR_SHARING_VIOLATION ? Deletion.InUse : Deletion.NotFabx;
+            if (IsReparsePoint(handle) || !FinalPathIs(handle, path)) return Deletion.NotFabx;
             try
             {
                 // The stream is not disposed here: that would close the handle before marking it for deletion.
                 var stream = new FileStream(handle, FileAccess.Read, 4096, false);
+                if (stream.Length > DecoyContent.MaxSize) return Deletion.NotFabx;
                 using var sha = SHA256.Create();
                 var hash = string.Concat(sha.ComputeHash(stream).Select(b => b.ToString("X2")));
-                return sha256.Length > 0 && string.Equals(hash, sha256, StringComparison.OrdinalIgnoreCase) && MarkForDeletion(handle);
+                return sha256.Length > 0 && string.Equals(hash, sha256, StringComparison.OrdinalIgnoreCase) && MarkForDeletion(handle)
+                    ? Deletion.Done : Deletion.NotFabx;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Deletion.NotFabx; }
         }
 
         private static bool TryDeleteEmptyFolder(string path)
@@ -349,6 +375,24 @@ namespace Fabx.Core.Decoys
             state.Inventory.RemoveAll(i => i is null || string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
             state.Inventory.Add(new CreatedItem { Path = path, Kind = kind, Sha256 = sha256, CreatedUtc = nowUtc });
         }
+
+        /// <summary>
+        /// The file is one FABX created and nobody changed: listed in the inventory with the same hash.
+        /// A file bigger than any decoy is not hashed at all (it cannot be one, and hashing it would take long).
+        /// </summary>
+        internal static bool IsIntactDecoy(FabxState state, string path)
+        {
+            var mine = Find(state, path, CreatedKind.File);
+            if (mine is null || mine.Sha256.Length == 0) return false;
+            try
+            {
+                if (!File.Exists(path) || new FileInfo(path).Length > DecoyContent.MaxSize) return false;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
+            return string.Equals(mine.Sha256, ProcessIdentity.Sha256Of(path), StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsSameOrUnderFolder(string path, string folder) => IsSameOrUnder(path, folder);
 
         private static CreatedItem? Find(FabxState state, string path, CreatedKind kind) =>
             state.Inventory.FirstOrDefault(i => i is not null && i.Kind == kind && string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));

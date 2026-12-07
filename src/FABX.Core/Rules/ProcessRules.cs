@@ -17,6 +17,9 @@ namespace Fabx.Core.Rules
         /// <summary>Whether the process is one of the programs allowed to read this guarded file.</summary>
         public static bool IsOwner(GuardedFileSpec spec, ProcessIdentity who) => spec.Owners.Any(o => Matches(o.ExeName, o.Signer, who));
 
+        /// <summary>The real application of a decoy (same check as <see cref="IsOwner"/>): it gets the decoy retired, not frozen.</summary>
+        public static bool IsDecoyOwner(DecoySpec spec, ProcessIdentity who) => spec.Owners.Any(o => Matches(o.ExeName, o.Signer, who));
+
         /// <summary>By exe name only: a renamed or unsigned copy of a script host is just as suspect.</summary>
         public static bool IsScriptHost(FabxConfig config, ProcessIdentity who)
         {

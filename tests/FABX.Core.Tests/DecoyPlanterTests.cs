@@ -221,6 +221,35 @@ namespace Fabx.Core.Tests
             Assert.Equal(3, state.Inventory.Count);   // Exodus: file and two folders
         }
 
+        [Fact] // the real app may hold the decoy open: it is retired later, not forgotten
+        public void A_decoy_in_use_stays_in_the_inventory_for_a_later_retire()
+        {
+            var (p, state) = Planted(Exodus);
+            var decoy = Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            using (new FileStream(decoy, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var busy = DecoyPlanter.RetireAll(state);
+                Assert.Contains(decoy, busy.LeftAlone);
+                Assert.Equal(3, state.Inventory.Count);   // the file and its two clean FABX folders
+            }
+            var r = DecoyPlanter.RetireAll(state);
+            Assert.Equal(new[] { decoy }, r.Removed);
+            Assert.Empty(state.Inventory);
+            Assert.False(Directory.Exists(Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus")));
+        }
+
+        [Fact] // a huge file at a decoy path is never hashed: it cannot be FABX's
+        public void A_file_bigger_than_any_decoy_is_not_fabx()
+        {
+            var p = Profile("ana");
+            var state = new FabxState();
+            var file = DecoyPlanter.Plant(TestDecoys.Config(DesktopText), new[] { p }, state, Now).Created.Single();
+            File.SetAttributes(file, FileAttributes.Normal);
+            using (var fs = new FileStream(file, FileMode.Open)) fs.SetLength(DecoyContent.MaxSize + 1);
+            var again = DecoyPlanter.Plant(TestDecoys.Config(DesktopText), new[] { p }, state, Now);
+            Assert.Contains(again.Skipped, s => s.Reason.Contains("no es de FABX"));
+        }
+
         [Fact]
         public void Real_app_roots_are_found_by_marker_or_foreign_file()
         {

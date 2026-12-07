@@ -41,10 +41,11 @@ namespace Fabx.Core.Engine
             return null;
         }
 
-        /// <param name="decoys">Decoy paths: a decoy is never also a guarded file.</param>
-        public static GuardedFiles Resolve(FabxConfig config, IReadOnlyList<UserProfile> profiles, IReadOnlyDictionary<string, string> decoys)
+        /// <param name="decoyPaths">Decoy paths: a decoy is never also a guarded file.</param>
+        public static GuardedFiles Resolve(FabxConfig config, IReadOnlyList<UserProfile> profiles, IEnumerable<string> decoyPaths)
         {
             var result = new GuardedFiles();
+            var decoys = new HashSet<string>(decoyPaths, StringComparer.OrdinalIgnoreCase);
             foreach (var spec in config.GuardedFiles)
             {
                 var cut = spec.Path.LastIndexOfAny(new[] { '\\', '/' });
@@ -58,7 +59,7 @@ namespace Fabx.Core.Engine
                     continue;
                 }
                 foreach (var path in PathPattern.ExpandForAll(spec.Path, profiles))
-                    if (!decoys.ContainsKey(path)) result._exact[path] = spec;
+                    if (!decoys.Contains(path)) result._exact[path] = spec;
             }
             return result;
         }

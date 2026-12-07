@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Fabx.Core.Config;
+using Fabx.Core.Decoys;
 using Fabx.Core.Identity;
 using Fabx.Core.Oplocks;
 using Fabx.Core.Processes;
@@ -57,10 +58,12 @@ namespace Fabx.Core.Engine
         private readonly BlockingCollection<QueuedEvent> _fileQueue = new();
         private readonly BlockingCollection<QueuedEvent> _processQueue = new();
         private readonly CancellationTokenSource _stop = new();
-        private readonly Dictionary<string, string> _decoys = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, DecoySignal> _decoySignals = new(StringComparer.OrdinalIgnoreCase);
-        private readonly List<OplockGuard> _guards = new();
-        private GuardedFiles _guarded = new();
+        // Replaced whole, never changed in place: the ETW and oplock threads read it without the lock.
+        private volatile IReadOnlyDictionary<string, PlantedDecoy> _decoys = new Dictionary<string, PlantedDecoy>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, DecoySignal> _decoySignals = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, OplockGuard> _guards = new(StringComparer.OrdinalIgnoreCase);
+        private volatile GuardedFiles _guarded = new();
+        private bool _filesStarted;
         private ProcessStartWatcher? _processes;
         private FileOpenWatcher? _files;
         private Thread? _worker;
@@ -82,6 +85,9 @@ namespace Fabx.Core.Engine
 
         internal FabxState CurrentState => _state;
 
+        /// <summary>The decoys being watched now (FABX created them and they are intact).</summary>
+        internal IReadOnlyCollection<string> DecoyPaths => _decoys.Keys.ToList();
+
         /// <summary>Starts the watchers and the oplock guards on the decoys FABX created. Needs administrator rights.</summary>
         public void Start()
         {
@@ -91,17 +97,8 @@ namespace Fabx.Core.Engine
                 _started = true;
             }
 
-            List<string> realFiles;
-            lock (_gate)
-            {
-                var resolved = ResolveDecoys(_config, _options.Profiles, _state);
-                foreach (var pair in resolved.Decoys) _decoys[pair.Key] = pair.Value;
-                realFiles = resolved.RealFiles;
-            }
-            foreach (var path in realFiles)
-                SafeAlert(new EngineAlert(Verdict.LogOnly, $"hay un archivo real donde iría un cebo; no se vigila como cebo: {path}", null, path, DateTime.UtcNow));
-            _guarded = ResolveGuarded(_config, _options.Profiles, _decoys);
-            foreach (var path in _decoys.Keys) _decoySignals[path] = new DecoySignal();
+            PrepareDecoys();
+            _guarded = ResolveGuarded(_config, _options.Profiles, _decoys.Keys);
 
             _worker = new Thread(Work) { IsBackground = true, Name = "FABX engine" };
             _worker.Start();
@@ -126,15 +123,9 @@ namespace Fabx.Core.Engine
             if (!processesStarted && !filesStarted)
                 throw new InvalidOperationException("No arrancó ningún vigilante de FABX: revisa el historial.");
 
-            // Creating the decoys is Plan 3: guard the ones FABX already created. Without the file watcher
-            // nobody would identify the reader, so the oplocks would only delay it.
-            var hold = TimeSpan.FromMilliseconds(_config.HoldTimeoutMs);
-            foreach (var path in filesStarted ? _decoys.Keys.Where(File.Exists) : Enumerable.Empty<string>())
-            {
-                var guard = new OplockGuard(path, hold, OnDecoyBreak);
-                _guards.Add(guard);
-                guard.Arm();
-            }
+            // Without the file watcher nobody would identify the reader, so the oplocks would only delay it.
+            lock (_gate) _filesStarted = filesStarted;
+            if (filesStarted) GuardDecoys();
 
             ReportStartupProblems();
         }
@@ -160,12 +151,17 @@ namespace Fabx.Core.Engine
         internal void Handle(SecurityEvent e, ProcessIdentity? who, ProcessSnapshot? snapshot)
         {
             if (e.Pid == OwnPid) return;
+            if (e is DecoyOpened { Spec: null } opened && _decoys.TryGetValue(opened.Path, out var planted))
+                e = opened with { Spec = planted.Spec };
             var preFrozen = false;
             var gone = false;
             var identity = who;
+            // The real application of a decoy is starting: its decoys go before it can use them.
+            if (who is not null && e is ProcessStarted) RetireForRealApp(who.ImagePath);
             if (identity is null)
             {
                 var live = ProcessIdentity.Peek(e.Pid);
+                if (live is not null && e is ProcessStarted && live.StartTimeUtc <= e.TimeUtc) RetireForRealApp(live.ImagePath);
                 if (live is not null && live.StartTimeUtc <= e.TimeUtc)
                 {
                     lock (_gate)
@@ -192,6 +188,15 @@ namespace Fabx.Core.Engine
             var parentQuarantined = isStart && ProcessRules.IsScriptHost(_config, identity) && IsParentQuarantined(identity);
             var parentFrozen = isStart && IsParentFrozen(identity);
 
+            var (quarantine, retire) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen);
+            // Slow actions run outside the lock: creating a firewall rule takes a while, and decoy readers wait on it.
+            if (quarantine is not null) ApplyQuarantine(e, quarantine, identity);
+            if (retire is not null) RetireDecoyAt(retire);
+        }
+
+        /// <returns>A network quarantine to apply, and a decoy path to retire, once the lock is released.</returns>
+        private (Decision? Quarantine, string? Retire) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentQuarantined, bool parentFrozen)
+        {
             lock (_gate)
             {
                 var key = (identity.Pid, identity.StartTimeUtc);
@@ -199,25 +204,25 @@ namespace Fabx.Core.Engine
                 if (done >= FreezeRank)
                 {
                     if (preFrozen) SafeResume(identity.Pid);   // frozen meanwhile by another event: undo our extra suspend
-                    return;
+                    return (null, null);
                 }
 
                 var decision = _decisions.Decide(e, identity, _state, DateTime.UtcNow, parentQuarantined);
                 if (parentFrozen && !IsNeverFreeze(identity))
                     decision = new Decision(Verdict.Freeze, "hijo de un proceso congelado");
                 if (gone) decision = AfterExit(decision);
+                // Every decoy the real application opens is retired, even when its alert is not repeated.
+                var retire = decision.RetireDecoy && e is DecoyOpened opened ? opened.Path : null;
 
                 if (decision.Verdict == Verdict.Ignore)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    return;
+                    return (null, retire);
                 }
                 if (decision.Verdict == Verdict.QuarantineNetwork)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    if (_quarantined.Contains(key)) return;
-                    Quarantine(e, decision, identity);
-                    return;
+                    return (MarkQuarantined(identity) ? decision : null, retire);
                 }
 
                 // One action and one alert per process and level: a burst of 50 decoy opens is one freeze.
@@ -225,16 +230,15 @@ namespace Fabx.Core.Engine
                 if (done >= rank)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    return;
+                    return (null, retire);
                 }
                 if (_acted.Count > MaxRemembered) _acted.Clear();
                 _acted[key] = rank;
-                if (rank == FreezeRank) Freeze(e, decision, identity, preFrozen);
-                else
-                {
-                    if (preFrozen) SafeResume(identity.Pid);
-                    SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, identity, ResourceOf(e), DateTime.UtcNow));
-                }
+                if (rank == FreezeRank)
+                    return (Freeze(e, decision, identity, preFrozen) ? new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes") : null, retire);
+                if (preFrozen) SafeResume(identity.Pid);
+                SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, identity, ResourceOf(e), DateTime.UtcNow));
+                return (null, retire);
             }
         }
 
@@ -242,29 +246,137 @@ namespace Fabx.Core.Engine
         /// The decoy files to guard: only files FABX itself created (listed in the inventory with the same
         /// hash). A file at a decoy path that FABX did not create, or that changed since, is the user's real
         /// data (a real wallet): treating it as a decoy would freeze its own app, so it is only reported.
-        /// Missing decoys are skipped (creating them is Plan 3).
+        /// Missing decoys are skipped.
         /// </summary>
-        internal static (Dictionary<string, string> Decoys, List<string> RealFiles) ResolveDecoys(FabxConfig config, IReadOnlyList<UserProfile> profiles, FabxState state)
+        internal static (Dictionary<string, DecoySpec> Decoys, List<string> RealFiles) ResolveDecoys(FabxConfig config, IReadOnlyList<UserProfile> profiles, FabxState state)
         {
-            var decoys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var decoys = new Dictionary<string, DecoySpec>(StringComparer.OrdinalIgnoreCase);
             var realFiles = new List<string>();
             foreach (var decoy in config.Decoys)
             {
                 foreach (var path in PathPattern.ExpandForAll(decoy.Path, profiles))
                 {
                     if (decoys.ContainsKey(path) || !File.Exists(path)) continue;
-                    var created = state.Inventory.FirstOrDefault(i => i is not null && string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
-                    var hash = ProcessIdentity.Sha256Of(path);
-                    if (created is not null && hash.Length > 0 && string.Equals(created.Sha256, hash, StringComparison.OrdinalIgnoreCase))
-                        decoys[path] = decoy.Label;
+                    if (DecoyPlanter.IsIntactDecoy(state, path)) decoys[path] = decoy;
                     else realFiles.Add(path);
                 }
             }
             return (decoys, realFiles);
         }
 
-        internal static GuardedFiles ResolveGuarded(FabxConfig config, IReadOnlyList<UserProfile> profiles, IReadOnlyDictionary<string, string> decoys) =>
-            GuardedFiles.Resolve(config, profiles, decoys);
+        internal static GuardedFiles ResolveGuarded(FabxConfig config, IReadOnlyList<UserProfile> profiles, IEnumerable<string> decoyPaths) =>
+            GuardedFiles.Resolve(config, profiles, decoyPaths);
+
+        /// <summary>
+        /// Creates the missing decoys (golden rule, <see cref="DecoyPlanter"/>), saves the inventory and starts
+        /// treating every intact decoy as one. Called by <see cref="Start"/> before the watchers.
+        /// </summary>
+        internal void PrepareDecoys()
+        {
+            PlantReport report;
+            lock (_gate)
+            {
+                report = DecoyPlanter.Plant(_config, _options.Profiles, _state, DateTime.UtcNow);
+                if (report.Created.Count > 0) Save();
+            }
+            SafeAlert(new EngineAlert(Verdict.LogOnly, PlantSummary(report), null, null, DateTime.UtcNow));
+            foreach (var path in LoadDecoys())
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"hay un archivo real donde iría un cebo; no se vigila como cebo: {path}", null, path, DateTime.UtcNow));
+        }
+
+        internal static string PlantSummary(PlantReport report)
+        {
+            var text = $"cebos: {report.Created.Count} creados, {report.Skipped.Count} omitidos";
+            if (report.Skipped.Count == 0) return text;
+            return text + " (" + string.Join("; ", report.Skipped.GroupBy(s => s.Reason).Select(g => $"{g.Key}: {g.Count()}")) + ")";
+        }
+
+        /// <summary>Resolves the intact decoys and where their real application would live; returns the real files found at decoy paths.</summary>
+        private List<string> LoadDecoys()
+        {
+            (Dictionary<string, DecoySpec> Decoys, List<string> RealFiles) resolved;
+            lock (_gate) resolved = ResolveDecoys(_config, _options.Profiles, _state);
+            var planted = new Dictionary<string, PlantedDecoy>(StringComparer.OrdinalIgnoreCase);
+            // Per profile: Ana's Exodus starting retires Ana's decoy, not Bea's.
+            foreach (var profile in _options.Profiles)
+            {
+                foreach (var spec in _config.Decoys)
+                {
+                    foreach (var path in PathPattern.Expand(spec.Path, profile).Where(resolved.Decoys.ContainsKey))
+                    {
+                        if (planted.ContainsKey(path)) continue;
+                        var folder = Path.GetDirectoryName(path) ?? "";
+                        var root = spec.Root.Length == 0 || spec.Root.IndexOf('*') >= 0 ? null
+                            : PathPattern.Expand(spec.Root, profile).FirstOrDefault(r => DecoyPlanter.IsSameOrUnderFolder(folder, r));
+                        var prefixes = spec.RealAppMarkers.Where(m => m.IndexOf('*') < 0).SelectMany(m => PathPattern.Expand(m, profile)).ToList();
+                        if (root is not null) prefixes.Add(root);
+                        planted[path] = new PlantedDecoy(path, spec, root, prefixes);
+                    }
+                }
+            }
+            foreach (var path in planted.Keys) _decoySignals.GetOrAdd(path, _ => new DecoySignal());
+            _decoys = planted;
+            return resolved.RealFiles;
+        }
+
+        /// <summary>Holds every decoy with an oplock, so a reader waits until it is identified and frozen.</summary>
+        private void GuardDecoys()
+        {
+            var hold = TimeSpan.FromMilliseconds(_config.HoldTimeoutMs);
+            var toArm = new List<OplockGuard>();
+            lock (_gate)
+            {
+                if (_disposed) return;
+                foreach (var path in _decoys.Keys)
+                {
+                    if (_guards.ContainsKey(path) || !File.Exists(path)) continue;
+                    var guard = new OplockGuard(path, hold, OnDecoyBreak);
+                    _guards[path] = guard;
+                    toArm.Add(guard);
+                }
+            }
+            foreach (var guard in toArm) guard.Arm();
+        }
+
+        /// <summary>A process starting from inside a decoy's real-app folder retires that decoy first.</summary>
+        private void RetireForRealApp(string imagePath)
+        {
+            if (string.IsNullOrEmpty(imagePath)) return;
+            foreach (var planted in _decoys.Values.ToList())
+                if (planted.RealAppPrefixes.Any(prefix => DecoyPlanter.IsSameOrUnderFolder(imagePath, prefix)))
+                    RetireDecoyAt(planted.Path);
+        }
+
+        /// <summary>
+        /// The real application appeared: stop treating the decoy as one, then delete it and FABX's folders
+        /// above it (only what is still FABX's; see <see cref="DecoyPlanter.Retire"/>).
+        /// </summary>
+        private void RetireDecoyAt(string path)
+        {
+            PlantedDecoy? planted;
+            lock (_gate)
+            {
+                if (!_decoys.TryGetValue(path, out planted)) return;
+                var remaining = new Dictionary<string, PlantedDecoy>(StringComparer.OrdinalIgnoreCase);
+                foreach (var pair in _decoys)
+                    if (!string.Equals(pair.Key, path, StringComparison.OrdinalIgnoreCase)) remaining[pair.Key] = pair.Value;
+                _decoys = remaining;
+                // Lets go of the decoy at once: a reader held by its oplock continues.
+                if (_guards.TryGetValue(path, out var guard))
+                {
+                    guard.Dispose();
+                    _guards.Remove(path);
+                }
+            }
+            _files?.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
+            lock (_gate)
+            {
+                DecoyPlanter.Retire(_state, i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase)
+                    || (i.Kind == CreatedKind.Folder && planted.Root is not null && DecoyPlanter.IsSameOrUnderFolder(i.Path, planted.Root)));
+                Save();
+            }
+            SafeAlert(new EngineAlert(Verdict.LogOnly, $"apareció la aplicación real de {planted.Spec.Label}: cebo retirado", null, path, DateTime.UtcNow));
+        }
 
         /// <summary>Tells the user when the configuration or the saved state could not be used.</summary>
         internal void ReportStartupProblems()
@@ -284,7 +396,9 @@ namespace Fabx.Core.Engine
                 _disposed = true;
             }
             _stop.Cancel();
-            foreach (var guard in _guards) guard.Dispose();
+            List<OplockGuard> guards;
+            lock (_gate) guards = _guards.Values.ToList();
+            foreach (var guard in guards) guard.Dispose();
             _files?.Dispose();
             _processes?.Dispose();
             _worker?.Join(TimeSpan.FromSeconds(2));
@@ -295,9 +409,9 @@ namespace Fabx.Core.Engine
 
         private void OnFileOpened(FileOpenEvent e)
         {
-            if (_decoys.TryGetValue(e.Path, out var label))
+            if (_decoys.TryGetValue(e.Path, out var planted))
             {
-                try { Handle(new DecoyOpened(e.Pid, e.ReceivedUtc, e.Path, label), null, null); }
+                try { Handle(new DecoyOpened(e.Pid, e.ReceivedUtc, e.Path, planted.Spec.Label, planted.Spec), null, null); }
                 finally { Signal(e.Path); }
                 return;
             }
@@ -465,9 +579,10 @@ namespace Fabx.Core.Engine
             return _config.NeverFreeze.Any(m => string.Equals(m.ExeName, exe, StringComparison.OrdinalIgnoreCase));
         }
 
-        // ---- actions (called under _gate) ------------------------------------------------
+        // ---- actions (called under _gate unless said otherwise) ---------------------------
 
-        private void Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen)
+        /// <returns>True when the process must also lose internet (an unsigned program run as administrator).</returns>
+        private bool Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen)
         {
             var now = DateTime.UtcNow;
             var key = (who.Pid, who.StartTimeUtc);
@@ -476,7 +591,7 @@ namespace Fabx.Core.Engine
             {
                 // Refused (explorer, a critical process) or gone: its children are left alone too.
                 SafeAlert(new EngineAlert(decision.Verdict, decision.Reason + " (no se pudo congelar)", who, ResourceOf(e), now));
-                return;
+                return false;
             }
             _frozen.Add(key);
             AddPending(who.Pid, who.StartTimeUtc, who.ImagePath, decision.Reason, now);
@@ -498,21 +613,34 @@ namespace Fabx.Core.Engine
 
             // An unsigned program run as administrator also stays without internet (§5.4), even if the
             // user later trusts it to run.
-            if (decision.Verdict == Verdict.FreezeAndWarnAdmin && PathRules.IsUserWritable(who.ImagePath)
-                && !Approvals.IsApproved(_state, ApprovalKind.Network, who, null) && !_quarantined.Contains(key))
-                Quarantine(e, new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes"), who);
+            return decision.Verdict == Verdict.FreezeAndWarnAdmin && PathRules.IsUserWritable(who.ImagePath)
+                && !Approvals.IsApproved(_state, ApprovalKind.Network, who, null) && MarkQuarantined(who);
         }
 
-        private void Quarantine(SecurityEvent e, Decision decision, ProcessIdentity who)
+        /// <summary>Records the quarantine (in memory and, by hash, in the state). False if it already was.</summary>
+        private bool MarkQuarantined(ProcessIdentity who)
         {
-            _quarantined.Add((who.Pid, who.StartTimeUtc));
+            if (!_quarantined.Add((who.Pid, who.StartTimeUtc))) return false;
             if (who.Sha256.Length > 0 && !_state.QuarantinedNetwork.Contains(who.Sha256, StringComparer.OrdinalIgnoreCase))
             {
                 _state.QuarantinedNetwork.Add(who.Sha256);
                 Save();
             }
+            return true;
+        }
+
+        /// <summary>
+        /// Outside the lock. The program is frozen while its rule is created and thawed again (§5.4), so it
+        /// cannot connect in its first milliseconds; one that was already frozen stays frozen.
+        /// </summary>
+        private void ApplyQuarantine(SecurityEvent e, Decision decision, ProcessIdentity who)
+        {
+            bool alreadyFrozen;
+            lock (_gate) alreadyFrozen = _frozen.Contains((who.Pid, who.StartTimeUtc));
+            var frozenHere = !alreadyFrozen && !IsNeverFreezeImage(who.ImagePath) && SafeFreeze(new[] { who.Pid });
             try { _actions.QuarantineNetwork(who); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            if (frozenHere) SafeResume(who.Pid);
             SafeAlert(new EngineAlert(Verdict.QuarantineNetwork, decision.Reason, who, ResourceOf(e), DateTime.UtcNow));
         }
 
@@ -570,6 +698,10 @@ namespace Fabx.Core.Engine
         };
 
         private sealed record QueuedEvent(SecurityEvent Event, ProcessSnapshot? Snapshot);
+
+        /// <param name="Root">FABX's highest folder for this decoy, if it created one.</param>
+        /// <param name="RealAppPrefixes">Folders (markers and root) a program of the real application runs from.</param>
+        private sealed record PlantedDecoy(string Path, DecoySpec Spec, string? Root, IReadOnlyList<string> RealAppPrefixes);
 
         private sealed class DecoySignal
         {

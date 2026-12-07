@@ -24,6 +24,17 @@ namespace Fabx.Core.Tests
         [Fact] public void Critical_windows_process_is_never_frozen_only_alerted() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(), Ms("csrss.exe"), NotLearning(), Now, false).Verdict);
         [Fact] public void Critical_windows_process_starting_is_ignored() => Assert.Equal(Verdict.Ignore, Engine().Decide(Started(), Ms("svchost.exe"), NotLearning(), Now, false).Verdict);
         [Fact] public void Defender_reading_a_decoy_is_only_logged() => Assert.Equal(Verdict.LogOnly, Engine().Decide(Decoy(), Signed("MsMpEng.exe", "Microsoft Windows Publisher"), NotLearning(), Now, false).Verdict);
+        [Fact]
+        public void Decoy_owner_is_logged_and_the_decoy_retired()
+        {
+            var d = Engine().Decide(DecoyWithOwner("Exodus.exe", "Exodus Movement, Inc."), Signed("Exodus.exe", "Exodus Movement, Inc."), NotLearning(), Now, false);
+            Assert.Equal(Verdict.LogOnly, d.Verdict);
+            Assert.True(d.RetireDecoy);
+        }
+
+        [Fact] public void Unsigned_copy_of_the_decoy_owner_is_frozen() =>
+            Assert.Equal(Verdict.Freeze, Engine().Decide(DecoyWithOwner("Exodus.exe", "Exodus Movement, Inc."), Unsigned("Exodus.exe"), NotLearning(), Now, false).Verdict);
+
         [Fact] public void Unknown_process_opening_a_decoy_is_frozen() => Assert.Equal(Verdict.Freeze, Engine().Decide(Decoy(), Unsigned("Hack Launcher.exe"), NotLearning(), Now, false).Verdict);
         [Fact] public void Signed_unknown_app_opening_a_decoy_is_frozen_too() => Assert.Equal(Verdict.Freeze, Engine().Decide(Decoy(), Signed("cmd.exe", "Microsoft Windows"), NotLearning(), Now, false).Verdict);
         [Fact] public void During_learning_decoys_only_alert() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(), Unsigned("x.exe"), Learning(), Now, false).Verdict);
@@ -86,6 +97,8 @@ namespace Fabx.Core.Tests
         }
 
         private static DecoyOpened Decoy(int pid = 100, string path = P) => new DecoyOpened(pid, Now, path, "cartera Exodus");
+        private static DecoyOpened DecoyWithOwner(string exe, string signer) =>
+            new DecoyOpened(100, Now, P, "cartera Exodus", new DecoySpec { Path = P, Label = "cartera Exodus", Owners = { new OwnerSpec { ExeName = exe, Signer = signer } } });
         private static GuardedFileOpened ChromeLoginData() => new GuardedFileOpened(100, Now, ChromeSpec.Path, ChromeSpec);
         private static ProcessStarted Started() => new ProcessStarted(100, Now, 1);
 

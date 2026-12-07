@@ -116,6 +116,7 @@ Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) 
 
 - **Cerrar y poner en cuarentena:** mata el proceso y su árbol, mueve el ejecutable a una carpeta de cuarentena protegida (solo admins, sin permiso de ejecución) y lo registra.
 - **Es mío** (con confirmación de Windows): reanuda y lo permite para ese archivo — por editor + nombre si está firmado, por hash si no. Se puede deshacer desde el historial.
+- **Reanudar o cerrar es para todo el grupo** (añadido tras las pruebas del Plan 2): el programa y los hijos que se congelaron con él, como su `conhost.exe` (todos están en los pendientes). Si solo se trata el programa, sus hijos se quedan congelados para siempre. Y se reanuda hasta que ningún hilo quede suspendido: si algo lo congeló dos veces, una sola reanudación lo deja congelado.
 - Si nadie responde, **sigue congelado**. Si el servicio se reinicia, recupera los pendientes y vuelve a mostrar el aviso.
 - Historial de los últimos 90 días; exportarlo es siempre decisión del usuario y oculta el nombre de usuario de las rutas.
 - Idiomas: español e inglés (según Windows).

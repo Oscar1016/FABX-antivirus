@@ -61,7 +61,14 @@ namespace Fabx.Core.Processes
             _session.Source.Dynamic.All += OnEvent;
             _session.EnableProvider(Provider, TraceEventLevel.Informational, ProcessKeyword);
 
-            _thread = new Thread(() => _session.Source.Process()) { IsBackground = true, Name = "FABX ETW process watcher" };
+            // Read the session into a local: Dispose may clear the field before the thread runs, and an
+            // exception on this thread would end the whole service.
+            var session = _session;
+            _thread = new Thread(() =>
+            {
+                try { session.Source.Process(); }
+                catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
+            }) { IsBackground = true, Name = "FABX ETW process watcher" };
             _thread.Start();
             _flusher = new Timer(_ => Flush(), null, FlushInterval, FlushInterval);
         }

@@ -42,7 +42,11 @@ namespace Fabx.Service
             using (engine)
             using (var stop = new ManualResetEventSlim())
             {
-                Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); };
+                Console.WriteLine("FABX en marcha");   // tests wait for this exact line
+                Console.WriteLine("Pulsa Enter o Ctrl+C para parar. Los procesos congelados seguirán congelados.");
+                Console.Out.Flush();
+                try { Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); }; }
+                catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { /* started without a console: Enter still works */ }
                 var input = new Thread(() =>
                 {
                     try { Console.ReadLine(); }
@@ -50,8 +54,6 @@ namespace Fabx.Service
                     stop.Set();
                 }) { IsBackground = true };
                 input.Start();
-                Console.WriteLine("FABX en marcha");   // tests wait for this exact line
-                Console.WriteLine("Pulsa Enter o Ctrl+C para parar. Los procesos congelados seguirán congelados.");
                 stop.Wait();
             }
             Console.WriteLine("FABX parado");

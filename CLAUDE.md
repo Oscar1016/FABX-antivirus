@@ -21,6 +21,17 @@ Tests que necesitan administrador (`Category=RequiresAdmin`): se ejecutan en una
 dotnet test --arch x64 --filter "Category=RequiresAdmin"
 ```
 
+Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSBUILDDISABLENODEREUSE=1`): si no, la ventana elevada se queda esperando a los procesos de compilación. Los tests elevados aprueban `AdminRun` para el ayudante de pruebas: corren como administrador y, sin esa aprobación, la regla "sin firma y elevado" lo congela al arrancar.
+
+## Probar el servicio a mano (modo consola, ventana de administrador)
+
+```powershell
+& "$env:FABX_OUT\FABX.Servicein\Release
+et481\win-x64\FABX.Service.exe" --console --config <fabx.json> --state <carpeta vacía propia>
+```
+
+Escribe `FABX en marcha` cuando está listo y para con Enter o Ctrl+C (los procesos congelados siguen congelados). Usa sesiones ETW propias (`FABX-Console-*`), así que no interfiere con el servicio instalado. **Nunca** apuntes `--state` a una carpeta con archivos tuyos (se niega, pero no lo intentes): le pone permisos solo para SYSTEM y Administradores. Solo vigila como cebo los archivos del inventario de `state.json` (los que crea FABX, Plan 3); un archivo real en la ruta de un cebo se deja en paz.
+
 ## Reglas
 
 - Target `net481`, x64, Windows 11 22H2+. C# moderno con polyfills en `src/FABX.Core/Polyfills.cs`.

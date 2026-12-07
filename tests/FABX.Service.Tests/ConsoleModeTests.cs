@@ -28,14 +28,18 @@ namespace Fabx.Service.Tests
             var lines = ReadLines(service);
             try
             {
-                Assert.True(WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(15)), "the service did not report it was running");
+                var seen = new System.Collections.Generic.List<string>();
+                var running = WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(30), seen);
+                Assert.True(running, "the service did not report it was running. Exited: " + service.HasExited
+                    + (service.HasExited ? " (code " + service.ExitCode + ")" : "") + ". Output: " + string.Join(" | ", seen));
                 var result = TempFiles.NewPath();
                 using var p = Fabx.Core.Tests.TestHelper.Start("open", decoy, result);
                 try
                 {
                     Thread.Sleep(2500);
                     Assert.False(File.Exists(result));   // frozen before reading
-                    Assert.Contains("wallet.dat", File.ReadAllText(Path.Combine(state, "history.jsonl")));
+                    var history = File.ReadAllText(Path.Combine(state, "history.jsonl"));
+                    Assert.True(history.Contains("\"verdict\":\"Freeze\"") && history.Contains("wallet.dat"), history);
                     service.StandardInput.WriteLine();
                     Assert.True(service.WaitForExit(5000));
                     Assert.True(IsSuspended(p), "a frozen process stays frozen when FABX stops");
@@ -58,6 +62,9 @@ namespace Fabx.Service.Tests
             var store = new StateStore(stateDir);
             var s = store.Load();
             s.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
+            // The test runs as administrator, so the unsigned helper starts elevated: approve that, or it is
+            // frozen at start (by the "unsigned program run as administrator" rule) before it opens the decoy.
+            s.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = ProcessIdentity.Sha256Of(Fabx.Core.Tests.TestHelper.Path), CreatedUtc = DateTime.UtcNow });
             store.Save(s);
         }
 
@@ -85,11 +92,15 @@ namespace Fabx.Service.Tests
             return lines;
         }
 
-        private static bool WaitForLine(BlockingCollection<string> lines, string expected, TimeSpan timeout)
+        private static bool WaitForLine(BlockingCollection<string> lines, string expected, TimeSpan timeout, System.Collections.Generic.List<string> seen)
         {
             var deadline = DateTime.UtcNow + timeout;
             while (DateTime.UtcNow < deadline)
-                if (lines.TryTake(out var line, 100) && line.Contains(expected)) return true;
+            {
+                if (!lines.TryTake(out var line, 100)) continue;
+                seen.Add(line);
+                if (line.Contains(expected)) return true;
+            }
             return false;
         }
 

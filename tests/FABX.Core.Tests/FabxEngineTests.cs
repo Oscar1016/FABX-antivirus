@@ -211,17 +211,24 @@ namespace Fabx.Core.Tests
             {
                 Thread.Sleep(2500);
                 Assert.Contains(fake.Frozen, pids => pids.Contains(p.Id));
+                // Frozen because of the decoy, not because of another rule.
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.Freeze && a.Who?.Pid == p.Id && string.Equals(a.Resource, decoy, StringComparison.OrdinalIgnoreCase));
                 Assert.False(File.Exists(result));   // frozen inside the open: never read a byte
             }
             finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
         }
 
-        /// <summary>A state store whose inventory says FABX created this decoy (as Plan 3 will record it).</summary>
+        /// <summary>
+        /// A state store whose inventory says FABX created this decoy (as Plan 3 will record it). The test
+        /// helper is approved to run elevated: these tests run as administrator, so without that approval the
+        /// unsigned helper would be frozen as soon as it starts, before it ever touches the decoy.
+        /// </summary>
         internal static StateStore StoreWithDecoy(string decoy, string? directory = null)
         {
             var store = new StateStore(directory ?? TempFiles.NewDir("s"));
             var state = store.Load();
             state.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
+            state.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = ProcessIdentity.Sha256Of(TestHelper.Path), CreatedUtc = DateTime.UtcNow });
             store.Save(state);
             return store;
         }

@@ -1,13 +1,45 @@
 {
   "learningDays": 3,
   "holdTimeoutMs": 1500,
+  "selfCheckMinutes": 5,
+  "holdRealFiles": true,
 
   "decoys": [
-    { "path": "{AppData}\\Exodus\\exodus.wallet\\seed.seco", "label": "cartera Exodus", "hidden": false },
-    { "path": "{AppData}\\Electrum\\wallets\\default_wallet", "label": "cartera Electrum", "hidden": false },
-    { "path": "{AppData}\\atomic\\Local Storage\\leveldb\\000003.log", "label": "cartera Atomic", "hidden": false },
-    { "path": "{LocalAppData}\\Chromium\\User Data\\Default\\Login Data", "label": "contraseñas de Chromium", "hidden": false },
-    { "path": "{Desktop}\\contraseñas.txt", "label": "contraseñas.txt del escritorio", "hidden": true }
+    { "path": "{AppData}\\Exodus\\exodus.wallet\\seed.seco", "label": "cartera Exodus", "hidden": false,
+      "root": "{AppData}\\Exodus", "realAppMarkers": [ "{LocalAppData}\\exodus" ], "content": "binary", "size": 2048,
+      "owners": [ { "signer": "Exodus Movement, Inc.", "exeName": "Exodus.exe" },
+                  { "signer": "Exodus Movement Inc", "exeName": "Exodus.exe" } ] },
+
+    { "path": "{AppData}\\Electrum\\wallets\\default_wallet", "label": "cartera Electrum", "hidden": false,
+      "root": "{AppData}\\Electrum", "realAppMarkers": [ "{ProgramFiles}\\Electrum", "{ProgramFilesX86}\\Electrum" ],
+      "content": "text", "text": "BIE1{rand}{rand}{rand}{rand}{rand}{rand}{rand}{rand}" },
+
+    { "path": "{AppData}\\atomic\\Local Storage\\leveldb\\000003.log", "label": "cartera Atomic", "hidden": false,
+      "root": "{AppData}\\atomic", "realAppMarkers": [ "{LocalAppData}\\Programs\\atomic" ], "content": "binary", "size": 4096 },
+
+    { "path": "{LocalAppData}\\Chromium\\User Data\\Default\\Login Data", "label": "contraseñas de Chromium", "hidden": false,
+      "root": "{LocalAppData}\\Chromium", "realAppMarkers": [ "{LocalAppData}\\Chromium\\Application" ], "content": "sqlite" },
+
+    { "path": "{LocalAppData}\\Chromium\\User Data\\Local State", "label": "clave de cifrado de Chromium", "hidden": false,
+      "root": "{LocalAppData}\\Chromium", "realAppMarkers": [ "{LocalAppData}\\Chromium\\Application" ], "content": "text",
+      "text": "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEk{rand}{rand}{rand}{rand}{rand}{rand}\"},\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Persona 1\"}}}}" },
+
+    { "path": "{AppData}\\Telegram Desktop\\tdata\\key_datas", "label": "sesión de Telegram", "hidden": false,
+      "root": "{AppData}\\Telegram Desktop", "content": "binary", "size": 1024,
+      "owners": [ { "signer": "Telegram FZ-LLC", "exeName": "Telegram.exe" } ] },
+
+    { "path": "{ProgramFilesX86}\\Steam\\config\\loginusers.vdf", "label": "cuentas de Steam", "hidden": false,
+      "root": "{ProgramFilesX86}\\Steam", "content": "text",
+      "text": "\"users\"\r\n{\r\n\t\"7656119{rand}\"\r\n\t{\r\n\t\t\"AccountName\"\t\t\"{rand}\"\r\n\t\t\"PersonaName\"\t\t\"{rand}\"\r\n\t\t\"RememberPassword\"\t\t\"1\"\r\n\t\t\"MostRecent\"\t\t\"1\"\r\n\t\t\"Timestamp\"\t\t\"1733500000\"\r\n\t}\r\n}\r\n",
+      "owners": [ { "signer": "Valve Corp.", "exeName": "steam.exe" } ] },
+
+    { "path": "{AppData}\\FileZilla\\recentservers.xml", "label": "servidores de FileZilla", "hidden": false,
+      "root": "{AppData}\\FileZilla", "realAppMarkers": [ "{ProgramFiles}\\FileZilla FTP Client" ], "content": "text",
+      "text": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<FileZilla3 version=\"3.69.6\" platform=\"windows\">\r\n\t<RecentServers>\r\n\t\t<Server>\r\n\t\t\t<Host>ftp.{rand}.com</Host>\r\n\t\t\t<Port>21</Port>\r\n\t\t\t<Protocol>0</Protocol>\r\n\t\t\t<Type>0</Type>\r\n\t\t\t<User>{rand}</User>\r\n\t\t\t<Pass encoding=\"base64\">{rand}{rand}</Pass>\r\n\t\t\t<Logontype>1</Logontype>\r\n\t\t</Server>\r\n\t</RecentServers>\r\n</FileZilla3>\r\n",
+      "owners": [ { "signer": "Tim Kosse", "exeName": "filezilla.exe" } ] },
+
+    { "path": "{Desktop}\\contraseñas.txt", "label": "contraseñas.txt del escritorio", "hidden": true, "content": "text",
+      "text": "MIS CONTRASEÑAS (no borrar)\r\n\r\nGmail: {rand}@gmail.com / {rand}\r\nBanco: usuario {rand} / clave {rand}\r\nFacebook: {rand} / {rand}\r\nInstagram: {rand} / {rand}\r\nSteam: {rand} / {rand}\r\nWifi casa: {rand}\r\n" }
   ],
 
   "guardedFiles": [
@@ -19,6 +51,8 @@
       "owners": [ { "signer": "Google LLC", "exeName": "chrome.exe" } ] },
     { "path": "{LocalAppData}\\Google\\Chrome\\User Data\\Local State", "label": "clave de cifrado de Chrome",
       "owners": [ { "signer": "Google LLC", "exeName": "chrome.exe" } ] },
+    { "path": "{LocalAppData}\\Google\\Chrome\\User Data\\*\\Local Extension Settings\\nkbihfbeogaeaoehlefnkodbefgpgknn\\*.ldb", "label": "cartera MetaMask de Chrome",
+      "owners": [ { "signer": "Google LLC", "exeName": "chrome.exe" } ] },
 
     { "path": "{LocalAppData}\\Microsoft\\Edge\\User Data\\*\\Login Data", "label": "contraseñas de Edge",
       "owners": [ { "signer": "Microsoft Corporation", "exeName": "msedge.exe" } ] },
@@ -28,13 +62,47 @@
       "owners": [ { "signer": "Microsoft Corporation", "exeName": "msedge.exe" } ] },
     { "path": "{LocalAppData}\\Microsoft\\Edge\\User Data\\Local State", "label": "clave de cifrado de Edge",
       "owners": [ { "signer": "Microsoft Corporation", "exeName": "msedge.exe" } ] },
+    { "path": "{LocalAppData}\\Microsoft\\Edge\\User Data\\*\\Local Extension Settings\\ejbalbakoplchlghecdalmeeeajnimhm\\*.ldb", "label": "cartera MetaMask de Edge",
+      "owners": [ { "signer": "Microsoft Corporation", "exeName": "msedge.exe" } ] },
 
     { "path": "{LocalAppData}\\BraveSoftware\\Brave-Browser\\User Data\\*\\Login Data", "label": "contraseñas de Brave",
       "owners": [ { "signer": "Brave Software, Inc.", "exeName": "brave.exe" } ] },
     { "path": "{LocalAppData}\\BraveSoftware\\Brave-Browser\\User Data\\*\\Network\\Cookies", "label": "cookies de Brave",
       "owners": [ { "signer": "Brave Software, Inc.", "exeName": "brave.exe" } ] },
+    { "path": "{LocalAppData}\\BraveSoftware\\Brave-Browser\\User Data\\*\\Web Data", "label": "tarjetas y autocompletar de Brave",
+      "owners": [ { "signer": "Brave Software, Inc.", "exeName": "brave.exe" } ] },
     { "path": "{LocalAppData}\\BraveSoftware\\Brave-Browser\\User Data\\Local State", "label": "clave de cifrado de Brave",
       "owners": [ { "signer": "Brave Software, Inc.", "exeName": "brave.exe" } ] },
+    { "path": "{LocalAppData}\\BraveSoftware\\Brave-Browser\\User Data\\*\\Local Extension Settings\\nkbihfbeogaeaoehlefnkodbefgpgknn\\*.ldb", "label": "cartera MetaMask de Brave",
+      "owners": [ { "signer": "Brave Software, Inc.", "exeName": "brave.exe" } ] },
+
+    { "path": "{AppData}\\Opera Software\\Opera Stable\\Login Data", "label": "contraseñas de Opera",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera Stable\\Default\\Login Data", "label": "contraseñas de Opera",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera Stable\\Network\\Cookies", "label": "cookies de Opera",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera Stable\\Default\\Network\\Cookies", "label": "cookies de Opera",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera Stable\\Local State", "label": "clave de cifrado de Opera",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera GX Stable\\Login Data", "label": "contraseñas de Opera GX",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera GX Stable\\Default\\Login Data", "label": "contraseñas de Opera GX",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera GX Stable\\Network\\Cookies", "label": "cookies de Opera GX",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera GX Stable\\Default\\Network\\Cookies", "label": "cookies de Opera GX",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+    { "path": "{AppData}\\Opera Software\\Opera GX Stable\\Local State", "label": "clave de cifrado de Opera GX",
+      "owners": [ { "signer": "Opera Norway AS", "exeName": "opera.exe" } ] },
+
+    { "path": "{LocalAppData}\\Vivaldi\\User Data\\*\\Login Data", "label": "contraseñas de Vivaldi",
+      "owners": [ { "signer": "Vivaldi Technologies AS", "exeName": "vivaldi.exe" } ] },
+    { "path": "{LocalAppData}\\Vivaldi\\User Data\\*\\Network\\Cookies", "label": "cookies de Vivaldi",
+      "owners": [ { "signer": "Vivaldi Technologies AS", "exeName": "vivaldi.exe" } ] },
+    { "path": "{LocalAppData}\\Vivaldi\\User Data\\Local State", "label": "clave de cifrado de Vivaldi",
+      "owners": [ { "signer": "Vivaldi Technologies AS", "exeName": "vivaldi.exe" } ] },
 
     { "path": "{AppData}\\Mozilla\\Firefox\\Profiles\\*\\logins.json", "label": "contraseñas de Firefox",
       "owners": [ { "signer": "Mozilla Corporation", "exeName": "firefox.exe" } ] },
@@ -50,7 +118,24 @@
 
     { "path": "{LocalAppData}\\Roblox\\LocalStorage\\RobloxCookies.dat", "label": "sesión de Roblox",
       "owners": [ { "signer": "Roblox Corporation", "exeName": "RobloxPlayerBeta.exe" },
-                  { "signer": "Roblox Corporation", "exeName": "RobloxStudioBeta.exe" } ] }
+                  { "signer": "Roblox Corporation", "exeName": "RobloxStudioBeta.exe" } ] },
+
+    { "path": "{AppData}\\Telegram Desktop\\tdata\\key_datas", "label": "sesión de Telegram",
+      "owners": [ { "signer": "Telegram FZ-LLC", "exeName": "Telegram.exe" } ] },
+
+    { "path": "{ProgramFilesX86}\\Steam\\config\\loginusers.vdf", "label": "cuentas de Steam",
+      "owners": [ { "signer": "Valve Corp.", "exeName": "steam.exe" } ] },
+    { "path": "{ProgramFilesX86}\\Steam\\ssfn*", "label": "autorización de Steam Guard",
+      "owners": [ { "signer": "Valve Corp.", "exeName": "steam.exe" } ] },
+
+    { "path": "{AppData}\\Exodus\\exodus.wallet\\seed.seco", "label": "cartera Exodus",
+      "owners": [ { "signer": "Exodus Movement, Inc.", "exeName": "Exodus.exe" },
+                  { "signer": "Exodus Movement Inc", "exeName": "Exodus.exe" } ] },
+
+    { "path": "{AppData}\\FileZilla\\recentservers.xml", "label": "servidores de FileZilla",
+      "owners": [ { "signer": "Tim Kosse", "exeName": "filezilla.exe" } ] },
+    { "path": "{AppData}\\FileZilla\\sitemanager.xml", "label": "servidores guardados de FileZilla",
+      "owners": [ { "signer": "Tim Kosse", "exeName": "filezilla.exe" } ] }
   ],
 
   "logOnly": [
@@ -76,5 +161,9 @@
   "scriptHosts": [
     "powershell.exe", "pwsh.exe", "cmd.exe", "curl.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
     "regsvr32.exe", "RegAsm.exe", "MSBuild.exe", "InstallUtil.exe", "AppLaunch.exe", "certutil.exe", "bitsadmin.exe"
-  ]
+  ],
+
+  "browsers": [ "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe" ],
+
+  "browserDebugFlags": [ "--remote-debugging-port", "--remote-debugging-pipe", "--headless", "-headless", "--marionette", "-marionette" ]
 }

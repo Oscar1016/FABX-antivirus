@@ -32,6 +32,13 @@ namespace Fabx.Service.Tests
                 ("msedge.exe", @"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
                 ("brave.exe", @"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"),
                 ("firefox.exe", @"%ProgramFiles%\Mozilla Firefox\firefox.exe"),
+                ("opera.exe", @"%LOCALAPPDATA%\Programs\Opera\opera.exe"),
+                ("opera.exe", @"%LOCALAPPDATA%\Programs\Opera GX\opera.exe"),
+                ("vivaldi.exe", @"%LOCALAPPDATA%\Vivaldi\Application\vivaldi.exe"),
+                ("steam.exe", @"%ProgramFiles(x86)%\Steam\steam.exe"),
+                ("Telegram.exe", @"%APPDATA%\Telegram Desktop\Telegram.exe"),
+                ("filezilla.exe", @"%ProgramFiles%\FileZilla FTP Client\filezilla.exe"),
+                ("Discord.exe", @"%LOCALAPPDATA%\Discord\Update.exe"),   // Update.exe is signed like Discord.exe
             };
             foreach (var (exe, path) in installed)
             {
@@ -40,6 +47,42 @@ namespace Fabx.Service.Tests
                 var signer = FileSignature.Check(full).Signer;
                 Assert.Contains(cfg.GuardedFiles.SelectMany(g => g.Owners), o => o.ExeName == exe && o.Signer == signer);
             }
+        }
+
+        [Fact]
+        public void Decoys_are_well_formed()
+        {
+            var cfg = ConfigLoader.Load(ShippedConfigPath()).Config;
+            foreach (var d in cfg.Decoys)
+            {
+                Assert.DoesNotContain("*", d.Path);
+                Assert.Contains(d.Content, new[] { "sqlite", "text", "binary" });
+                Assert.False(string.IsNullOrEmpty(d.Label), d.Path);
+                if (d.Content == "text") Assert.False(string.IsNullOrEmpty(d.Text), d.Path);
+                if (!d.Path.StartsWith("{Desktop}", StringComparison.OrdinalIgnoreCase))
+                    Assert.StartsWith(d.Root + "\\", d.Path, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        [Fact] // every decoy is expanded and planted the same way as at a real start
+        public void Decoys_can_be_planted_in_a_fake_profile()
+        {
+            var cfg = ConfigLoader.Load(ShippedConfigPath()).Config;
+            cfg.Decoys.RemoveAll(d => d.Path.IndexOf("{ProgramFiles", StringComparison.OrdinalIgnoreCase) >= 0);   // never outside the test folder
+            var profile = Fabx.Core.Tests.TestDecoys.Profile("ana");
+            var report = Fabx.Core.Decoys.DecoyPlanter.Plant(cfg, new[] { profile }, new Fabx.Core.State.FabxState(), DateTime.UtcNow);
+            Assert.Empty(report.Skipped);
+            Assert.Equal(cfg.Decoys.Count, report.Created.Count);
+            Assert.All(report.Created, path => Assert.StartsWith(profile.ProfileDir, path, StringComparison.OrdinalIgnoreCase));
+        }
+
+        [Fact]
+        public void Guarded_browsers_are_in_the_browser_list()
+        {
+            var cfg = ConfigLoader.Load(ShippedConfigPath()).Config;
+            foreach (var exe in new[] { "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe" })
+                Assert.Contains(exe, cfg.Browsers, StringComparer.OrdinalIgnoreCase);
+            Assert.Contains("--remote-debugging-port", cfg.BrowserDebugFlags);
         }
 
         [Fact]

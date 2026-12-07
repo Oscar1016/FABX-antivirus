@@ -96,6 +96,28 @@ namespace Fabx.Core.Tests
             finally { parent.Kill(); }
         }
 
+        [Fact] // a real wallet where a decoy would go must never be treated as a decoy (its own app would be frozen)
+        public void Only_files_fabx_created_are_decoys()
+        {
+            var profile = Profiles.NewProfile("José Núñez", @"AppData\Roaming\Exodus\seed.seco", @"AppData\Roaming\Electrum\wallets\default_wallet", @"AppData\Roaming\atomic\x.log");
+            var config = FabxConfig.SafeDefault();
+            config.Decoys.Add(new DecoySpec { Path = @"{AppData}\Exodus\seed.seco", Label = "cartera Exodus" });
+            config.Decoys.Add(new DecoySpec { Path = @"{AppData}\Electrum\wallets\default_wallet", Label = "cartera Electrum" });
+            config.Decoys.Add(new DecoySpec { Path = @"{AppData}\atomic\x.log", Label = "cartera Atomic" });
+            config.Decoys.Add(new DecoySpec { Path = @"{AppData}\Nada\missing.dat", Label = "no existe" });
+            var exodus = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\seed.seco");
+            var atomic = Path.Combine(profile.ProfileDir, @"AppData\Roaming\atomic\x.log");
+            var state = new FabxState();
+            state.Inventory.Add(new CreatedItem { Path = exodus, Sha256 = ProcessIdentity.Sha256Of(exodus) });
+            state.Inventory.Add(new CreatedItem { Path = atomic, Sha256 = "00" });   // FABX made it, but it has been replaced since
+
+            var (decoys, realFiles) = FabxEngine.ResolveDecoys(config, new[] { profile }, state);
+
+            Assert.Equal(new[] { exodus }, decoys.Keys);
+            Assert.Equal("cartera Exodus", decoys[exodus]);
+            Assert.Equal(2, realFiles.Count);   // Electrum (never created by FABX) and the replaced Atomic file
+        }
+
         [Fact] // Review Focus 1-2
         public void Corrupt_config_and_state_are_reported_at_start()
         {
@@ -179,9 +201,10 @@ namespace Fabx.Core.Tests
             config.Decoys.Add(new DecoySpec { Path = @"{AppData}\Exodus\exodus.wallet\seed.seco", Label = "cartera Exodus" });
             var fake = new RecordingActions(new DefaultEngineActions(new History(TempFiles.NewDir("h"))));
             var options = new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"), new[] { profile });
-            using var engine = new FabxEngine(config, new StateStore(TempFiles.NewDir("s")), fake, options);
-            engine.Start(); Thread.Sleep(800);
             var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            var store = StoreWithDecoy(decoy);
+            using var engine = new FabxEngine(config, store, fake, options);
+            engine.Start(); Thread.Sleep(800);
             var result = TempFiles.NewPath();
             using var p = TestHelper.Start("open", decoy, result);
             try
@@ -191,6 +214,16 @@ namespace Fabx.Core.Tests
                 Assert.False(File.Exists(result));   // frozen inside the open: never read a byte
             }
             finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
+        }
+
+        /// <summary>A state store whose inventory says FABX created this decoy (as Plan 3 will record it).</summary>
+        internal static StateStore StoreWithDecoy(string decoy, string? directory = null)
+        {
+            var store = new StateStore(directory ?? TempFiles.NewDir("s"));
+            var state = store.Load();
+            state.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
+            store.Save(state);
+            return store;
         }
     }
 }

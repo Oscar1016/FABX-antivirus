@@ -79,9 +79,15 @@ namespace Fabx.Core.Engine
                 _started = true;
             }
 
-            foreach (var decoy in _config.Decoys)
-                foreach (var path in PathPattern.ExpandForAll(decoy.Path, _options.Profiles))
-                    _decoys[path] = decoy.Label;
+            List<string> realFiles;
+            lock (_gate)
+            {
+                var resolved = ResolveDecoys(_config, _options.Profiles, _state);
+                foreach (var pair in resolved.Decoys) _decoys[pair.Key] = pair.Value;
+                realFiles = resolved.RealFiles;
+            }
+            foreach (var path in realFiles)
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"hay un archivo real donde iría un cebo; no se vigila como cebo: {path}", null, path, DateTime.UtcNow));
             foreach (var spec in _config.GuardedFiles)
                 foreach (var path in PathPattern.ExpandForAll(spec.Path, _options.Profiles))
                     if (!_decoys.ContainsKey(path)) _guarded[path] = spec;
@@ -149,6 +155,31 @@ namespace Fabx.Core.Engine
                 _acted[key] = rank;
                 Act(e, decision, identity);
             }
+        }
+
+        /// <summary>
+        /// The decoy files to guard: only files FABX itself created (listed in the inventory with the same
+        /// hash). A file at a decoy path that FABX did not create, or that changed since, is the user's real
+        /// data (a real wallet): treating it as a decoy would freeze its own app, so it is only reported.
+        /// Missing decoys are skipped (creating them is Plan 3).
+        /// </summary>
+        internal static (Dictionary<string, string> Decoys, List<string> RealFiles) ResolveDecoys(FabxConfig config, IReadOnlyList<UserProfile> profiles, FabxState state)
+        {
+            var decoys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var realFiles = new List<string>();
+            foreach (var decoy in config.Decoys)
+            {
+                foreach (var path in PathPattern.ExpandForAll(decoy.Path, profiles))
+                {
+                    if (decoys.ContainsKey(path) || !File.Exists(path)) continue;
+                    var created = state.Inventory.FirstOrDefault(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
+                    var hash = ProcessIdentity.Sha256Of(path);
+                    if (created is not null && hash.Length > 0 && string.Equals(created.Sha256, hash, StringComparison.OrdinalIgnoreCase))
+                        decoys[path] = decoy.Label;
+                    else realFiles.Add(path);
+                }
+            }
+            return (decoys, realFiles);
         }
 
         /// <summary>Tells the user when the configuration or the saved state could not be used.</summary>

@@ -46,7 +46,20 @@ namespace Fabx.Service.Tests
                 }
                 finally { ProcessFreezer.Resume(p.Id); if (!p.HasExited) p.Kill(); }
             }
-            finally { if (!service.HasExited) service.Kill(); }
+            finally
+            {
+                if (!service.HasExited) service.Kill();
+                ResumeEverythingFrozen(state);
+            }
+        }
+
+        // The service also froze the helper's console host (its child), and would freeze any unsigned program
+        // run as administrator meanwhile: undo every freeze it recorded, so the test leaves nothing frozen.
+        private static void ResumeEverythingFrozen(string stateDir)
+        {
+            foreach (var pending in new StateStore(stateDir).Load().Pending)
+                if (ProcessIdentity.StartTimeOf(pending.Pid) is { } start && (start - pending.StartTimeUtc).Duration() < TimeSpan.FromSeconds(1))
+                    ProcessFreezer.Resume(pending.Pid);
         }
 
         private static string WriteConfig(string decoy)

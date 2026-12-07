@@ -125,6 +125,27 @@ namespace Fabx.Core.Tests
             finally { ProcessFreezer.Resume(child.Id); child.Kill(); }
         }
 
+        [Fact] // admin tests watch the whole machine: they once froze another test's FABX.Service.exe
+        public void Test_actions_freeze_only_the_test_helper()
+        {
+            using var other = Process.Start(new ProcessStartInfo("cmd.exe", "/k") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true })!;
+            using var helper = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(200);
+                var actions = new RecordingActions(new DefaultEngineActions(new History(TempFiles.NewDir("h"))));
+                Assert.False(actions.Freeze(new[] { other.Id }));
+                Assert.False(IsSuspended(other));
+                Assert.True(actions.Freeze(new[] { helper.Id }));
+                Assert.True(IsSuspended(helper));
+            }
+            finally
+            {
+                ProcessFreezer.Resume(other.Id); other.Kill();
+                ProcessFreezer.Resume(helper.Id); helper.Kill();
+            }
+        }
+
         [Fact] // review #1: a quarantined program reading secrets during learning still raises an alert
         public void Quarantined_program_still_alerts_during_learning()
         {
@@ -346,7 +367,12 @@ namespace Fabx.Core.Tests
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); }
     }
 
-    /// <summary>Records what the engine asked for and lets the real actions do it.</summary>
+    /// <summary>
+    /// Records what the engine asked for and lets the real actions do it, but freezes only this test's
+    /// helper program. An engine in an admin test watches every process on the machine: left alone it
+    /// froze the service tests' FABX.Service.exe (unsigned, run as administrator) running alongside, and it
+    /// would freeze any such program the user starts meanwhile.
+    /// </summary>
     internal sealed class RecordingActions : IEngineActions
     {
         private readonly IEngineActions _inner;
@@ -355,7 +381,17 @@ namespace Fabx.Core.Tests
         public List<IReadOnlyList<int>> Frozen { get; } = new();
         public List<EngineAlert> Alerts { get; } = new();
 
-        public bool Freeze(IReadOnlyList<int> pids) { lock (Frozen) Frozen.Add(pids.ToList()); return _inner.Freeze(pids); }
+        public bool Freeze(IReadOnlyList<int> pids)
+        {
+            lock (Frozen) Frozen.Add(pids.ToList());
+            // Someone else's culprit is refused like a protected process: the engine then reports it unfrozen.
+            if (pids.Count == 0 || !IsTestHelper(pids[0])) return false;
+            return _inner.Freeze(pids.Where(IsTestHelper).ToList());
+        }
+
+        private static bool IsTestHelper(int pid) =>
+            string.Equals(ProcessIdentity.ImagePathOf(pid), Path.GetFullPath(TestHelper.Path), StringComparison.OrdinalIgnoreCase);
+
         public bool Resume(int pid) => _inner.Resume(pid);
         public void QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }

@@ -143,6 +143,93 @@ namespace Fabx.Core.Native
         public static extern SafeFileHandle CreateFile(string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes,
             uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
 
+        // ---- Creating decoys without following links -----------------------------------
+
+        public const uint GENERIC_WRITE = 0x40000000;
+        public const uint DELETE = 0x00010000;
+        public const uint FILE_READ_ATTRIBUTES = 0x0080;
+        public const uint CREATE_NEW = 1;
+        public const uint FILE_ATTRIBUTE_HIDDEN = 0x2;
+        public const uint FILE_ATTRIBUTE_NORMAL = 0x80;
+        public const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+        public const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+        public const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+        public const int FileDispositionInfo = 4;
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        public struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint FileAttributes;
+            public long CreationTime, LastAccessTime, LastWriteTime;
+            public uint VolumeSerialNumber, FileSizeHigh, FileSizeLow, NumberOfLinks, FileIndexHigh, FileIndexLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool CreateDirectory(string pathName, IntPtr securityAttributes);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetFileInformationByHandle(SafeFileHandle file, out BY_HANDLE_FILE_INFORMATION information);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+        /// <summary>FileDispositionInfo: <paramref name="deleteFile"/> is a BOOLEAN (one byte).</summary>
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref byte deleteFile, int size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool WriteFile(SafeFileHandle file, byte[] buffer, int bytesToWrite, out int bytesWritten, IntPtr overlapped);
+
+        // NtCreateFile relative to an open folder: the new item is created inside that very folder,
+        // whatever happens to its path meanwhile (no junction swapped in between can redirect it).
+        public const uint SYNCHRONIZE = 0x00100000;
+        public const uint FILE_LIST_DIRECTORY = 0x0001;
+        public const uint FILE_ADD_FILE = 0x0002;
+        public const uint FILE_ADD_SUBDIRECTORY = 0x0004;
+        public const uint NT_FILE_OPEN = 1;
+        public const uint NT_FILE_CREATE = 2;
+        public const uint FILE_DIRECTORY_FILE = 0x00000001;
+        public const uint FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020;
+        public const uint FILE_NON_DIRECTORY_FILE = 0x00000040;
+        public const uint NT_FILE_OPEN_REPARSE_POINT = 0x00200000;
+        public const uint OBJ_CASE_INSENSITIVE = 0x00000040;
+        public const int STATUS_ACCESS_DENIED = unchecked((int)0xC0000022);
+        public const int STATUS_OBJECT_NAME_COLLISION = unchecked((int)0xC0000035);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct UNICODE_STRING
+        {
+            public ushort Length;
+            public ushort MaximumLength;
+            public IntPtr Buffer;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct OBJECT_ATTRIBUTES
+        {
+            public int Length;
+            public IntPtr RootDirectory;
+            public IntPtr ObjectName;
+            public uint Attributes;
+            public IntPtr SecurityDescriptor;
+            public IntPtr SecurityQualityOfService;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct IO_STATUS_BLOCK
+        {
+            public IntPtr Status;
+            public IntPtr Information;
+        }
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtCreateFile(out SafeFileHandle fileHandle, uint desiredAccess, ref OBJECT_ATTRIBUTES objectAttributes,
+            out IO_STATUS_BLOCK ioStatusBlock, IntPtr allocationSize, uint fileAttributes, uint shareAccess, uint createDisposition,
+            uint createOptions, IntPtr eaBuffer, uint eaLength);
+
+        [DllImport("ntdll.dll")]
+        public static extern int RtlNtStatusToDosError(int status);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern unsafe bool DeviceIoControl(SafeFileHandle device, uint ioControlCode, void* inBuffer, int inBufferSize,
             void* outBuffer, int outBufferSize, IntPtr bytesReturned, System.Threading.NativeOverlapped* overlapped);

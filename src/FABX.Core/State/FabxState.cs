@@ -40,13 +40,23 @@ namespace Fabx.Core.State
         [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get; set; }
     }
 
-    /// <summary>A file FABX created (a decoy), so uninstalling removes exactly what FABX put there.</summary>
+    [DataContract]
+    public enum CreatedKind
+    {
+        [EnumMember] File,
+        [EnumMember] Folder,
+    }
+
+    /// <summary>A file or folder FABX created (a decoy), so uninstalling removes exactly what FABX put there.</summary>
     [DataContract]
     public sealed class CreatedItem
     {
         [DataMember(Name = "path")] public string Path { get; set; } = "";
+        /// <summary>Empty for folders.</summary>
         [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
         [DataMember(Name = "createdUtc")] public DateTime CreatedUtc { get; set; }
+        /// <summary>Missing in Plan 2 state files: those entries are files.</summary>
+        [DataMember(Name = "kind")] public CreatedKind Kind { get; set; }
     }
 
     // Lists are created on first read: the serializer does not run constructors or initializers.

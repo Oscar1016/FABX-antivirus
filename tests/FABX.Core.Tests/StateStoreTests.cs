@@ -77,6 +77,15 @@ namespace Fabx.Core.Tests
             Assert.Equal(before, File.ReadAllText(path));
         }
 
+        [Fact] // Plan 2 state files have no "kind": those entries are files
+        public void Inventory_entries_without_kind_are_files()
+        {
+            var dir = TempFiles.NewDir("state");
+            File.WriteAllText(Path.Combine(dir, "state.json"), @"{""installedUtc"":""2026-12-01T00:00:00.0000000Z"",""inventory"":[{""path"":""C:\\x\\a.dat"",""sha256"":""AB""},{""path"":""C:\\x"",""sha256"":"""",""kind"":1}]}");
+            var s = new StateStore(dir).Load();
+            Assert.Equal(new[] { CreatedKind.File, CreatedKind.Folder }, s.Inventory.Select(i => i.Kind));
+        }
+
         [Fact] // review (minor): null items in valid JSON must not crash the engine later
         public void Null_items_in_the_state_are_dropped()
         {

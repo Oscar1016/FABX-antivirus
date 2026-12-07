@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 
@@ -38,6 +39,52 @@ namespace Fabx.Core.Tests
         public static void RequireAdmin()
         {
             if (!IsElevated()) throw new InvalidOperationException("Run elevated: this test needs administrator rights");
+        }
+    }
+
+    public static class Junction
+    {
+        /// <summary>Creates a directory junction (no administrator rights needed).</summary>
+        public static void Create(string link, string target)
+        {
+            var psi = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using var cmd = Process.Start(psi) ?? throw new InvalidOperationException("Could not start cmd");
+            var output = cmd.StandardOutput.ReadToEnd() + cmd.StandardError.ReadToEnd();
+            cmd.WaitForExit();
+            if (cmd.ExitCode != 0 || !Directory.Exists(link)) throw new InvalidOperationException("mklink /J failed: " + output);
+        }
+    }
+
+    public static class Acl
+    {
+        /// <summary>Denies the current user writing in this folder until disposed.</summary>
+        public static IDisposable DenyWrite(string dir)
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var rule = new FileSystemAccessRule(identity.User!, FileSystemRights.Write, AccessControlType.Deny);
+            var info = new DirectoryInfo(dir);
+            var security = info.GetAccessControl();
+            security.AddAccessRule(rule);
+            info.SetAccessControl(security);
+            return new Undo(() =>
+            {
+                var s = info.GetAccessControl();
+                s.RemoveAccessRuleSpecific(rule);
+                info.SetAccessControl(s);
+            });
+        }
+
+        private sealed class Undo : IDisposable
+        {
+            private Action? _undo;
+            public Undo(Action undo) => _undo = undo;
+            public void Dispose() { var undo = _undo; _undo = null; undo?.Invoke(); }
         }
     }
 

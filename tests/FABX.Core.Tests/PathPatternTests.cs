@@ -81,6 +81,16 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void Program_files_tokens_expand_to_the_machine_folders()
+        {
+            var p = Profiles.NewProfile("ana");
+            Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Steam\config"),
+                PathPattern.Expand(@"{ProgramFilesX86}\Steam\config", p).Single());
+            Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"App\x.exe"),
+                PathPattern.Expand(@"{ProgramFiles}\App\x.exe", p).Single());
+        }
+
+        [Fact]
         public void Real_profiles_include_the_current_user()
         {
             Assert.Contains(UserProfiles.Enumerate(), p => string.Equals(p.ProfileDir, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), StringComparison.OrdinalIgnoreCase));

@@ -8,7 +8,8 @@ namespace Fabx.Core.Config
 {
     /// <summary>
     /// Expands the path patterns of the configuration for one user profile.
-    /// Tokens: {UserProfile}, {AppData}, {LocalAppData}, {Desktop} (also OneDrive\Desktop when it exists).
+    /// Tokens: {UserProfile}, {AppData}, {LocalAppData}, {Desktop} (also OneDrive\Desktop when it exists),
+    /// and the machine folders {ProgramFiles} and {ProgramFilesX86} (the same for every profile).
     /// A '*' covers one whole segment (folder or file name) and only matches what exists; the last
     /// segment matches files. A pattern without '*' is returned even if the file does not exist yet.
     /// </summary>
@@ -44,6 +45,8 @@ namespace Fabx.Core.Config
             var path = Replace(pattern, "{UserProfile}", dir);
             path = Replace(path, "{AppData}", Path.Combine(dir, @"AppData\Roaming"));
             path = Replace(path, "{LocalAppData}", Path.Combine(dir, @"AppData\Local"));
+            path = Replace(path, "{ProgramFilesX86}", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+            path = Replace(path, "{ProgramFiles}", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
             if (path.IndexOf("{Desktop}", StringComparison.OrdinalIgnoreCase) < 0) return new[] { path };
 
             var desktops = new List<string> { Replace(path, "{Desktop}", Path.Combine(dir, "Desktop")) };

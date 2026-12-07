@@ -81,6 +81,38 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void Decoy_fields_load_and_bad_values_get_defaults()
+        {
+            var r = ConfigLoader.Load(TempFiles.NewFile("c.json", @"{""decoys"":[{""path"":""{AppData}\\X\\a.dat"",""root"":""{AppData}\\X"",""realAppMarkers"":[""{LocalAppData}\\x""],""content"":""rar"",""size"":5}],""selfCheckMinutes"":0}"));
+            Assert.True(r.Error is null, r.Error);
+            var d = r.Config.Decoys.Single();
+            Assert.Equal(@"{AppData}\X", d.Root);
+            Assert.Single(d.RealAppMarkers);
+            Assert.Equal("binary", d.Content);
+            Assert.Equal(2048, d.Size);
+            Assert.Equal(5, r.Config.SelfCheckMinutes);
+            Assert.True(r.Config.HoldRealFiles);
+            Assert.Contains("chrome.exe", r.Config.Browsers);
+            Assert.Contains("--remote-debugging-port", r.Config.BrowserDebugFlags);
+        }
+
+        [Fact]
+        public void Decoy_fields_have_defaults_when_absent()
+        {
+            var r = ConfigLoader.Load(TempFiles.NewFile("d.json", @"{""decoys"":[{""path"":""{AppData}\\Y\\b.dat""}],""holdRealFiles"":false,""browsers"":[""chromium.exe""]}"));
+            Assert.True(r.Error is null, r.Error);
+            var d = r.Config.Decoys.Single();
+            Assert.Equal("", d.Root);
+            Assert.Empty(d.RealAppMarkers);
+            Assert.Empty(d.Owners);
+            Assert.Equal("binary", d.Content);
+            Assert.Equal(2048, d.Size);
+            Assert.False(r.Config.HoldRealFiles);
+            Assert.Equal(new[] { "chromium.exe" }, r.Config.Browsers);   // a list in the file replaces the default
+            Assert.Equal(5, r.Config.SelfCheckMinutes);
+        }
+
+        [Fact]
         public void Safe_default_never_freezes_windows_critical_processes()
         {
             var c = FabxConfig.SafeDefault();

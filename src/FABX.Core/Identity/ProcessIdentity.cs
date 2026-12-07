@@ -55,6 +55,15 @@ namespace Fabx.Core.Identity
                 return GetTokenInformation(token, TokenElevation, out var elevation, sizeof(int), out _) && elevation != 0;
         }
 
+        /// <summary>When a running process started, or null if it does not exist, has exited or cannot be opened. Cheap: no hashing.</summary>
+        public static DateTime? StartTimeOf(int pid)
+        {
+            using var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (handle.IsInvalid) return null;
+            if (!GetExitCodeProcess(handle, out var exitCode) || exitCode != STILL_ACTIVE) return null;
+            return GetProcessTimes(handle, out var creation, out _, out _, out _) ? DateTime.FromFileTimeUtc(creation) : null;
+        }
+
         /// <summary>Full Win32 image path of a running process, or null if it cannot be opened.</summary>
         public static string? ImagePathOf(int pid)
         {

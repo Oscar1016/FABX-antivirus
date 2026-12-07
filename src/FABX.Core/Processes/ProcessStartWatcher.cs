@@ -36,12 +36,18 @@ namespace Fabx.Core.Processes
         private TraceEventSession? _session;
         private Thread? _thread;
         private Timer? _flusher;
+        private volatile bool _alive;
 
         /// <param name="sessionName">ETW session name. Tests use their own, so they never take over the service's session.</param>
         public ProcessStartWatcher(string sessionName = DefaultSessionName)
         {
             _sessionName = sessionName;
         }
+
+        public string SessionName => _sessionName;
+
+        /// <summary>True from <see cref="Start"/> until the session stops (stopped from outside, error) or <see cref="Dispose"/>.</summary>
+        public bool IsAlive => _alive;
 
         public event Action<ProcessStartEvent>? ProcessStarted;
 
@@ -75,7 +81,9 @@ namespace Fabx.Core.Processes
                     if (!stopping) Report(new InvalidOperationException($"La sesión ETW {_sessionName} se detuvo."));
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
+                finally { _alive = false; }
             }) { IsBackground = true, Name = "FABX ETW process watcher" };
+            _alive = true;
             _thread.Start();
             _flusher = new Timer(_ => Flush(), null, FlushInterval, FlushInterval);
         }
@@ -88,6 +96,7 @@ namespace Fabx.Core.Processes
             {
                 flusher = _flusher; session = _session; thread = _thread;
                 _flusher = null; _session = null; _thread = null;
+                _alive = false;
             }
             flusher?.Dispose();
             try { session?.Dispose(); } catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }

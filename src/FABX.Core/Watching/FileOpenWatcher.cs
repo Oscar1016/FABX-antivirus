@@ -32,12 +32,18 @@ namespace Fabx.Core.Watching
         private TraceEventSession? _session;
         private Thread? _thread;
         private Timer? _flusher;
+        private volatile bool _alive;
 
         /// <param name="sessionName">ETW session name. Tests use their own, so they never take over the service's session.</param>
         public FileOpenWatcher(string sessionName = DefaultSessionName)
         {
             _sessionName = sessionName;
         }
+
+        public string SessionName => _sessionName;
+
+        /// <summary>True from <see cref="Start"/> until the session stops (stopped from outside, error) or <see cref="Dispose"/>.</summary>
+        public bool IsAlive => _alive;
 
         public event Action<FileOpenEvent>? FileOpened;
 
@@ -91,6 +97,7 @@ namespace Fabx.Core.Watching
                 }
                 _session = session;
                 _thread = new Thread(() => Pump(session)) { IsBackground = true, Name = "FABX ETW file watcher" };
+                _alive = true;
                 _thread.Start();
                 _flusher = new Timer(_ => Flush(), null, FlushInterval, FlushInterval);
             }
@@ -104,6 +111,7 @@ namespace Fabx.Core.Watching
             {
                 flusher = _flusher; session = _session; thread = _thread;
                 _flusher = null; _session = null; _thread = null;
+                _alive = false;
             }
             flusher?.Dispose();
             try { session?.Dispose(); } catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
@@ -121,6 +129,7 @@ namespace Fabx.Core.Watching
                 if (!stopping) Report(new InvalidOperationException($"La sesión ETW {_sessionName} se detuvo."));
             }
             catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
+            finally { _alive = false; }
         }
 
         private void OnCreate(FileIOCreateTraceData data)

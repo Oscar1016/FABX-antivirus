@@ -64,8 +64,10 @@ namespace Fabx.Core.Engine
         private readonly Dictionary<string, OplockGuard> _guards = new(StringComparer.OrdinalIgnoreCase);
         private volatile GuardedFiles _guarded = new();
         private bool _filesStarted;
-        private ProcessStartWatcher? _processes;
-        private FileOpenWatcher? _files;
+        private volatile ProcessStartWatcher? _processes;
+        private volatile FileOpenWatcher? _files;
+        private readonly object _selfCheckGate = new();
+        private Timer? _selfCheckTimer;
         private Thread? _worker;
         private bool _started;
         private bool _disposed;
@@ -103,23 +105,12 @@ namespace Fabx.Core.Engine
             _worker = new Thread(Work) { IsBackground = true, Name = "FABX engine" };
             _worker.Start();
 
-            _processes = new ProcessStartWatcher(_options.ProcessSessionName);
-            _processes.ProcessStarted += e =>
-            {
-                Tree.Started(e.Pid, e.ParentPid, e.StartedUtc);
-                Enqueue(_processQueue, new QueuedEvent(new ProcessStarted(e.Pid, e.ReceivedUtc, e.ParentPid), null));
-            };
-            _processes.ProcessStopped += e => { Tree.Stopped(e.Pid); Forget(e.Pid); };
-            _processes.Error += OnWatcherError;
-
-            _files = new FileOpenWatcher(_options.FileSessionName);
-            _files.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
-            _files.FileOpened += OnFileOpened;
-            _files.Error += OnWatcherError;
+            var processes = _processes = NewProcessWatcher();
+            var files = _files = NewFileWatcher();
 
             // Each watcher on its own: if one cannot start (ETW session limit...), the others still protect.
-            var processesStarted = TryStart(_processes.Start, "el vigilante de procesos (capa 3)");
-            var filesStarted = TryStart(_files.Start, "el vigilante de archivos (capas 1 y 2)");
+            var processesStarted = TryStart(processes.Start, ProcessWatcherName);
+            var filesStarted = TryStart(files.Start, FileWatcherName);
             if (!processesStarted && !filesStarted)
                 throw new InvalidOperationException("No arrancó ningún vigilante de FABX: revisa el historial.");
 
@@ -128,6 +119,141 @@ namespace Fabx.Core.Engine
             if (filesStarted) GuardDecoys();
 
             ReportStartupProblems();
+
+            var interval = TimeSpan.FromMinutes(_config.SelfCheckMinutes);
+            lock (_gate)
+                if (!_disposed) _selfCheckTimer = new Timer(_ => SelfCheck(), null, interval, interval);
+        }
+
+        private const string ProcessWatcherName = "el vigilante de procesos (capa 3)";
+        private const string FileWatcherName = "el vigilante de archivos (capas 1 y 2)";
+
+        private ProcessStartWatcher NewProcessWatcher()
+        {
+            var watcher = new ProcessStartWatcher(_options.ProcessSessionName);
+            watcher.ProcessStarted += e =>
+            {
+                Tree.Started(e.Pid, e.ParentPid, e.StartedUtc);
+                Enqueue(_processQueue, new QueuedEvent(new ProcessStarted(e.Pid, e.ReceivedUtc, e.ParentPid), null));
+            };
+            watcher.ProcessStopped += e => { Tree.Stopped(e.Pid); Forget(e.Pid); };
+            watcher.Error += OnWatcherError;
+            return watcher;
+        }
+
+        private FileOpenWatcher NewFileWatcher()
+        {
+            var watcher = new FileOpenWatcher(_options.FileSessionName);
+            watcher.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
+            watcher.FileOpened += OnFileOpened;
+            watcher.Error += OnWatcherError;
+            return watcher;
+        }
+
+        /// <summary>
+        /// Every <see cref="FabxConfig.SelfCheckMinutes"/> after <see cref="Start"/>: retires the decoys of real
+        /// applications that appeared, plants missing decoys, picks up new guarded files (a new Chrome profile),
+        /// re-arms the oplocks, restarts a watcher whose ETW session stopped, cleans up the actions (orphan
+        /// firewall rules) and saves. Never runs twice at once; its errors go to the history.
+        /// Without <see cref="Start"/> it leaves oplocks and watchers alone.
+        /// </summary>
+        internal void SelfCheck()
+        {
+            if (!Monitor.TryEnter(_selfCheckGate)) return;
+            try
+            {
+                bool started;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    started = _started;
+                }
+
+                RetireRealAppRoots();
+
+                PlantReport report;
+                lock (_gate) report = DecoyPlanter.Plant(_config, _options.Profiles, _state, DateTime.UtcNow);
+                LoadDecoys();   // real files at decoy paths were reported at start; not again every few minutes
+                foreach (var path in report.Created)
+                    SafeAlert(new EngineAlert(Verdict.LogOnly, $"cebo creado: {(_decoys.TryGetValue(path, out var p) ? p.Spec.Label : path)}", null, path, DateTime.UtcNow));
+                _guarded = ResolveGuarded(_config, _options.Profiles, _decoys.Keys);
+                _files?.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
+
+                if (started)
+                {
+                    RefreshGuards();
+                    RestartDeadWatchers();
+                }
+
+                try { _actions.SelfCheck(); }
+                catch (Exception e) when (e is not OutOfMemoryException) { }
+                lock (_gate) Save();
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"error en la autocomprobación: {e.GetType().Name}: {e.Message}", null, null, DateTime.UtcNow));
+            }
+            finally { Monitor.Exit(_selfCheckGate); }
+        }
+
+        /// <summary>FABX's decoy folders where the real application has appeared: their decoys go, the application's files stay.</summary>
+        private void RetireRealAppRoots()
+        {
+            IReadOnlyList<string> roots;
+            lock (_gate) roots = DecoyPlanter.RealAppRoots(_config, _options.Profiles, _state);
+            if (roots.Count == 0) return;
+            foreach (var planted in _decoys.Values.Where(d => d.Root is not null && roots.Contains(d.Root, StringComparer.OrdinalIgnoreCase)).ToList())
+                RetireDecoyAt(planted.Path);
+            // What is left there (a decoy deleted by hand, one that was in use) leaves the inventory too.
+            lock (_gate)
+            {
+                DecoyPlanter.Retire(_state, i => roots.Any(r => DecoyPlanter.IsSameOrUnderFolder(i.Path, r)));
+                Save();
+            }
+        }
+
+        /// <summary>Oplocks on the decoys there are now: new ones held, retired ones and deleted ones let go.</summary>
+        private void RefreshGuards()
+        {
+            bool filesStarted;
+            lock (_gate)
+            {
+                foreach (var pair in _guards.ToList())
+                {
+                    if (_decoys.ContainsKey(pair.Key) && pair.Value.State is not (OplockGuardState.Gone or OplockGuardState.Disposed)) continue;
+                    pair.Value.Dispose();
+                    _guards.Remove(pair.Key);
+                }
+                filesStarted = _filesStarted;
+            }
+            if (filesStarted) GuardDecoys();
+        }
+
+        /// <summary>A watcher whose ETW session stopped (or never started) is replaced by a new one with the same session.</summary>
+        private void RestartDeadWatchers()
+        {
+            if (_processes is { IsAlive: false } deadProcesses)
+            {
+                // The old one first: disposing it stops the session by name, which would be the new one's.
+                deadProcesses.Dispose();
+                var fresh = NewProcessWatcher();
+                if (TryStart(fresh.Start, ProcessWatcherName))
+                    SafeAlert(new EngineAlert(Verdict.LogOnly, "reiniciado " + ProcessWatcherName, null, null, DateTime.UtcNow));
+                _processes = fresh;
+            }
+            if (_files is { IsAlive: false } deadFiles)
+            {
+                deadFiles.Dispose();
+                var fresh = NewFileWatcher();
+                var ok = TryStart(fresh.Start, FileWatcherName);
+                _files = fresh;
+                if (ok)
+                {
+                    lock (_gate) _filesStarted = true;
+                    GuardDecoys();
+                    SafeAlert(new EngineAlert(Verdict.LogOnly, "reiniciado " + FileWatcherName, null, null, DateTime.UtcNow));
+                }
+            }
         }
 
         private bool TryStart(Action start, string what)
@@ -396,6 +522,10 @@ namespace Fabx.Core.Engine
                 _disposed = true;
             }
             _stop.Cancel();
+            Timer? timer;
+            lock (_gate) timer = _selfCheckTimer;
+            timer?.Dispose();
+            lock (_selfCheckGate) { }   // a self-check running now finishes before the watchers go
             List<OplockGuard> guards;
             lock (_gate) guards = _guards.Values.ToList();
             foreach (var guard in guards) guard.Dispose();

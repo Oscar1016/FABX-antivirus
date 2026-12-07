@@ -422,6 +422,56 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+        [Fact]
+        public void Self_check_plants_a_deleted_decoy_again()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(TestDecoys.Exodus), profile: profile);
+            engine.PrepareDecoys();
+            var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            File.Delete(decoy);
+            engine.SelfCheck();
+            Assert.True(File.Exists(decoy));
+            Assert.Contains(fake.Alerts, a => a.Reason == "cebo creado: cartera Exodus");
+            Assert.Equal(new[] { decoy }, engine.DecoyPaths);
+        }
+
+        [Fact] // Review Focus 1
+        public void Self_check_retires_the_decoy_when_the_real_app_appears()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(TestDecoys.Exodus), profile: profile);
+            engine.PrepareDecoys();
+            Directory.CreateDirectory(Path.Combine(profile.ProfileDir, @"AppData\Local\exodus"));
+            engine.SelfCheck();
+            Assert.False(Directory.Exists(Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus")));
+            Assert.Empty(engine.DecoyPaths);
+            Assert.Empty(engine.CurrentState.Inventory);
+            Assert.DoesNotContain(fake.Alerts, a => a.Reason.StartsWith("cebo creado"));   // and it is not planted again
+        }
+
+        [Fact] // the real app installed into FABX's own folder: its files are never touched
+        public void Self_check_leaves_the_real_app_files_in_a_fabx_folder()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, _) = NewEngine(config: TestDecoys.Config(TestDecoys.Exodus), profile: profile);
+            engine.PrepareDecoys();
+            var real = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.conf.json");
+            File.WriteAllText(real, "{}");
+            engine.SelfCheck();
+            Assert.True(File.Exists(real));
+            Assert.False(File.Exists(Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco")));
+            Assert.Empty(engine.CurrentState.Inventory);
+        }
+
+        [Fact]
+        public void Self_check_lets_the_actions_clean_up()
+        {
+            var (engine, fake) = NewEngine();
+            engine.SelfCheck();
+            Assert.Equal(1, fake.SelfChecks);
+        }
+
         // ---- helpers -----------------------------------------------------------------------
 
         /// <summary>The live test helper, presented with another path and a valid signature.</summary>
@@ -543,6 +593,30 @@ namespace Fabx.Core.Tests
             finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Stopped_etw_session_is_restarted_and_decoys_still_work()
+        {
+            Elevation.RequireAdmin();
+            var profile = TestDecoys.Profile("José Núñez");
+            var fileSession = "FABX-Test-" + Guid.NewGuid().ToString("N");
+            using var engine = StartedEngine(TestDecoys.Config(TestDecoys.Exodus), out var fake, profile, fileSession);   // Start plants the decoy
+            Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSession(fileSession)!.Stop();
+            Thread.Sleep(500);
+            engine.SelfCheck();
+            Assert.Contains(fake.Alerts, a => a.Reason.Contains("reiniciado el vigilante de archivos"));
+            Thread.Sleep(800);
+            var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            var result = TempFiles.NewPath();
+            using var p = TestHelper.Start("open", decoy, result);
+            try
+            {
+                Thread.Sleep(2500);
+                Assert.False(File.Exists(result));
+                Assert.Contains(fake.Frozen, f => f.Contains(p.Id));
+            }
+            finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
+        }
+
         [Fact, Trait("Category", "RequiresAdmin")] // review (minor): one watcher failing must not take layer 3 down with it
         public void A_watcher_that_cannot_start_does_not_stop_the_others()
         {
@@ -565,10 +639,39 @@ namespace Fabx.Core.Tests
             var store = new StateStore(directory ?? TempFiles.NewDir("s"));
             var state = store.Load();
             state.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
-            state.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = ProcessIdentity.Sha256Of(TestHelper.Path), CreatedUtc = DateTime.UtcNow });
-            state.FreezingEnabled = true;   // the user turned freezing on after learning (spec 5.5)
+            ApproveTestHelper(state);
             store.Save(state);
             return store;
+        }
+
+        /// <summary>
+        /// The test helper may run elevated and keep its internet: these tests run as administrator, so the
+        /// unsigned helper would otherwise be frozen or quarantined as soon as it starts, and a test could pass
+        /// for the wrong reason. Freezing is turned on, as the user does after learning (spec 5.5).
+        /// </summary>
+        internal static void ApproveTestHelper(FabxState state)
+        {
+            var sha = ProcessIdentity.Sha256Of(TestHelper.Path);
+            state.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = sha, CreatedUtc = DateTime.UtcNow });
+            state.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Sha256 = sha, CreatedUtc = DateTime.UtcNow });
+            state.FreezingEnabled = true;
+        }
+
+        /// <summary>A started engine (learning over, freezing on) that freezes only this test's helper.</summary>
+        internal static FabxEngine StartedEngine(FabxConfig config, out RecordingActions fake, UserProfile? profile = null, string? fileSession = null)
+        {
+            config.LearningDays = 0;
+            var store = new StateStore(TempFiles.NewDir("s"));
+            var state = store.Load();
+            ApproveTestHelper(state);
+            store.Save(state);
+            fake = new RecordingActions(new DefaultEngineActions(new History(TempFiles.NewDir("h"))));
+            var options = new EngineOptions(fileSession ?? "FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"),
+                profile is null ? Array.Empty<UserProfile>() : new[] { profile });
+            var engine = new FabxEngine(config, store, fake, options);
+            engine.Start();
+            Thread.Sleep(800);
+            return engine;
         }
     }
 }

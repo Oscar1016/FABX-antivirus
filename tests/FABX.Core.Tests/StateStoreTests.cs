@@ -1,0 +1,121 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Fabx.Core.Identity;
+using Fabx.Core.State;
+using Xunit;
+
+namespace Fabx.Core.Tests
+{
+    public class StateStoreTests
+    {
+        [Fact]
+        public void Save_then_load_roundtrips()
+        {
+            var dir = TempFiles.NewDir("state"); var store = new StateStore(dir);
+            var s = store.Load();
+            s.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Sha256 = "AB" });
+            s.Pending.Add(new PendingFreeze { Pid = 42, ImagePath = @"C:\Users\José Núñez\x.exe", Reason = "abrió un cebo" });
+            store.Save(s);
+            var again = new StateStore(dir).Load();
+            Assert.Equal("AB", again.Approvals.Single().Sha256);
+            Assert.Equal(ApprovalKind.Network, again.Approvals.Single().Kind);
+            Assert.Equal(@"C:\Users\José Núñez\x.exe", again.Pending.Single().ImagePath);
+            Assert.Equal(s.InstalledUtc, again.InstalledUtc);
+        }
+
+        [Fact]
+        public void Missing_state_is_new_without_error()
+        {
+            var store = new StateStore(TempFiles.NewDir("state"));
+            var s = store.Load();
+            Assert.Null(store.LastLoadError);
+            Assert.True((DateTime.UtcNow - s.InstalledUtc).TotalMinutes < 1);
+            Assert.Empty(s.Approvals); Assert.Empty(s.Pending); Assert.Empty(s.Inventory); Assert.Empty(s.QuarantinedNetwork);
+        }
+
+        [Fact] // Review Focus 2
+        public void Corrupt_state_is_kept_aside_and_replaced()
+        {
+            var dir = TempFiles.NewDir("state");
+            File.WriteAllText(Path.Combine(dir, "state.json"), "{ medio escri");
+            var store = new StateStore(dir);
+            var s = store.Load();
+            Assert.NotNull(store.LastLoadError);
+            Assert.Empty(s.Approvals);
+            Assert.Single(Directory.GetFiles(dir, "state.corrupt-*.json"));
+        }
+
+        [Fact] // Review Focus 2 (power cut in the middle of Save)
+        public void Leftover_tmp_file_does_not_break_loading()
+        {
+            var dir = TempFiles.NewDir("state"); var store = new StateStore(dir);
+            var s = store.Load(); s.QuarantinedNetwork.Add("CC"); store.Save(s);
+            File.WriteAllText(Path.Combine(dir, "state.json.tmp"), "basura");
+            var again = new StateStore(dir);
+            Assert.Single(again.Load().QuarantinedNetwork);
+            Assert.Null(again.LastLoadError);
+            again.Save(again.Load());   // and the next save is not blocked by it
+        }
+
+        [Fact]
+        public void Concurrent_saves_never_throw_or_corrupt()
+        {
+            var dir = TempFiles.NewDir("state"); var store = new StateStore(dir);
+            var s = store.Load();
+            Parallel.For(0, 40, i => store.Save(s));
+            var again = new StateStore(dir); again.Load();
+            Assert.Null(again.LastLoadError);
+        }
+    }
+
+    public class ApprovalsTests
+    {
+        [Fact]
+        public void Unsigned_approval_is_by_hash_and_signed_by_publisher()
+        {
+            var s = new FabxState();
+            s.Approvals.Add(Approvals.For(ApprovalKind.Network, WhoUnsigned("tool.exe", sha: "AA"), null));
+            s.Approvals.Add(Approvals.For(ApprovalKind.Resource, WhoSigned("backup.exe", "Acme Inc."), @"C:\x\Login Data"));
+            Assert.True(Approvals.IsApproved(s, ApprovalKind.Network, WhoUnsigned("tool.exe", sha: "AA"), null));
+            Assert.False(Approvals.IsApproved(s, ApprovalKind.Network, WhoUnsigned("tool.exe", sha: "BB"), null));   // updated file → ask again
+            Assert.True(Approvals.IsApproved(s, ApprovalKind.Resource, WhoSigned("backup.exe", "Acme Inc."), @"C:\x\Login Data"));
+            Assert.False(Approvals.IsApproved(s, ApprovalKind.Resource, WhoSigned("backup.exe", "Acme Inc."), @"C:\x\Cookies"));
+            Assert.False(Approvals.IsApproved(s, ApprovalKind.AdminRun, WhoUnsigned("tool.exe", sha: "AA"), null));   // kinds do not mix
+        }
+
+        [Fact] // a self-signed "Acme Inc." is not Acme
+        public void Invalid_signature_does_not_inherit_a_publisher_approval()
+        {
+            var s = new FabxState();
+            s.Approvals.Add(Approvals.For(ApprovalKind.Network, WhoSigned("backup.exe", "Acme Inc."), null));
+            var fake = WhoSigned("backup.exe", "Acme Inc.") with { Signature = new SignatureInfo(SignatureState.Invalid, "Acme Inc."), Sha256 = "FF" };
+            Assert.False(Approvals.IsApproved(s, ApprovalKind.Network, fake, null));
+        }
+
+        [Fact] // an unreadable file has no hash: an empty hash must not match an empty-hash approval
+        public void Empty_hash_never_matches()
+        {
+            var s = new FabxState();
+            s.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Sha256 = "" });
+            Assert.False(Approvals.IsApproved(s, ApprovalKind.Network, WhoUnsigned("tool.exe", sha: ""), null));
+        }
+
+        [Fact]
+        public void Folder_approval_covers_network_for_files_inside()
+        {
+            var s = new FabxState();
+            s.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Folder = @"C:\Users\ana\Tools" });
+            Assert.True(Approvals.IsApproved(s, ApprovalKind.Network, WhoUnsigned(@"C:\Users\ana\Tools\v2\a.exe", sha: "CC"), null));
+            Assert.False(Approvals.IsApproved(s, ApprovalKind.Network, WhoUnsigned(@"C:\Users\ana\ToolsEvil\a.exe", sha: "CC"), null));
+            Assert.False(Approvals.IsApproved(s, ApprovalKind.Resource, WhoUnsigned(@"C:\Users\ana\Tools\a.exe", sha: "CC"), @"C:\x"));   // folders are for network only
+        }
+
+        internal static ProcessIdentity WhoUnsigned(string nameOrPath, string sha) =>
+            new ProcessIdentity(1234, 1, nameOrPath.Contains('\\') ? nameOrPath : @"C:\x\" + nameOrPath, sha, SignatureInfo.Unsigned, DateTime.UtcNow);
+
+        internal static ProcessIdentity WhoSigned(string name, string signer) =>
+            new ProcessIdentity(1234, 1, @"C:\x\" + name, "DD", new SignatureInfo(SignatureState.Valid, signer), DateTime.UtcNow);
+    }
+}

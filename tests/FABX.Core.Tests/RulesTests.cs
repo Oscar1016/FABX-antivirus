@@ -1,0 +1,62 @@
+using System;
+using Fabx.Core.Config;
+using Fabx.Core.Identity;
+using Fabx.Core.Rules;
+using Xunit;
+
+namespace Fabx.Core.Tests
+{
+    public class RulesTests
+    {
+        [Theory]
+        [InlineData(@"C:\Users\ana\Downloads\Hack Launcher.exe", true)]
+        [InlineData(@"C:\ProgramData\x\miner.exe", true)]
+        [InlineData(@"E:\usb\tool.exe", true)]
+        [InlineData(@"C:\Program Files\Google\Chrome\Application\chrome.exe", false)]
+        [InlineData(@"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", false)]
+        [InlineData(@"C:\Windows\System32\cmd.exe", false)]
+        [InlineData(@"C:\Program FilesEvil\x.exe", true)]              // prefix trick
+        [InlineData(@"C:\Windows\Temp\x.exe", true)]                   // writable by any user despite being under Windows
+        [InlineData(@"C:\Windows\System32\spool\drivers\color\x.exe", true)]
+        [InlineData(@"c:\windows\tasks\x.exe", true)]
+        [InlineData("", true)]
+        public void User_writable_paths(string path, bool expected) => Assert.Equal(expected, PathRules.IsUserWritable(path));
+
+        [Fact]
+        public void Owner_needs_valid_signature_signer_and_name()
+        {
+            var spec = new GuardedFileSpec { Owners = { new OwnerSpec { Signer = "Google LLC", ExeName = "chrome.exe" } } };
+            Assert.True(ProcessRules.IsOwner(spec, Who("chrome.exe", SignatureState.Valid, "Google LLC")));
+            Assert.False(ProcessRules.IsOwner(spec, Who("chrome.exe", SignatureState.Invalid, "Google LLC")));   // self-signed "Google LLC"
+            Assert.False(ProcessRules.IsOwner(spec, Who("chrome.exe", SignatureState.Unsigned, null)));
+            Assert.False(ProcessRules.IsOwner(spec, Who("chrome_proxy.exe", SignatureState.Valid, "Google LLC")));
+            Assert.False(ProcessRules.IsOwner(spec, Who("chrome.exe", SignatureState.Valid, "Evil Corp")));
+        }
+
+        [Fact]
+        public void Never_freeze_match_requires_microsoft_signature()
+        {
+            var m = new ProcessMatch { ExeName = "lsass.exe", Signer = "Microsoft Windows" };
+            Assert.True(ProcessRules.Matches(m, Who("LSASS.EXE", SignatureState.Valid, "Microsoft Windows")));
+            Assert.False(ProcessRules.Matches(m, Who("lsass.exe", SignatureState.Unsigned, null)));   // a fake lsass in Downloads
+        }
+
+        [Fact] // an empty signer in the configuration must not mean "any signer"
+        public void Match_with_empty_signer_never_matches()
+        {
+            var m = new ProcessMatch { ExeName = "tool.exe", Signer = "" };
+            Assert.False(ProcessRules.Matches(m, Who("tool.exe", SignatureState.Valid, "Anyone")));
+        }
+
+        [Fact]
+        public void Script_hosts_are_matched_by_exe_name()
+        {
+            var c = FabxConfig.SafeDefault();
+            Assert.True(ProcessRules.IsScriptHost(c, Who("PowerShell.exe", SignatureState.Valid, "Microsoft Windows")));
+            Assert.False(ProcessRules.IsScriptHost(c, Who("notepad.exe", SignatureState.Valid, "Microsoft Windows")));
+        }
+
+        internal static ProcessIdentity Who(string name, SignatureState state, string? signer) =>
+            new ProcessIdentity(1234, 1, @"C:\x\" + name, "AA", new SignatureInfo(state, signer), DateTime.UtcNow);
+    }
+}

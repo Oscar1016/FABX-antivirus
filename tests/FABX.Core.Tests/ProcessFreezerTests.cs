@@ -48,6 +48,32 @@ namespace Fabx.Core.Tests
             Assert.True(Fabx.Core.Native.Privileges.Enable("SeChangeNotifyPrivilege")); // held by every token
         }
 
+        [Fact]
+        public void Freezer_refuses_explorer()
+        {
+            var explorer = Process.GetProcessesByName("explorer").FirstOrDefault();
+            if (explorer is null) return;   // no shell (CI): nothing to check
+            var frozen = ProcessFreezer.Suspend(explorer.Id);
+            if (frozen) ProcessFreezer.Resume(explorer.Id);   // never leave the real desktop frozen, even when this test fails
+            Assert.False(frozen);
+        }
+
+        [Fact] // a stealer that names itself explorer.exe outside the Windows folder is still frozen
+        public void Freezer_freezes_a_fake_explorer()
+        {
+            var dir = TempFiles.NewDir("fake-shell");
+            var fake = System.IO.Path.Combine(dir, "explorer.exe");
+            System.IO.File.Copy(TestHelper.Path, fake);
+            using var p = Process.Start(new ProcessStartInfo(fake, "wait") { UseShellExecute = false, CreateNoWindow = true })!;
+            try
+            {
+                Thread.Sleep(200);
+                Assert.True(ProcessFreezer.Suspend(p.Id));
+                Assert.True(ProcessFreezer.Resume(p.Id));
+            }
+            finally { p.Kill(); }
+        }
+
         private static int FindUnusedPid()
         {
             var used = Process.GetProcesses().Select(x => x.Id).ToHashSet();

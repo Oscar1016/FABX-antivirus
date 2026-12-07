@@ -15,7 +15,8 @@ namespace Fabx.Core.Identity
         string ImagePath,
         string Sha256,
         SignatureInfo Signature,
-        DateTime StartTimeUtc)
+        DateTime StartTimeUtc,
+        bool IsElevated = false)
     {
         /// <summary>
         /// Returns null if the process does not exist, has exited, cannot be opened, or — when
@@ -39,9 +40,19 @@ namespace Fabx.Core.Identity
                 ? basic.InheritedFromUniqueProcessId.ToInt32()
                 : 0;
 
+            var elevated = IsElevatedProcess(handle);
+
             return imagePath.Length == 0
-                ? new ProcessIdentity(pid, parent, imagePath, string.Empty, SignatureInfo.Unsigned, start)
-                : new ProcessIdentity(pid, parent, imagePath, Sha256Of(imagePath), FileSignature.Check(imagePath), start);
+                ? new ProcessIdentity(pid, parent, imagePath, string.Empty, SignatureInfo.Unsigned, start, elevated)
+                : new ProcessIdentity(pid, parent, imagePath, Sha256Of(imagePath), FileSignature.Check(imagePath), start, elevated);
+        }
+
+        // False when the token cannot be read (e.g. another user's process seen without rights).
+        private static bool IsElevatedProcess(Microsoft.Win32.SafeHandles.SafeProcessHandle handle)
+        {
+            if (!OpenProcessToken(handle, TOKEN_QUERY, out var token)) return false;
+            using (token)
+                return GetTokenInformation(token, TokenElevation, out var elevation, sizeof(int), out _) && elevation != 0;
         }
 
         /// <summary>Full Win32 image path of a running process, or null if it cannot be opened.</summary>

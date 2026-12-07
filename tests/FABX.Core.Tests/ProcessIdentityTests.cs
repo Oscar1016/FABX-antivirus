@@ -69,6 +69,15 @@ namespace Fabx.Core.Tests
             }
         }
 
+        [Fact]
+        public void Current_test_process_is_not_elevated_unless_admin()
+        {
+            Assert.Equal(Elevation.IsElevated(), ProcessIdentity.Capture(Process.GetCurrentProcess().Id)!.IsElevated);
+            using var p = TestHelper.Start("wait");   // a child inherits our token
+            try { Assert.Equal(Elevation.IsElevated(), ProcessIdentity.Capture(p.Id)!.IsElevated); }
+            finally { p.Kill(); }
+        }
+
         private static string Sha256Of(string path)
         {
             using var sha = SHA256.Create();

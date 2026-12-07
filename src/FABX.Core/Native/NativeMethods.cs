@@ -41,6 +41,18 @@ namespace Fabx.Core.Native
         public static extern int NtQueryInformationProcess(SafeProcessHandle process, int processInformationClass,
             out PROCESS_BASIC_INFORMATION info, int length, out int returnLength);
 
+        public const int TokenElevation = 20;
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool OpenProcessToken(SafeProcessHandle process, uint desiredAccess, out SafeAccessTokenHandle token);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass, out int information,
+            int length, out int returnLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool IsProcessCritical(SafeProcessHandle process, out bool critical);
+
         [DllImport("ntdll.dll")]
         public static extern int NtSuspendProcess(SafeProcessHandle process);
 

@@ -71,6 +71,8 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 - **Detección (actualizado tras `docs/viabilidad.md`):** ETW de archivos (eventos de apertura del núcleo, sesión ETW privada del servicio): dice qué proceso abrió cada cebo en ~35 ms (p95 67 ms), cuesta ~0,1 % de CPU y **no requiere cambiar la directiva de auditoría**. En el momento del evento se capturan ruta, hash y firma del proceso (el PID puede desaparecer o reutilizarse). La auditoría de Windows (SACL + 4656/4663) se descartó como detector principal: sus eventos tardan ~1 s en ser legibles y no se escriben hasta que la apertura termina.
 - **Retención con oplock (validada):** en cada cebo el servicio mantiene un oplock exclusivo. Cualquier apertura que pida leer datos lo rompe y queda en espera; en ese hueco ETW identifica al lector (~56 ms) y se le congela **antes de que lea**: 30 de 30 en las pruebas. Tiempo máximo de retención corto (≈1,5 s); pase lo que pase, se libera y se vuelve a armar (reintentando mientras haya otro handle abierto). Las aperturas que solo piden atributos no lo rompen.
 - **Cualquier** proceso que abra un cebo es sospechoso. Excepciones mínimas que solo se registran: el propio servicio, Defender (`MsMpEng.exe`) y el indexador de Windows.
+- **Solo es cebo lo que FABX creó** (añadido en el Plan 2): un archivo en la ruta de un cebo solo se vigila como cebo si está en el inventario del estado con el mismo hash. Si hay otro archivo (una cartera real, o el cebo fue sustituido) se deja en paz y se apunta en el historial: tratarlo como cebo congelaría a su propia aplicación. El Plan 3 debe apuntar en el inventario cada cebo que cree.
+- **Congelar primero, identificar después** (añadido en el Plan 2): al abrir un cebo, el lector se congela antes de calcular su hash y su firma (con un programa de 1 GB eso tarda más que la retención del oplock) y se reanuda si la decisión lo permite. No se hace con los procesos protegidos de Windows de la lista que nunca se congela.
 
 ### 5.3 Capa 2 — Guardia de archivos reales
 
@@ -97,7 +99,7 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 
 ### 5.5 Periodo de aprendizaje
 
-Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) para detectar falsas alarmas con los programas del usuario. La capa 3 funciona desde el primer día (solo afecta a programas nuevos sin firmar, y pregunta), así que durante el aprendizaje un ladrón seguiría sin poder enviar nada. Al acabar, el programa propone activar el congelado.
+Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) para detectar falsas alarmas con los programas del usuario. La capa 3 funciona desde el primer día (solo afecta a programas nuevos sin firmar, y pregunta), así que durante el aprendizaje un ladrón seguiría sin poder enviar nada. Al acabar, el programa propone activar el congelado. Hasta que el usuario lo acepta (el estado guarda `freezingEnabled`; el Plan 4 lo pregunta en la bandeja), las capas 1 y 2 siguen solo avisando. La capa 3, incluida la congelación de programas sin firma que arrancan como administrador, no depende de esto.
 
 ### 5.6 Qué ve el usuario cuando salta una alarma
 

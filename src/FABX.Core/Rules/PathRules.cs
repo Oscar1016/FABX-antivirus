@@ -38,6 +38,19 @@ namespace Fabx.Core.Rules
             return !Protected.Any(p => full.StartsWith(p, StringComparison.OrdinalIgnoreCase));
         }
 
+        /// <summary>
+        /// Under the Windows folder and not in one of its user-writable subfolders: only administrators
+        /// can have put a file there.
+        /// </summary>
+        public static bool IsProtectedWindowsPath(string imagePath)
+        {
+            if (string.IsNullOrWhiteSpace(imagePath) || IsUserWritable(imagePath)) return false;
+            try { return Path.GetFullPath(imagePath).StartsWith(WindowsFolder, StringComparison.OrdinalIgnoreCase); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException) { return false; }
+        }
+
+        private static readonly string WindowsFolder = WithSlash(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+
         private static string WithSlash(string path) => path.EndsWith(@"\", StringComparison.Ordinal) ? path : path + @"\";
     }
 }

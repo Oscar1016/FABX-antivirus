@@ -24,8 +24,15 @@ namespace Fabx.Core.Engine
 
     /// <summary>
     /// Joins everything: watchers report, <see cref="DecisionEngine"/> decides, <see cref="IEngineActions"/>
-    /// acts, the state is saved. Decoy events are handled at once on the watcher's thread (an oplock is
-    /// holding the reader, every millisecond counts); guarded-file and process events go through a queue.
+    /// acts, the state is saved.
+    /// <list type="bullet">
+    /// <item>Decoy events are handled at once on the watcher's thread: an oplock holds the reader, so it is
+    /// frozen first and identified afterwards (thawed again if the decision says it may go on). Identifying a
+    /// padded 1 GB program can take longer than the hold.</item>
+    /// <item>Guarded-file and process events go through two queues, guarded files first. Their process is
+    /// snapshotted when the event arrives, so a reader that exits at once is still identified.</item>
+    /// </list>
+    /// No file is hashed while <c>_gate</c> is held.
     /// </summary>
     public sealed class FabxEngine : IDisposable
     {
@@ -33,6 +40,7 @@ namespace Fabx.Core.Engine
         private const int MaxRemembered = 4096;
         private static readonly int OwnPid = Process.GetCurrentProcess().Id;
         private static readonly TimeSpan WatcherErrorInterval = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan SameStartTolerance = TimeSpan.FromSeconds(1);
 
         private readonly FabxConfig _config;
         private readonly StateStore _store;
@@ -41,14 +49,18 @@ namespace Fabx.Core.Engine
         private readonly DecisionEngine _decisions;
         private readonly FabxState _state;
         private readonly object _gate = new();
+        // Per process (PID + start time): strongest of LogOnly(1) / AlertOnly(2) / Freeze(4) already acted on.
         private readonly Dictionary<(int Pid, DateTime Start), int> _acted = new();
         private readonly Dictionary<(int Pid, DateTime Start), ProcessIdentity> _identities = new();
         private readonly HashSet<(int Pid, DateTime Start)> _quarantined = new();
-        private readonly BlockingCollection<SecurityEvent> _queue = new();
+        private readonly HashSet<(int Pid, DateTime Start)> _frozen = new();
+        private readonly BlockingCollection<QueuedEvent> _fileQueue = new();
+        private readonly BlockingCollection<QueuedEvent> _processQueue = new();
+        private readonly CancellationTokenSource _stop = new();
         private readonly Dictionary<string, string> _decoys = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, GuardedFileSpec> _guarded = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, DecoySignal> _decoySignals = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<OplockGuard> _guards = new();
+        private GuardedFiles _guarded = new();
         private ProcessStartWatcher? _processes;
         private FileOpenWatcher? _files;
         private Thread? _worker;
@@ -70,7 +82,7 @@ namespace Fabx.Core.Engine
 
         internal FabxState CurrentState => _state;
 
-        /// <summary>Starts the watchers and the oplock guards on the decoys that exist. Needs administrator rights.</summary>
+        /// <summary>Starts the watchers and the oplock guards on the decoys FABX created. Needs administrator rights.</summary>
         public void Start()
         {
             lock (_gate)
@@ -88,9 +100,7 @@ namespace Fabx.Core.Engine
             }
             foreach (var path in realFiles)
                 SafeAlert(new EngineAlert(Verdict.LogOnly, $"hay un archivo real donde iría un cebo; no se vigila como cebo: {path}", null, path, DateTime.UtcNow));
-            foreach (var spec in _config.GuardedFiles)
-                foreach (var path in PathPattern.ExpandForAll(spec.Path, _options.Profiles))
-                    if (!_decoys.ContainsKey(path)) _guarded[path] = spec;
+            _guarded = ResolveGuarded(_config, _options.Profiles, _decoys);
             foreach (var path in _decoys.Keys) _decoySignals[path] = new DecoySignal();
 
             _worker = new Thread(Work) { IsBackground = true, Name = "FABX engine" };
@@ -100,20 +110,20 @@ namespace Fabx.Core.Engine
             _processes.ProcessStarted += e =>
             {
                 Tree.Started(e.Pid, e.ParentPid, e.StartedUtc);
-                Enqueue(new ProcessStarted(e.Pid, e.ReceivedUtc, e.ParentPid));
+                Enqueue(_processQueue, new QueuedEvent(new ProcessStarted(e.Pid, e.ReceivedUtc, e.ParentPid), null));
             };
             _processes.ProcessStopped += e => { Tree.Stopped(e.Pid); Forget(e.Pid); };
             _processes.Error += OnWatcherError;
 
             _files = new FileOpenWatcher(_options.FileSessionName);
-            _files.SetWatched(_decoys.Keys.Concat(_guarded.Keys));
+            _files.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
             _files.FileOpened += OnFileOpened;
             _files.Error += OnWatcherError;
 
             _processes.Start();
             _files.Start();
 
-            // Creating the decoys is Plan 3: guard the ones that are already there.
+            // Creating the decoys is Plan 3: guard the ones FABX already created.
             var hold = TimeSpan.FromMilliseconds(_config.HoldTimeoutMs);
             foreach (var path in _decoys.Keys.Where(File.Exists))
             {
@@ -126,34 +136,87 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>Decides on one event and acts. <paramref name="who"/> null: the engine identifies the process itself.</summary>
-        public void Handle(SecurityEvent e, ProcessIdentity? who)
+        public void Handle(SecurityEvent e, ProcessIdentity? who) => Handle(e, who, null);
+
+        /// <param name="snapshot">What was read about the process when the event arrived, used if it has exited since.</param>
+        internal void Handle(SecurityEvent e, ProcessIdentity? who, ProcessSnapshot? snapshot)
         {
             if (e.Pid == OwnPid) return;
-            var identity = who ?? Identify(e);
+            var preFrozen = false;
+            var gone = false;
+            var identity = who;
             if (identity is null)
             {
-                // The process ended, or its PID now belongs to a newer process: nothing to freeze.
-                if (e is not ProcessStarted)
-                    SafeAlert(new EngineAlert(Verdict.LogOnly, $"proceso ya terminado (PID {e.Pid}) abrió: {ResourceOf(e)}", null, ResourceOf(e), DateTime.UtcNow));
-                return;
+                var live = ProcessIdentity.Peek(e.Pid);
+                if (live is not null && live.StartTimeUtc <= e.TimeUtc)
+                {
+                    lock (_gate)
+                        if (_acted.TryGetValue((live.Pid, live.StartTimeUtc), out var done) && done >= FreezeRank) return;
+                    if (e is DecoyOpened && ShouldFreezeBeforeIdentifying(live)) preFrozen = SafeFreeze(new[] { live.Pid });
+                    identity = Identify(live, e.TimeUtc);
+                    if (identity is null && preFrozen) { SafeResume(live.Pid); preFrozen = false; }
+                    snapshot = live;
+                }
+                if (identity is null && snapshot is not null && snapshot.StartTimeUtc <= e.TimeUtc && e is not ProcessStarted)
+                {
+                    // The reader already exited (cmd /c copy...): identify it from its image file.
+                    identity = IdentifyFromImage(snapshot);
+                    gone = true;
+                }
+                if (identity is null)
+                {
+                    ReportUnidentified(e);
+                    return;
+                }
             }
+
+            var isStart = e is ProcessStarted;
+            var parentQuarantined = isStart && ProcessRules.IsScriptHost(_config, identity) && IsParentQuarantined(identity);
+            var parentFrozen = isStart && IsParentFrozen(identity);
 
             lock (_gate)
             {
                 var key = (identity.Pid, identity.StartTimeUtc);
                 _acted.TryGetValue(key, out var done);
-                if (done >= FreezeRank) return;
+                if (done >= FreezeRank)
+                {
+                    if (preFrozen) SafeResume(identity.Pid);   // frozen meanwhile by another event: undo our extra suspend
+                    return;
+                }
 
-                var parentQuarantined = e is ProcessStarted && ProcessRules.IsScriptHost(_config, identity) && IsParentQuarantined(identity);
                 var decision = _decisions.Decide(e, identity, _state, DateTime.UtcNow, parentQuarantined);
-                if (decision.Verdict == Verdict.Ignore) return;
+                if (parentFrozen && !IsNeverFreeze(identity))
+                    decision = new Decision(Verdict.Freeze, "hijo de un proceso congelado");
+                if (gone) decision = AfterExit(decision);
 
-                // One action and one alert per process: a burst of 50 decoy opens is one freeze.
+                if (decision.Verdict == Verdict.Ignore)
+                {
+                    if (preFrozen) SafeResume(identity.Pid);
+                    return;
+                }
+                if (decision.Verdict == Verdict.QuarantineNetwork)
+                {
+                    if (preFrozen) SafeResume(identity.Pid);
+                    if (_quarantined.Contains(key)) return;
+                    Quarantine(e, decision, identity);
+                    return;
+                }
+
+                // One action and one alert per process and level: a burst of 50 decoy opens is one freeze.
                 var rank = RankOf(decision.Verdict);
-                if (done >= rank) return;
+                if (done >= rank)
+                {
+                    if (preFrozen) SafeResume(identity.Pid);
+                    return;
+                }
                 if (_acted.Count > MaxRemembered) _acted.Clear();
                 _acted[key] = rank;
-                Act(e, decision, identity);
+                if (rank == FreezeRank) Freeze(e, decision, identity, preFrozen);
+                else
+                {
+                    if (preFrozen) SafeResume(identity.Pid);
+                    SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, identity, ResourceOf(e), DateTime.UtcNow));
+                }
             }
         }
 
@@ -172,7 +235,7 @@ namespace Fabx.Core.Engine
                 foreach (var path in PathPattern.ExpandForAll(decoy.Path, profiles))
                 {
                     if (decoys.ContainsKey(path) || !File.Exists(path)) continue;
-                    var created = state.Inventory.FirstOrDefault(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
+                    var created = state.Inventory.FirstOrDefault(i => i is not null && string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
                     var hash = ProcessIdentity.Sha256Of(path);
                     if (created is not null && hash.Length > 0 && string.Equals(created.Sha256, hash, StringComparison.OrdinalIgnoreCase))
                         decoys[path] = decoy.Label;
@@ -181,6 +244,9 @@ namespace Fabx.Core.Engine
             }
             return (decoys, realFiles);
         }
+
+        internal static GuardedFiles ResolveGuarded(FabxConfig config, IReadOnlyList<UserProfile> profiles, IReadOnlyDictionary<string, string> decoys) =>
+            GuardedFiles.Resolve(config, profiles, decoys);
 
         /// <summary>Tells the user when the configuration or the saved state could not be used.</summary>
         internal void ReportStartupProblems()
@@ -191,7 +257,7 @@ namespace Fabx.Core.Engine
                 SafeAlert(new EngineAlert(Verdict.AlertOnly, state, null, null, DateTime.UtcNow));
         }
 
-        /// <summary>Idempotent. Frozen processes stay frozen.</summary>
+        /// <summary>Idempotent. Frozen processes stay frozen; events still queued are dropped.</summary>
         public void Dispose()
         {
             lock (_gate)
@@ -199,10 +265,10 @@ namespace Fabx.Core.Engine
                 if (_disposed) return;
                 _disposed = true;
             }
+            _stop.Cancel();
             foreach (var guard in _guards) guard.Dispose();
             _files?.Dispose();
             _processes?.Dispose();
-            _queue.CompleteAdding();
             _worker?.Join(TimeSpan.FromSeconds(2));
             lock (_gate) Save();
         }
@@ -213,13 +279,13 @@ namespace Fabx.Core.Engine
         {
             if (_decoys.TryGetValue(e.Path, out var label))
             {
-                try { Handle(new DecoyOpened(e.Pid, e.ReceivedUtc, e.Path, label), null); }
+                try { Handle(new DecoyOpened(e.Pid, e.ReceivedUtc, e.Path, label), null, null); }
                 finally { Signal(e.Path); }
+                return;
             }
-            else if (_guarded.TryGetValue(e.Path, out var spec))
-            {
-                Enqueue(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec));
-            }
+            var spec = _guarded.Match(e.Path);
+            if (spec is not null)
+                Enqueue(_fileQueue, new QueuedEvent(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec), ProcessIdentity.Peek(e.Pid)));
         }
 
         // The oplock holds whoever opened the decoy until this returns: wait until that open was handled
@@ -252,17 +318,25 @@ namespace Fabx.Core.Engine
             }
         }
 
-        private void Enqueue(SecurityEvent e)
+        private void Enqueue(BlockingCollection<QueuedEvent> queue, QueuedEvent item)
         {
-            try { _queue.Add(e); }
+            if (_stop.IsCancellationRequested) return;
+            try { queue.Add(item); }
             catch (InvalidOperationException) { /* stopping */ }
         }
 
         private void Work()
         {
-            foreach (var e in _queue.GetConsumingEnumerable())
+            // TakeFromAny tries the queues in order: guarded files before process starts.
+            var queues = new[] { _fileQueue, _processQueue };
+            while (!_stop.IsCancellationRequested)
             {
-                try { Handle(e, null); }
+                try
+                {
+                    BlockingCollection<QueuedEvent>.TakeFromAny(queues, out var item, _stop.Token);
+                    Handle(item.Event, null, item.Snapshot);
+                }
+                catch (OperationCanceledException) { break; }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { OnWatcherError(ex); }
             }
         }
@@ -278,23 +352,48 @@ namespace Fabx.Core.Engine
             SafeAlert(new EngineAlert(Verdict.LogOnly, $"error en un vigilante: {e.GetType().Name}: {e.Message}", null, null, DateTime.UtcNow));
         }
 
-        // ---- identity --------------------------------------------------------------------
-
-        private ProcessIdentity? Identify(SecurityEvent e)
+        private void ReportUnidentified(SecurityEvent e)
         {
-            var start = ProcessIdentity.StartTimeOf(e.Pid);
-            if (start is null || start > e.TimeUtc) return null;
-            lock (_gate)
-                if (_identities.TryGetValue((e.Pid, start.Value), out var known)) return known;
+            // Gone before anything could be read, or its PID now belongs to a newer process.
+            switch (e)
+            {
+                case DecoyOpened d:
+                    SafeAlert(new EngineAlert(Verdict.AlertOnly, $"un proceso ya terminado (PID {e.Pid}) abrió un cebo: {d.Label}", null, d.Path, DateTime.UtcNow));
+                    break;
+                case GuardedFileOpened g:
+                    SafeAlert(new EngineAlert(Verdict.LogOnly, $"un proceso ya terminado (PID {e.Pid}) abrió: {g.Spec.Label}", null, g.Path, DateTime.UtcNow));
+                    break;
+            }
+        }
 
-            var identity = ProcessIdentity.Capture(e.Pid, notStartedAfterUtc: e.TimeUtc);
+        // ---- identity (never under _gate: hashing a big file takes time) -----------------
+
+        private ProcessIdentity? Identify(ProcessSnapshot live, DateTime eventTimeUtc)
+        {
+            lock (_gate)
+                if (_identities.TryGetValue((live.Pid, live.StartTimeUtc), out var known)) return known;
+            var identity = ProcessIdentity.Capture(live.Pid, notStartedAfterUtc: eventTimeUtc);
             if (identity is null) return null;
+            Remember(identity);
+            return identity;
+        }
+
+        private ProcessIdentity IdentifyFromImage(ProcessSnapshot snapshot)
+        {
+            lock (_gate)
+                if (_identities.TryGetValue((snapshot.Pid, snapshot.StartTimeUtc), out var known)) return known;
+            var identity = ProcessIdentity.FromImage(snapshot);
+            Remember(identity);
+            return identity;
+        }
+
+        private void Remember(ProcessIdentity identity)
+        {
             lock (_gate)
             {
                 if (_identities.Count > MaxRemembered) _identities.Clear();
                 _identities[(identity.Pid, identity.StartTimeUtc)] = identity;
             }
-            return identity;
         }
 
         private void Forget(int pid)
@@ -304,77 +403,110 @@ namespace Fabx.Core.Engine
                 foreach (var key in _identities.Keys.Where(k => k.Pid == pid).ToList()) _identities.Remove(key);
                 foreach (var key in _acted.Keys.Where(k => k.Pid == pid).ToList()) _acted.Remove(key);
                 _quarantined.RemoveWhere(k => k.Pid == pid);
+                _frozen.RemoveWhere(k => k.Pid == pid);
             }
         }
 
         private bool IsParentQuarantined(ProcessIdentity who)
         {
-            var parentStart = ProcessIdentity.StartTimeOf(who.ParentPid);
-            if (parentStart is null || parentStart > who.StartTimeUtc) return false;   // gone, or the PID was reused
-            if (_quarantined.Contains((who.ParentPid, parentStart.Value))) return true;
-            // After a restart the set is empty: fall back to the saved hashes.
-            var parent = ProcessIdentity.Capture(who.ParentPid, notStartedAfterUtc: who.StartTimeUtc);
-            return parent is not null && parent.Sha256.Length > 0
-                && _state.QuarantinedNetwork.Contains(parent.Sha256, StringComparer.OrdinalIgnoreCase);
+            var parent = ProcessIdentity.Peek(who.ParentPid);
+            if (parent is null || parent.StartTimeUtc > who.StartTimeUtc) return false;   // gone, or the PID was reused
+            lock (_gate)
+                if (_quarantined.Contains((parent.Pid, parent.StartTimeUtc))) return true;
+            // After a restart the in-memory set is empty: fall back to the saved hashes.
+            var identity = Identify(parent, who.StartTimeUtc);
+            if (identity is null || identity.Sha256.Length == 0) return false;
+            lock (_gate)
+                return _state.QuarantinedNetwork.Contains(identity.Sha256, StringComparer.OrdinalIgnoreCase);
+        }
+
+        private bool IsParentFrozen(ProcessIdentity who)
+        {
+            var parent = ProcessIdentity.Peek(who.ParentPid);
+            if (parent is null || parent.StartTimeUtc > who.StartTimeUtc) return false;
+            lock (_gate) return _frozen.Contains((parent.Pid, parent.StartTimeUtc));
+        }
+
+        // A NeverFreeze name in a folder only administrators can write to is not frozen, even before its
+        // signature is checked: freezing a Windows service host for the time a check takes is not harmless.
+        private bool ShouldFreezeBeforeIdentifying(ProcessSnapshot live) => !IsNeverFreezeImage(live.ImagePath);
+
+        private bool IsNeverFreeze(ProcessIdentity who) =>
+            _config.NeverFreeze.Any(m => ProcessRules.Matches(m, who)) || IsNeverFreezeImage(who.ImagePath);
+
+        private bool IsNeverFreezeImage(string imagePath)
+        {
+            if (string.IsNullOrEmpty(imagePath) || !PathRules.IsProtectedWindowsPath(imagePath)) return false;
+            string exe;
+            try { exe = Path.GetFileName(imagePath); }
+            catch (ArgumentException) { return false; }
+            return _config.NeverFreeze.Any(m => string.Equals(m.ExeName, exe, StringComparison.OrdinalIgnoreCase));
         }
 
         // ---- actions (called under _gate) ------------------------------------------------
 
-        private void Act(SecurityEvent e, Decision decision, ProcessIdentity who)
+        private void Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen)
         {
             var now = DateTime.UtcNow;
-            var resource = ResourceOf(e);
-            switch (decision.Verdict)
+            var key = (who.Pid, who.StartTimeUtc);
+            var culpritFrozen = preFrozen || _frozen.Contains(key) || SafeFreeze(new[] { who.Pid });
+            if (!culpritFrozen)
             {
-                case Verdict.Freeze:
-                case Verdict.FreezeAndWarnAdmin:
-                {
-                    if (!Tree.TryGetParent(who.Pid, out _)) Tree.Started(who.Pid, who.ParentPid, who.StartTimeUtc);
-                    var pids = new List<int> { who.Pid };
-                    pids.AddRange(Tree.Descendants(who.Pid));
-                    var frozen = SafeFreeze(pids);
-                    foreach (var pid in pids.Skip(1))
-                        if (ProcessIdentity.StartTimeOf(pid) is { } start) _acted[(pid, start)] = FreezeRank;
-                    if (frozen)
-                    {
-                        foreach (var pid in pids)
-                        {
-                            var isCulprit = pid == who.Pid;
-                            _state.Pending.Add(new PendingFreeze
-                            {
-                                Pid = pid,
-                                StartTimeUtc = isCulprit ? who.StartTimeUtc : ProcessIdentity.StartTimeOf(pid) ?? default,
-                                ImagePath = isCulprit ? who.ImagePath : ProcessIdentity.ImagePathOf(pid) ?? "",
-                                Reason = isCulprit ? decision.Reason : $"hijo del proceso {who.Pid}: {decision.Reason}",
-                                FrozenUtc = now,
-                            });
-                        }
-                        Save();
-                    }
-                    SafeAlert(new EngineAlert(decision.Verdict, frozen ? decision.Reason : decision.Reason + " (no se pudo congelar)", who, resource, now));
-                    break;
-                }
-                case Verdict.QuarantineNetwork:
-                    _quarantined.Add((who.Pid, who.StartTimeUtc));
-                    if (who.Sha256.Length > 0 && !_state.QuarantinedNetwork.Contains(who.Sha256, StringComparer.OrdinalIgnoreCase))
-                    {
-                        _state.QuarantinedNetwork.Add(who.Sha256);
-                        Save();
-                    }
-                    try { _actions.QuarantineNetwork(who); }
-                    catch (Exception ex) when (ex is not OutOfMemoryException) { }
-                    SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, who, resource, now));
-                    break;
-                default:
-                    SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, who, resource, now));
-                    break;
+                // Refused (explorer, a critical process) or gone: its children are left alone too.
+                SafeAlert(new EngineAlert(decision.Verdict, decision.Reason + " (no se pudo congelar)", who, ResourceOf(e), now));
+                return;
             }
+            _frozen.Add(key);
+            AddPending(who.Pid, who.StartTimeUtc, who.ImagePath, decision.Reason, now);
+
+            if (!Tree.TryGetParent(who.Pid, out _)) Tree.Started(who.Pid, who.ParentPid, who.StartTimeUtc);
+            foreach (var pid in Tree.Descendants(who.Pid))
+            {
+                // Only the process the tree saw start: a child that exited may have left its PID to another.
+                if (!Tree.TryGetStart(pid, out var treeStart) || ProcessIdentity.Peek(pid) is not { } child) continue;
+                if ((child.StartTimeUtc - treeStart).Duration() > SameStartTolerance) continue;
+                if (IsNeverFreezeImage(child.ImagePath) || _frozen.Contains((pid, child.StartTimeUtc))) continue;
+                if (!SafeFreeze(new[] { pid })) continue;
+                _frozen.Add((pid, child.StartTimeUtc));
+                _acted[(pid, child.StartTimeUtc)] = FreezeRank;
+                AddPending(pid, child.StartTimeUtc, child.ImagePath, $"hijo del proceso {who.Pid}: {decision.Reason}", now);
+            }
+            Save();
+            SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, who, ResourceOf(e), now));
+
+            // An unsigned program run as administrator also stays without internet (§5.4), even if the
+            // user later trusts it to run.
+            if (decision.Verdict == Verdict.FreezeAndWarnAdmin && PathRules.IsUserWritable(who.ImagePath)
+                && !Approvals.IsApproved(_state, ApprovalKind.Network, who, null) && !_quarantined.Contains(key))
+                Quarantine(e, new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes"), who);
         }
+
+        private void Quarantine(SecurityEvent e, Decision decision, ProcessIdentity who)
+        {
+            _quarantined.Add((who.Pid, who.StartTimeUtc));
+            if (who.Sha256.Length > 0 && !_state.QuarantinedNetwork.Contains(who.Sha256, StringComparer.OrdinalIgnoreCase))
+            {
+                _state.QuarantinedNetwork.Add(who.Sha256);
+                Save();
+            }
+            try { _actions.QuarantineNetwork(who); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            SafeAlert(new EngineAlert(Verdict.QuarantineNetwork, decision.Reason, who, ResourceOf(e), DateTime.UtcNow));
+        }
+
+        private void AddPending(int pid, DateTime start, string imagePath, string reason, DateTime now) =>
+            _state.Pending.Add(new PendingFreeze { Pid = pid, StartTimeUtc = start, ImagePath = imagePath, Reason = reason, FrozenUtc = now });
 
         private bool SafeFreeze(IReadOnlyList<int> pids)
         {
             try { return _actions.Freeze(pids); }
             catch (Exception e) when (e is not OutOfMemoryException) { return false; }
+        }
+
+        private void SafeResume(int pid)
+        {
+            try { _actions.Resume(pid); }
+            catch (Exception e) when (e is not OutOfMemoryException) { }
         }
 
         private void SafeAlert(EngineAlert alert)
@@ -392,11 +524,18 @@ namespace Fabx.Core.Engine
             }
         }
 
+        // A process that already exited cannot be frozen or cut off: what would have been done is reported.
+        private static Decision AfterExit(Decision d) => d.Verdict switch
+        {
+            Verdict.Freeze or Verdict.FreezeAndWarnAdmin => new Decision(Verdict.AlertOnly, d.Reason + " (el proceso ya había terminado; no se pudo congelar)"),
+            Verdict.QuarantineNetwork => new Decision(Verdict.Ignore, d.Reason),
+            _ => d,
+        };
+
         private static int RankOf(Verdict v) => v switch
         {
             Verdict.LogOnly => 1,
             Verdict.AlertOnly => 2,
-            Verdict.QuarantineNetwork => 3,
             Verdict.Freeze or Verdict.FreezeAndWarnAdmin => FreezeRank,
             _ => 0,
         };
@@ -407,6 +546,8 @@ namespace Fabx.Core.Engine
             GuardedFileOpened g => g.Path,
             _ => null,
         };
+
+        private sealed record QueuedEvent(SecurityEvent Event, ProcessSnapshot? Snapshot);
 
         private sealed class DecoySignal
         {

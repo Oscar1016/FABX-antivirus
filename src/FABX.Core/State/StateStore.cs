@@ -15,6 +15,7 @@ namespace Fabx.Core.State
         private const string FileName = "state.json";
         private readonly string _directory;
         private readonly object _lock = new object();
+        private bool _unreadable;   // the file exists but could not be read: never overwrite it
 
         private static readonly DataContractJsonSerializer Serializer = new DataContractJsonSerializer(typeof(FabxState),
             new DataContractJsonSerializerSettings { DateTimeFormat = new DateTimeFormat("o") { DateTimeStyles = DateTimeStyles.RoundtripKind } });
@@ -35,15 +36,25 @@ namespace Fabx.Core.State
             lock (_lock)
             {
                 LastLoadError = null;
-                byte[] bytes;
-                try
+                _unreadable = false;
+                if (!File.Exists(StatePath)) return Fresh();
+                byte[]? bytes = null;
+                Exception? failure = null;
+                // A backup tool or a scan can hold the file for a moment: try a few times before giving up.
+                for (var attempt = 0; attempt < 3 && bytes is null; attempt++)
                 {
-                    if (!File.Exists(StatePath)) return Fresh();
-                    bytes = File.ReadAllBytes(StatePath);
+                    try { bytes = File.ReadAllBytes(StatePath); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        failure = e;
+                        System.Threading.Thread.Sleep(100);
+                    }
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                if (bytes is null)
                 {
-                    LastLoadError = $"No se pudo leer el estado ({e.Message}); se empieza con uno nuevo.";
+                    // Keep the good file: work from a fresh state in memory, and refuse to save over it.
+                    _unreadable = true;
+                    LastLoadError = $"No se pudo leer el estado ({failure?.Message}); se trabaja con uno nuevo sin guardarlo encima.";
                     return Fresh();
                 }
 
@@ -66,11 +77,15 @@ namespace Fabx.Core.State
             }
         }
 
-        /// <summary>Throws only if the disk fails (the caller logs it; the state in memory stays valid).</summary>
+        /// <summary>
+        /// Throws only if the disk fails, or (IOException) when the last load could not read an existing file:
+        /// a state that was only locked for a moment is never replaced by an empty one.
+        /// </summary>
         public void Save(FabxState state)
         {
             lock (_lock)
             {
+                if (_unreadable) throw new IOException("El estado guardado no se pudo leer al arrancar; no se sobrescribe.");
                 Directory.CreateDirectory(_directory);
                 var tmp = StatePath + ".tmp";
                 using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))

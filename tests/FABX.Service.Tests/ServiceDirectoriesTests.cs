@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -29,6 +30,61 @@ namespace Fabx.Service.Tests
             File.WriteAllText(Path.Combine(dir, "foto.jpg"), "x");
             Assert.Throws<InvalidOperationException>(() => ServiceDirectories.EnsureStateDirectory(dir));
             Assert.False(new DirectoryInfo(dir).GetAccessControl().AreAccessRulesProtected);   // untouched
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")] // review #6: any user can create folders in ProgramData before FABX is installed
+        public void Folder_squatted_by_a_standard_user_is_moved_aside()
+        {
+            Elevation.RequireAdmin();
+            var dir = Path.Combine(Path.GetDirectoryName(TempFiles.NewPath())!, "FABX");
+            Directory.CreateDirectory(dir);
+            var crafted = Path.Combine(dir, "state.json");
+            File.WriteAllText(crafted, "{\"installedUtc\":\"9999-01-01T00:00:00Z\"}");   // "learning forever"
+            var user = WindowsIdentity.GetCurrent().User!;   // a SID in our token that is not SYSTEM or Administrators
+            SetOwner(dir, user, isDirectory: true);
+            SetOwner(crafted, user, isDirectory: false);
+
+            var result = ServiceDirectories.EnsureStateDirectory(dir);
+
+            Assert.Equal(dir, result, StringComparer.OrdinalIgnoreCase);
+            Assert.False(File.Exists(crafted));
+            Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(dir)!, "FABX.untrusted-*"));
+            var owner = new DirectoryInfo(dir).GetAccessControl().GetOwner(typeof(SecurityIdentifier))!.Value;
+            Assert.True(owner is "S-1-5-18" or "S-1-5-32-544", owner);
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")] // review #6: a junction must never make FABX lock down another folder
+        public void Junction_is_not_followed()
+        {
+            Elevation.RequireAdmin();
+            var victim = TempFiles.NewDir("victim");
+            File.WriteAllText(Path.Combine(victim, "doc.txt"), "mine");
+            var link = Path.Combine(Path.GetDirectoryName(TempFiles.NewPath())!, "FABX");
+            using (var mklink = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{victim}\"") { UseShellExecute = false, CreateNoWindow = true })!)
+                mklink.WaitForExit();
+            Assert.True(new DirectoryInfo(link).Attributes.HasFlag(FileAttributes.ReparsePoint));
+
+            ServiceDirectories.EnsureStateDirectory(link);
+
+            Assert.False(new DirectoryInfo(link).Attributes.HasFlag(FileAttributes.ReparsePoint));
+            Assert.False(new DirectoryInfo(victim).GetAccessControl().AreAccessRulesProtected);   // untouched
+            Assert.True(File.Exists(Path.Combine(victim, "doc.txt")));
+        }
+
+        private static void SetOwner(string path, SecurityIdentifier owner, bool isDirectory)
+        {
+            if (isDirectory)
+            {
+                var s = new DirectorySecurity();
+                s.SetOwner(owner);
+                Directory.SetAccessControl(path, s);
+            }
+            else
+            {
+                var s = new FileSecurity();
+                s.SetOwner(owner);
+                File.SetAccessControl(path, s);
+            }
         }
     }
 }

@@ -89,7 +89,7 @@ namespace Fabx.Core.Config
             }
             catch (Exception e) when (IsPathProblem(e)) { return; }
 
-            var matcher = new Regex("^" + Regex.Escape(segment).Replace(@"\*", ".*") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            var matcher = SegmentRegex(segment);
             foreach (var entry in entries)
             {
                 if (!matcher.IsMatch(Path.GetFileName(entry))) continue;
@@ -97,6 +97,10 @@ namespace Fabx.Core.Config
                 else Walk(entry, segments, index + 1, result);
             }
         }
+
+        /// <summary>Matches one file or folder name against a segment where '*' stands for any text.</summary>
+        internal static Regex SegmentRegex(string segment) =>
+            new Regex("^" + Regex.Escape(segment).Replace(@"\*", ".*") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static bool SafeDirectoryExists(string path)
         {

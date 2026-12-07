@@ -8,6 +8,9 @@ using static Fabx.Core.Native.NativeMethods;
 
 namespace Fabx.Core.Identity
 {
+    /// <summary>What can be read about a process cheaply (no hashing) the moment an event arrives.</summary>
+    public sealed record ProcessSnapshot(int Pid, DateTime StartTimeUtc, string ImagePath);
+
     /// <summary>Who a process is, captured at one moment (PIDs get reused, so capture early).</summary>
     public sealed record ProcessIdentity(
         int Pid,
@@ -54,6 +57,25 @@ namespace Fabx.Core.Identity
             using (token)
                 return GetTokenInformation(token, TokenElevation, out var elevation, sizeof(int), out _) && elevation != 0;
         }
+
+        /// <summary>Start time and image path of a running process, or null if it is gone. Cheap: no hashing.</summary>
+        public static ProcessSnapshot? Peek(int pid)
+        {
+            using var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (handle.IsInvalid) return null;
+            if (!GetExitCodeProcess(handle, out var exitCode) || exitCode != STILL_ACTIVE) return null;
+            if (!GetProcessTimes(handle, out var creation, out _, out _, out _)) return null;
+            return new ProcessSnapshot(pid, DateTime.FromFileTimeUtc(creation), ImagePathOf(handle) ?? string.Empty);
+        }
+
+        /// <summary>
+        /// The identity of a process that has already exited, from its image file (still on disk): hash and
+        /// signature are real, elevation is unknown (false). Never throws.
+        /// </summary>
+        public static ProcessIdentity FromImage(ProcessSnapshot snapshot) =>
+            snapshot.ImagePath.Length == 0
+                ? new ProcessIdentity(snapshot.Pid, 0, string.Empty, string.Empty, SignatureInfo.Unsigned, snapshot.StartTimeUtc)
+                : new ProcessIdentity(snapshot.Pid, 0, snapshot.ImagePath, Sha256Of(snapshot.ImagePath), FileSignature.Check(snapshot.ImagePath), snapshot.StartTimeUtc);
 
         /// <summary>When a running process started, or null if it does not exist, has exited or cannot be opened. Cheap: no hashing.</summary>
         public static DateTime? StartTimeOf(int pid)

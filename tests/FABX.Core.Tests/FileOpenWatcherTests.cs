@@ -52,6 +52,16 @@ namespace Fabx.Core.Tests
             Assert.False(w.IsWatched(""));
         }
 
+        [Fact] // review #7: files created after start inside a watched folder are reported too
+        public void Files_in_watched_folders_are_reported()
+        {
+            using var w = new FileOpenWatcher("FABX-Test-" + Guid.NewGuid().ToString("N"));
+            w.SetWatched(new[] { @"C:\x\one.dat" }, new[] { @"C:\Users\José Núñez\AppData\Roaming\discord\Local Storage\leveldb" });
+            Assert.True(w.IsWatched(@"C:\Users\JOSÉ NÚÑEZ\AppData\Roaming\discord\Local Storage\leveldb\000123.ldb"));
+            Assert.False(w.IsWatched(@"C:\Users\José Núñez\AppData\Roaming\discord\Local Storage\leveldb\sub\x.ldb"));   // not recursive
+            Assert.True(w.IsWatched(@"C:\x\one.dat"));
+        }
+
         private static bool TryTakeFor(BlockingCollection<FileOpenEvent> got, int pid, TimeSpan timeout, out FileOpenEvent? e)
         {
             var deadline = DateTime.UtcNow + timeout;

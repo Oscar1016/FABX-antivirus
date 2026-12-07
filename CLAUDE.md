@@ -29,7 +29,7 @@ Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSB
 & "$env:FABX_OUT\FABX.Service\bin\Release\net481\win-x64\FABX.Service.exe" --console --config <fabx.json> --state <carpeta vacía propia>
 ```
 
-Escribe `FABX en marcha` cuando está listo y para con Enter o Ctrl+C (los procesos congelados siguen congelados). Usa sesiones ETW propias (`FABX-Console-*`), así que no interfiere con el servicio instalado. **Nunca** apuntes `--state` a una carpeta con archivos tuyos (se niega, pero no lo intentes): le pone permisos solo para SYSTEM y Administradores. Solo vigila como cebo los archivos del inventario de `state.json` (los que crea FABX, Plan 3); un archivo real en la ruta de un cebo se deja en paz.
+Escribe `FABX en marcha` cuando está listo y para con Enter o Ctrl+C (los procesos congelados siguen congelados). Usa sesiones ETW propias (`FABX-Console-*`), así que no le quita las suyas al servicio instalado, pero **no lo ejecutes con el servicio en marcha**: cada uno vería las aperturas de cebos del otro como de un proceso ajeno. **Nunca** apuntes `--state` a una carpeta con archivos tuyos (se niega, pero no lo intentes): le pone permisos solo para SYSTEM y Administradores. Solo vigila como cebo los archivos del inventario de `state.json` (los que crea FABX, Plan 3); un archivo real en la ruta de un cebo se deja en paz.
 
 ## Reglas
 

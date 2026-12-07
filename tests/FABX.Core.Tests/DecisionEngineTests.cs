@@ -43,6 +43,15 @@ namespace Fabx.Core.Tests
         [Fact] public void Script_host_started_by_quarantined_program_is_frozen() => Assert.Equal(Verdict.Freeze, Engine().Decide(Started(), Signed("powershell.exe", "Microsoft Windows", @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"), NotLearning(), Now, parentQuarantined: true).Verdict);
         [Fact] public void Process_without_a_readable_path_is_only_logged_when_it_starts() => Assert.Equal(Verdict.LogOnly, Engine().Decide(Started(), Unsigned("") with { ImagePath = "" }, NotLearning(), Now, false).Verdict);
 
+        // Review: spec 5.5, when learning ends FABX only proposes turning freezing on.
+        [Fact] public void After_learning_freezing_waits_until_the_user_turns_it_on() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(), Unsigned("x.exe"), new FabxState { InstalledUtc = Now.AddDays(-10) }, Now, false).Verdict);
+        [Fact] public void Layer_three_freezes_even_before_freezing_is_turned_on() => Assert.Equal(Verdict.FreezeAndWarnAdmin, Engine().Decide(Started(), Unsigned(@"C:\Users\ana\Downloads\x.exe", elevated: true), new FabxState { InstalledUtc = Now.AddDays(-10) }, Now, false).Verdict);
+
+        // Review: a Windows binary whose catalog signature could not be checked (CryptSvc not ready at boot) must not be frozen.
+        [Fact] public void Windows_program_with_unverifiable_signature_starting_elevated_is_only_alerted() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Started(), Unsigned(@"C:\Windows\System32\spoolsv.exe", elevated: true), NotLearning(), Now, false).Verdict);
+        [Fact] public void Svchost_with_unverifiable_signature_is_never_frozen() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(), Unsigned(@"C:\Windows\System32\svchost.exe"), NotLearning(), Now, false).Verdict);
+        [Fact] public void Fake_svchost_outside_windows_is_frozen() => Assert.Equal(Verdict.Freeze, Engine().Decide(Decoy(), Unsigned(@"C:\Users\ana\Downloads\svchost.exe"), NotLearning(), Now, false).Verdict);
+
         [Fact]
         public void Reason_names_what_was_opened()
         {
@@ -87,7 +96,7 @@ namespace Fabx.Core.Tests
         private static ProcessIdentity Ms(string name) => Signed(name, "Microsoft Windows", @"C:\Windows\System32\" + name);
 
         private static FabxState Learning() => new FabxState { InstalledUtc = Now.AddDays(-1) };
-        private static FabxState NotLearning() => new FabxState { InstalledUtc = Now.AddDays(-10) };
+        private static FabxState NotLearning() => new FabxState { InstalledUtc = Now.AddDays(-10), FreezingEnabled = true };
 
         private static FabxState WithApproval(ApprovalKind kind, ProcessIdentity who, string? resource)
         {

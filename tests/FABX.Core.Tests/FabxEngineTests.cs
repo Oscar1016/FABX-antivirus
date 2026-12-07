@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -55,7 +56,7 @@ namespace Fabx.Core.Tests
             {
                 engine.Handle(new DecoyOpened(p.Id, eventTime, @"C:\cebo", "cebo"), who: null);   // engine captures with notStartedAfter
                 Assert.Empty(fake.Frozen);
-                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("ya terminado"));
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.AlertOnly && a.Reason.Contains("ya terminado"));
             }
             finally { p.Kill(); }
         }
@@ -68,12 +69,135 @@ namespace Fabx.Core.Tests
             using var child = TestHelper.Start("wait");
             try
             {
-                engine.Tree.Started(parent.Id, 1, DateTime.UtcNow.AddSeconds(-2));
-                engine.Tree.Started(child.Id, parent.Id, DateTime.UtcNow.AddSeconds(-1));
+                engine.Tree.Started(parent.Id, 1, ProcessIdentity.StartTimeOf(parent.Id)!.Value);
+                engine.Tree.Started(child.Id, parent.Id, ProcessIdentity.StartTimeOf(child.Id)!.Value);
                 engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(parent.Id));
-                Assert.Equal(new[] { parent.Id, child.Id }.OrderBy(x => x), fake.Frozen.Single().OrderBy(x => x));
+                Assert.Equal(new[] { parent.Id, child.Id }.OrderBy(x => x), fake.Frozen.SelectMany(x => x).OrderBy(x => x));
+                Assert.Equal(parent.Id, fake.Frozen[0].Single());   // the culprit first, on its own
             }
             finally { parent.Kill(); child.Kill(); }
+        }
+
+        [Fact] // review #4: a child that exited and whose PID was reused before the stop event arrived
+        public void Descendant_with_a_reused_pid_is_not_frozen()
+        {
+            var (engine, fake) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            using var reused = TestHelper.Start("wait");
+            try
+            {
+                var parentStart = ProcessIdentity.StartTimeOf(parent.Id)!.Value;
+                engine.Tree.Started(parent.Id, 1, parentStart.AddMinutes(-10));
+                engine.Tree.Started(reused.Id, parent.Id, parentStart.AddMinutes(-5));   // the tree remembers an older process with this PID
+                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(parent.Id));
+                Assert.DoesNotContain(fake.Frozen.SelectMany(x => x), pid => pid == reused.Id);
+            }
+            finally { parent.Kill(); reused.Kill(); }
+        }
+
+        [Fact] // review #4: children whose start event arrives after the freeze are frozen too
+        public void Late_child_of_a_frozen_process_is_frozen()
+        {
+            var (engine, fake) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(parent.Id));
+                var child = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Program Files\App\helper.exe", "EE",
+                    new SignatureInfo(SignatureState.Valid, "Some Vendor"), DateTime.UtcNow);
+                engine.Handle(new ProcessStarted(child.Pid, DateTime.UtcNow, parent.Id), child);
+                Assert.Contains(fake.Frozen, pids => pids.Contains(child.Pid));
+            }
+            finally { parent.Kill(); }
+        }
+
+        [Fact] // review #4: if the culprit cannot be frozen, nothing else is
+        public void Real_freeze_stops_when_the_culprit_cannot_be_frozen()
+        {
+            using var child = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(200);
+                var actions = new DefaultEngineActions(new History(TempFiles.NewDir("h")));
+                Assert.False(actions.Freeze(new[] { 4, child.Id }));   // System: always refused
+                Assert.False(IsSuspended(child));
+            }
+            finally { ProcessFreezer.Resume(child.Id); child.Kill(); }
+        }
+
+        [Fact] // review #1: a quarantined program reading secrets during learning still raises an alert
+        public void Quarantined_program_still_alerts_during_learning()
+        {
+            var (engine, fake) = NewEngine(learning: true);
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                var who = ProcessIdentity.Capture(p.Id)!;
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), who);
+                engine.Handle(new GuardedFileOpened(p.Id, DateTime.UtcNow, ChromeSpec.Path, ChromeSpec), who);
+                Assert.Single(fake.Quarantined);
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.AlertOnly && a.Resource == ChromeSpec.Path);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact] // review #2: a decoy reader is frozen before it is identified, and thawed if it turns out to be allowed
+        public void Decoy_reader_is_frozen_first_and_resumed_if_approved()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Resource, ProcessIdentity.Capture(p.Id)!, @"C:\cebo"));
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who: null);
+                Assert.Equal(p.Id, fake.Frozen.Single().Single());
+                Assert.Equal(new[] { p.Id }, fake.Resumed);
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact] // review #3: a reader that finished before it was identified (cmd /c copy) still raises an alert
+        public void Guarded_file_read_by_a_process_that_already_exited_still_alerts()
+        {
+            var (engine, fake) = NewEngine();
+            var p = TestHelper.Start("wait");
+            Thread.Sleep(100);
+            var pid = p.Id;
+            var snapshot = ProcessIdentity.Peek(pid);
+            Assert.NotNull(snapshot);
+            var eventTime = DateTime.UtcNow;
+            p.Kill(); p.WaitForExit(); p.Dispose();
+            engine.Handle(new GuardedFileOpened(pid, eventTime, ChromeSpec.Path, ChromeSpec), null, snapshot);
+            Assert.Empty(fake.Frozen);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.AlertOnly
+                && string.Equals(a.Who?.ImagePath, TestHelper.Path, StringComparison.OrdinalIgnoreCase));
+        }
+
+        [Fact] // review #8: an unsigned program run as administrator also stays without internet (spec 5.4)
+        public void Unsigned_admin_program_is_frozen_and_loses_internet()
+        {
+            var (engine, fake) = NewEngine();
+            var who = new ProcessIdentity(987_654, 1, @"C:\Users\ana\Downloads\x.exe", "AB", SignatureInfo.Unsigned, DateTime.UtcNow, IsElevated: true);
+            engine.Handle(new ProcessStarted(who.Pid, DateTime.UtcNow, 1), who);
+            Assert.Contains(fake.Frozen, pids => pids.Contains(who.Pid));
+            Assert.Single(fake.Quarantined);
+            Assert.Contains("AB", engine.CurrentState.QuarantinedNetwork);
+        }
+
+        [Fact] // review #7: leveldb renames its files; a guarded '*' in the file name must match files created later
+        public void Guarded_files_created_after_start_are_matched()
+        {
+            var profile = Profiles.NewProfile("ana", @"AppData\Roaming\discord\Local Storage\leveldb\000003.ldb");
+            var config = FabxConfig.SafeDefault();
+            config.GuardedFiles.Add(new GuardedFileSpec { Path = @"{AppData}\discord\Local Storage\leveldb\*.ldb", Label = "sesión de Discord" });
+            var guarded = FabxEngine.ResolveGuarded(config, new[] { profile }, new System.Collections.Generic.Dictionary<string, string>());
+            var folder = Path.Combine(profile.ProfileDir, @"AppData\Roaming\discord\Local Storage\leveldb");
+            Assert.NotNull(guarded.Match(Path.Combine(folder, "000003.ldb")));
+            Assert.NotNull(guarded.Match(Path.Combine(folder, "000099.ldb")));   // created after start
+            Assert.Null(guarded.Match(Path.Combine(folder, "LOG")));
+            Assert.Contains(folder, guarded.Folders, StringComparer.OrdinalIgnoreCase);
         }
 
         [Fact]
@@ -152,15 +276,32 @@ namespace Fabx.Core.Tests
         internal static EngineAlert SampleAlert(string reason) =>
             new EngineAlert(Verdict.Freeze, reason, new ProcessIdentity(42, 1, @"C:\Users\José Núñez\Downloads\x.exe", "AA", SignatureInfo.Unsigned, DateTime.UtcNow), @"C:\cebo", DateTime.UtcNow);
 
-        private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false)
+        private static readonly GuardedFileSpec ChromeSpec = new GuardedFileSpec
+        {
+            Path = @"C:\Users\ana\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+            Label = "contraseñas de Chrome",
+            Owners = { new OwnerSpec { Signer = "Google LLC", ExeName = "chrome.exe" } },
+        };
+
+        // Every thread of a frozen process waits with reason "Suspended".
+        private static bool IsSuspended(Process p)
+        {
+            p.Refresh();
+            return p.Threads.Cast<ProcessThread>().All(t => t.ThreadState == System.Diagnostics.ThreadState.Wait && t.WaitReason == ThreadWaitReason.Suspended);
+        }
+
+        /// <param name="learning">In the learning period (layers 1-2 only alert); otherwise learning is over and freezing is on.</param>
+        private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false, bool learning = false)
         {
             var config = FabxConfig.SafeDefault();
-            config.LearningDays = 0;
+            config.LearningDays = learning ? 3 : 0;
             var dir = TempFiles.NewDir("state");
             if (corruptState) File.WriteAllText(Path.Combine(dir, "state.json"), "{ roto");
             var fake = new FakeActions();
             var options = new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"), Array.Empty<UserProfile>(), configError);
-            return (new FabxEngine(config, new StateStore(dir), fake, options), fake);
+            var engine = new FabxEngine(config, new StateStore(dir), fake, options);
+            engine.CurrentState.FreezingEnabled = !learning;
+            return (engine, fake);
         }
     }
 
@@ -168,10 +309,12 @@ namespace Fabx.Core.Tests
     internal sealed class FakeActions : IEngineActions
     {
         public List<IReadOnlyList<int>> Frozen { get; } = new();
+        public List<int> Resumed { get; } = new();
         public List<ProcessIdentity> Quarantined { get; } = new();
         public List<EngineAlert> Alerts { get; } = new();
 
         public bool Freeze(IReadOnlyList<int> pids) { lock (Frozen) Frozen.Add(pids.ToList()); return true; }
+        public bool Resume(int pid) { lock (Resumed) Resumed.Add(pid); return true; }
         public void QuarantineNetwork(ProcessIdentity who) { lock (Quarantined) Quarantined.Add(who); }
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); }
     }
@@ -186,6 +329,7 @@ namespace Fabx.Core.Tests
         public List<EngineAlert> Alerts { get; } = new();
 
         public bool Freeze(IReadOnlyList<int> pids) { lock (Frozen) Frozen.Add(pids.ToList()); return _inner.Freeze(pids); }
+        public bool Resume(int pid) => _inner.Resume(pid);
         public void QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }
     }
@@ -229,6 +373,7 @@ namespace Fabx.Core.Tests
             var state = store.Load();
             state.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
             state.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = ProcessIdentity.Sha256Of(TestHelper.Path), CreatedUtc = DateTime.UtcNow });
+            state.FreezingEnabled = true;   // the user turned freezing on after learning (spec 5.5)
             store.Save(state);
             return store;
         }

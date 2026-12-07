@@ -13,8 +13,11 @@ namespace Fabx.Core.Engine
     /// <summary>What the engine does to the outside world. Tests replace it; implementations must not throw.</summary>
     public interface IEngineActions
     {
-        /// <summary>Freezes the processes; true when the first one (the culprit) was frozen.</summary>
+        /// <summary>Freezes the processes; true when the first one (the culprit) was frozen. If it was not, nothing else is frozen.</summary>
         bool Freeze(IReadOnlyList<int> pids);
+
+        /// <summary>Thaws a process frozen while it was being identified, when the decision says it may go on.</summary>
+        bool Resume(int pid);
 
         void QuarantineNetwork(ProcessIdentity who);
 
@@ -31,9 +34,14 @@ namespace Fabx.Core.Engine
 
         public bool Freeze(IReadOnlyList<int> pids)
         {
-            var results = pids.Select(ProcessFreezer.Suspend).ToList();
-            return results.Count > 0 && results[0];
+            // If the culprit itself is refused (explorer, a critical process) its children are left alone:
+            // freezing everything the user launched from the desktop would be worse than the threat.
+            if (pids.Count == 0 || !ProcessFreezer.Suspend(pids[0])) return false;
+            foreach (var pid in pids.Skip(1)) ProcessFreezer.Suspend(pid);
+            return true;
         }
+
+        public bool Resume(int pid) => ProcessFreezer.Resume(pid);
 
         // The real firewall rules come in Plan 3; until then the decision is only recorded.
         public void QuarantineNetwork(ProcessIdentity who) =>

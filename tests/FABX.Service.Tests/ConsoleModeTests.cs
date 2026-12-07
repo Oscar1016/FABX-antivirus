@@ -65,6 +65,7 @@ namespace Fabx.Service.Tests
             // The test runs as administrator, so the unsigned helper starts elevated: approve that, or it is
             // frozen at start (by the "unsigned program run as administrator" rule) before it opens the decoy.
             s.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = ProcessIdentity.Sha256Of(Fabx.Core.Tests.TestHelper.Path), CreatedUtc = DateTime.UtcNow });
+            s.FreezingEnabled = true;   // the user turned freezing on after learning (spec 5.5)
             store.Save(s);
         }
 

@@ -35,6 +35,17 @@ namespace Fabx.Core.Engine
             }
         }
 
+        /// <summary>When the process with this PID started, as the watcher reported it.</summary>
+        public bool TryGetStart(int pid, out DateTime startUtc)
+        {
+            lock (_gate)
+            {
+                var found = _nodes.TryGetValue(pid, out var node);
+                startUtc = found ? node.StartUtc : default;
+                return found;
+            }
+        }
+
         /// <summary>Children, grandchildren... of <paramref name="pid"/> (not the process itself).</summary>
         public IReadOnlyList<int> Descendants(int pid)
         {

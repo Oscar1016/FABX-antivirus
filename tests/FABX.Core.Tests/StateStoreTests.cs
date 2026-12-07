@@ -59,6 +59,24 @@ namespace Fabx.Core.Tests
             again.Save(again.Load());   // and the next save is not blocked by it
         }
 
+        [Fact] // review: a state that was only locked for a moment must not be replaced by an empty one
+        public void Locked_state_is_never_overwritten()
+        {
+            var dir = TempFiles.NewDir("state"); var store = new StateStore(dir);
+            var s = store.Load(); s.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Sha256 = "AB" }); store.Save(s);
+            var path = Path.Combine(dir, "state.json");
+            var before = File.ReadAllText(path);
+
+            var again = new StateStore(dir);
+            FabxState loaded;
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))   // a backup tool holds it
+                loaded = again.Load();
+            Assert.NotNull(again.LastLoadError);
+            Assert.Empty(loaded.Approvals);
+            Assert.Throws<IOException>(() => again.Save(loaded));
+            Assert.Equal(before, File.ReadAllText(path));
+        }
+
         [Fact]
         public void Concurrent_saves_never_throw_or_corrupt()
         {

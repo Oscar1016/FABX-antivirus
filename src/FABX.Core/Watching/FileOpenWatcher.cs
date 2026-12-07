@@ -28,6 +28,7 @@ namespace Fabx.Core.Watching
         private readonly string _sessionName;
         private readonly object _gate = new();
         private volatile Dictionary<string, string> _watched = new(StringComparer.OrdinalIgnoreCase);
+        private volatile HashSet<string> _folders = new(StringComparer.OrdinalIgnoreCase);
         private TraceEventSession? _session;
         private Thread? _thread;
         private Timer? _flusher;
@@ -43,8 +44,11 @@ namespace Fabx.Core.Watching
         /// <summary>Errors from the session or from a subscriber; the watcher keeps running when it can.</summary>
         public event Action<Exception>? Error;
 
-        /// <summary>Replaces the set of watched files. Paths that are not valid are skipped. Thread-safe.</summary>
-        public void SetWatched(IEnumerable<string> paths)
+        /// <summary>
+        /// Replaces the set of watched files, and of folders whose files (directly inside, including files
+        /// created later) are all reported. Paths that are not valid are skipped. Thread-safe.
+        /// </summary>
+        public void SetWatched(IEnumerable<string> paths, IEnumerable<string>? folders = null)
         {
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var path in paths)
@@ -52,7 +56,14 @@ namespace Fabx.Core.Watching
                 var full = TryFullPath(path);
                 if (full is not null) map[full] = full;
             }
+            var folderSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var folder in folders ?? Array.Empty<string>())
+            {
+                var full = TryFullPath(folder);
+                if (full is not null) folderSet.Add(full.TrimEnd('\\'));
+            }
             _watched = map;
+            _folders = folderSet;
         }
 
         internal bool IsWatched(string path) => Lookup(path) is not null;
@@ -123,7 +134,12 @@ namespace Fabx.Core.Watching
             var watched = _watched;
             if (watched.TryGetValue(path, out var hit)) return hit;   // fast path: the kernel already gives a full path
             var full = TryFullPath(path);
-            return full is not null && watched.TryGetValue(full, out hit) ? hit : null;
+            if (full is null) return null;
+            if (watched.TryGetValue(full, out hit)) return hit;
+            var folders = _folders;
+            if (folders.Count == 0) return null;
+            var folder = System.IO.Path.GetDirectoryName(full);
+            return folder is not null && folders.Contains(folder) ? full : null;
         }
 
         private void Flush()

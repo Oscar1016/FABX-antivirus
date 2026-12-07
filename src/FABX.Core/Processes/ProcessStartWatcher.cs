@@ -13,8 +13,12 @@ namespace Fabx.Core.Processes
     /// <param name="ReceivedUtc">When FABX received the event.</param>
     public sealed record ProcessStartEvent(int Pid, int ParentPid, string ImageFileName, DateTime StartedUtc, DateTime ReceivedUtc);
 
+    /// <param name="Pid">The process that ended.</param>
+    /// <param name="ReceivedUtc">When FABX received the event.</param>
+    public sealed record ProcessStopEvent(int Pid, DateTime ReceivedUtc);
+
     /// <summary>
-    /// Real-time ETW session on Microsoft-Windows-Kernel-Process that reports every new process.
+    /// Real-time ETW session on Microsoft-Windows-Kernel-Process that reports every process that starts or ends.
     /// Needs administrator rights. The session's buffers are flushed every few milliseconds so
     /// events arrive quickly even when few processes start.
     /// </summary>
@@ -24,6 +28,7 @@ namespace Fabx.Core.Processes
         private const string Provider = "Microsoft-Windows-Kernel-Process";
         private const ulong ProcessKeyword = 0x10; // WINEVENT_KEYWORD_PROCESS
         private const int ProcessStartEventId = 1;
+        private const int ProcessStopEventId = 2;
         private static readonly TimeSpan FlushInterval = TimeSpan.FromMilliseconds(20);
 
         private readonly string _sessionName;
@@ -39,6 +44,8 @@ namespace Fabx.Core.Processes
         }
 
         public event Action<ProcessStartEvent>? ProcessStarted;
+
+        public event Action<ProcessStopEvent>? ProcessStopped;
 
         /// <summary>Errors from the session or from a subscriber; the watcher keeps running when it can.</summary>
         public event Action<Exception>? Error;
@@ -89,9 +96,16 @@ namespace Fabx.Core.Processes
 
         private void OnEvent(TraceEvent data)
         {
-            if ((int)data.ID != ProcessStartEventId || data.ProviderName != Provider) return;
+            if (data.ProviderName != Provider) return;
+            var id = (int)data.ID;
+            if (id != ProcessStartEventId && id != ProcessStopEventId) return;
             try
             {
+                if (id == ProcessStopEventId)
+                {
+                    ProcessStopped?.Invoke(new ProcessStopEvent(Convert.ToInt32(data.PayloadByName("ProcessID")), DateTime.UtcNow));
+                    return;
+                }
                 var received = DateTime.UtcNow;
                 var pid = Convert.ToInt32(data.PayloadByName("ProcessID"));
                 var image = data.PayloadStringByName("ImageName");

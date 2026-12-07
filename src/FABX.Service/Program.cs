@@ -3,7 +3,9 @@ using System.IO;
 using System.Linq;
 using System.ServiceProcess;
 using System.Threading;
+using Fabx.Core.Decoys;
 using Fabx.Core.Engine;
+using Fabx.Core.State;
 
 namespace Fabx.Service
 {
@@ -15,10 +17,12 @@ namespace Fabx.Service
 
         /// <summary>
         /// No arguments: run as the Windows service. <c>--console [--config &lt;file&gt;] [--state &lt;folder&gt;]</c>:
-        /// run in this window (as administrator) until Enter or Ctrl+C.
+        /// run in this window (as administrator) until Enter or Ctrl+C. <c>--retire-decoys [--state &lt;folder&gt;]</c>:
+        /// remove every decoy FABX created (as administrator, with the service stopped).
         /// </summary>
         private static int Main(string[] args)
         {
+            if (args.Contains("--retire-decoys", StringComparer.OrdinalIgnoreCase)) return RetireDecoys(args);
             if (!args.Contains("--console", StringComparer.OrdinalIgnoreCase))
             {
                 ServiceBase.Run(new FabxService());
@@ -58,6 +62,41 @@ namespace Fabx.Service
             }
             Console.WriteLine("FABX parado");
             return 0;
+        }
+
+        /// <summary>Exit codes: 0 done, 1 the state folder cannot be used, 2 the service is running.</summary>
+        private static int RetireDecoys(string[] args)
+        {
+            if (ServiceIsRunning())
+            {
+                Console.Error.WriteLine("Para el servicio FABX antes de retirar los cebos");
+                return 2;
+            }
+            StateStore store;
+            try { store = new StateStore(ServiceDirectories.EnsureStateDirectory(ArgValue(args, "--state") ?? ServiceDirectories.DefaultStateDirectory)); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                Console.Error.WriteLine($"No se puede usar la carpeta de estado: {e.Message}");
+                return 1;
+            }
+            var state = store.Load();
+            if (store.LastLoadError is { } problem) Console.Error.WriteLine(problem);
+            var report = DecoyPlanter.RetireAll(state);
+            store.Save(state);
+            Console.WriteLine($"Retirados: {report.Removed.Count}");
+            foreach (var path in report.LeftAlone) Console.WriteLine($"Se deja (no es de FABX o cambió): {path}");
+            return 0;
+        }
+
+        /// <summary>Not installed counts as stopped.</summary>
+        private static bool ServiceIsRunning()
+        {
+            try
+            {
+                using var service = new ServiceController(FabxService.Name);
+                return service.Status != ServiceControllerStatus.Stopped;
+            }
+            catch (InvalidOperationException) { return false; }
         }
 
         private static string? ArgValue(string[] args, string name)

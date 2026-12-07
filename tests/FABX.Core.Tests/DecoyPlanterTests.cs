@@ -153,6 +153,84 @@ namespace Fabx.Core.Tests
             Assert.Equal(2, r.Skipped.Count(s => s.Reason.Contains("patrón no válido")));
         }
 
+        // ---- Retiring ------------------------------------------------------------------
+
+        private static (Fabx.Core.Config.UserProfile Profile, FabxState State) Planted(params Fabx.Core.Config.DecoySpec[] decoys)
+        {
+            var p = Profile("ana");
+            var state = new FabxState();
+            var r = DecoyPlanter.Plant(TestDecoys.Config(decoys), new[] { p }, state, Now);
+            Assert.Equal(decoys.Length, r.Created.Count);
+            return (p, state);
+        }
+
+        [Fact]
+        public void Retire_removes_intact_decoys_and_fabx_folders()
+        {
+            var (p, state) = Planted(Exodus);
+            var r = DecoyPlanter.RetireAll(state);
+            Assert.False(Directory.Exists(Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus")));
+            Assert.True(Directory.Exists(Path.Combine(p.ProfileDir, @"AppData\Roaming")));
+            Assert.Single(r.Removed);
+            Assert.Empty(state.Inventory);
+            Assert.Empty(r.LeftAlone);
+        }
+
+        [Fact]
+        public void Retire_leaves_a_changed_decoy_and_a_folder_with_foreign_files()
+        {
+            var (p, state) = Planted(Exodus);
+            var root = Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus");
+            var decoy = Path.Combine(root, @"exodus.wallet\seed.seco");
+            File.AppendAllText(decoy, "x");
+            File.WriteAllText(Path.Combine(root, "real.json"), "{}");
+            var r = DecoyPlanter.RetireAll(state);
+            Assert.True(File.Exists(decoy));
+            Assert.True(File.Exists(Path.Combine(root, "real.json")));
+            Assert.Contains(decoy, r.LeftAlone);
+            Assert.Contains(root, r.LeftAlone);
+            Assert.Empty(r.Removed);
+            Assert.Empty(state.Inventory);
+        }
+
+        [Fact] // Review Focus 2: a junction swapped in after planting never redirects a deletion
+        public void Retire_never_deletes_through_a_junction()
+        {
+            var (p, state) = Planted(Exodus);
+            var wallet = Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet");
+            var elsewhere = TempFiles.NewDir("victima");
+            var victim = Path.Combine(elsewhere, "seed.seco");
+            File.Copy(Path.Combine(wallet, "seed.seco"), victim);   // same bytes, same hash
+            File.Delete(Path.Combine(wallet, "seed.seco"));
+            Directory.Delete(wallet);
+            Junction.Create(wallet, elsewhere);
+            DecoyPlanter.RetireAll(state);
+            Assert.True(File.Exists(victim));
+            Assert.True(Directory.Exists(elsewhere));
+            Assert.Empty(state.Inventory);
+        }
+
+        [Fact]
+        public void Retire_only_touches_the_chosen_items()
+        {
+            var (p, state) = Planted(Exodus, Electrum);
+            var electrum = Path.Combine(p.ProfileDir, @"AppData\Roaming\Electrum");
+            DecoyPlanter.Retire(state, i => i.Path.StartsWith(electrum, StringComparison.OrdinalIgnoreCase));
+            Assert.False(Directory.Exists(electrum));
+            Assert.True(File.Exists(Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco")));
+            Assert.Equal(3, state.Inventory.Count);   // Exodus: file and two folders
+        }
+
+        [Fact]
+        public void Real_app_roots_are_found_by_marker_or_foreign_file()
+        {
+            var (p, state) = Planted(Exodus, Electrum);
+            Assert.Empty(DecoyPlanter.RealAppRoots(TestDecoys.Config(Exodus, Electrum), new[] { p }, state));
+            Directory.CreateDirectory(Path.Combine(p.ProfileDir, @"AppData\Local\exodus"));
+            File.WriteAllText(Path.Combine(p.ProfileDir, @"AppData\Roaming\Electrum\config"), "{}");
+            Assert.Equal(2, DecoyPlanter.RealAppRoots(TestDecoys.Config(Exodus, Electrum), new[] { p }, state).Count);
+        }
+
         [Fact]
         public void A_machine_wide_decoy_is_planted_once_for_all_profiles()
         {

@@ -31,6 +31,8 @@ Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSB
 
 Escribe `FABX en marcha` cuando está listo y para con Enter o Ctrl+C (los procesos congelados siguen congelados). Usa sesiones ETW propias (`FABX-Console-*`), así que no le quita las suyas al servicio instalado, pero **no lo ejecutes con el servicio en marcha**: cada uno vería las aperturas de cebos del otro como de un proceso ajeno. **Nunca** apuntes `--state` a una carpeta con archivos tuyos (se niega, pero no lo intentes): le pone permisos solo para SYSTEM y Administradores. Solo vigila como cebo los archivos del inventario de `state.json` (los que crea FABX, Plan 3); un archivo real en la ruta de un cebo se deja en paz.
 
+Para quitar los cebos: `FABX.Service.exe --retire-decoys [--state <carpeta>]`, como administrador. Se niega (código 2) si el servicio FABX está en marcha. **No lo ejecutes con un FABX en modo consola en marcha** sobre el mismo `--state`: cada uno guardaría su propio inventario.
+
 ## Reglas
 
 - Target `net481`, x64, Windows 11 22H2+. C# moderno con polyfills en `src/FABX.Core/Polyfills.cs`.

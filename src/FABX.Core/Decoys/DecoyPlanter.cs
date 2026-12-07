@@ -19,6 +19,10 @@ namespace Fabx.Core.Decoys
 
     public sealed record PlantReport(IReadOnlyList<string> Created, IReadOnlyList<SkippedDecoy> Skipped);
 
+    /// <param name="Removed">Decoy files deleted (FABX's own folders go with them and are not listed).</param>
+    /// <param name="LeftAlone">Files and folders not deleted because they changed, hold something else, or became links.</param>
+    public sealed record RetireReport(IReadOnlyList<string> Removed, IReadOnlyList<string> LeftAlone);
+
     /// <summary>
     /// Creates the decoys under the golden rule (docs/diseno.md §5.1): only where neither the
     /// application's folder nor any sign of the real application exists, never over an existing file,
@@ -183,6 +187,90 @@ namespace Fabx.Core.Decoys
                 }
             }
         }
+
+        /// <summary>Removes every decoy and folder FABX created (uninstall, <c>--retire-decoys</c>).</summary>
+        public static RetireReport RetireAll(FabxState state) => Retire(state, _ => true);
+
+        /// <summary>
+        /// Deletes the chosen inventory items: a file only if it still has the recorded hash, a folder only
+        /// if it is empty, and never a link or anything reached through one (each item is opened without
+        /// following links and its final path checked before deleting through that same handle).
+        /// Every chosen entry leaves the inventory, deleted or not: what is left is no longer FABX's.
+        /// </summary>
+        public static RetireReport Retire(FabxState state, Func<CreatedItem, bool> which)
+        {
+            var chosen = state.Inventory.Where(i => i is not null && which(i)).ToList();
+            var removed = new List<string>();
+            var leftAlone = new List<string>();
+            foreach (var file in chosen.Where(i => i.Kind == CreatedKind.File))
+            {
+                if (!Exists(file.Path)) continue;
+                if (TryDeleteFile(file.Path, file.Sha256)) removed.Add(file.Path);
+                else leftAlone.Add(file.Path);
+            }
+            foreach (var folder in chosen.Where(i => i.Kind == CreatedKind.Folder).OrderByDescending(i => i.Path.Count(c => c == '\\')))
+            {
+                if (!Exists(folder.Path)) continue;
+                if (!TryDeleteEmptyFolder(folder.Path)) leftAlone.Add(folder.Path);
+            }
+            var treated = new HashSet<CreatedItem>(chosen);
+            state.Inventory.RemoveAll(i => i is null || treated.Contains(i));
+            return new RetireReport(removed, leftAlone);
+        }
+
+        /// <summary>
+        /// FABX's root folders (from the inventory) where the real application has appeared: one of the
+        /// decoy's markers exists, or the folder holds something FABX did not create.
+        /// </summary>
+        public static IReadOnlyList<string> RealAppRoots(FabxConfig config, IReadOnlyList<UserProfile> profiles, FabxState state)
+        {
+            var result = new List<string>();
+            var inventory = new HashSet<string>(state.Inventory.Where(i => i is not null).Select(i => i.Path), StringComparer.OrdinalIgnoreCase);
+            foreach (var spec in config.Decoys.Where(d => d.Root.Length > 0 && !HasStar(d.Root)))
+            {
+                foreach (var profile in profiles)
+                {
+                    foreach (var root in PathPattern.Expand(spec.Root, profile))
+                    {
+                        if (result.Contains(root, StringComparer.OrdinalIgnoreCase) || Find(state, root, CreatedKind.Folder) is null || !Directory.Exists(root)) continue;
+                        try
+                        {
+                            if (spec.RealAppMarkers.Any(m => PathPattern.Expand(m, profile).Any(Exists)) || HasForeignEntries(root, inventory))
+                                result.Add(root);
+                        }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { result.Add(root); }   // unreadable: not FABX's anymore
+                    }
+                }
+            }
+            return result;
+        }
+
+        private static bool TryDeleteFile(string path, string sha256)
+        {
+            using var handle = CreateFile(path, GENERIC_READ | DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, IntPtr.Zero, OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+            if (handle.IsInvalid || IsReparsePoint(handle) || !FinalPathIs(handle, path)) return false;
+            try
+            {
+                // The stream is not disposed here: that would close the handle before marking it for deletion.
+                var stream = new FileStream(handle, FileAccess.Read, 4096, false);
+                using var sha = SHA256.Create();
+                var hash = string.Concat(sha.ComputeHash(stream).Select(b => b.ToString("X2")));
+                return sha256.Length > 0 && string.Equals(hash, sha256, StringComparison.OrdinalIgnoreCase) && MarkForDeletion(handle);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+
+        private static bool TryDeleteEmptyFolder(string path)
+        {
+            using var handle = CreateFile(path, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | DELETE, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+            // Marking a folder that is not empty fails, so nothing inside is ever deleted.
+            return !handle.IsInvalid && !IsReparsePoint(handle) && FinalPathIs(handle, path) && IsDirectory(handle) && MarkForDeletion(handle);
+        }
+
+        private static bool IsDirectory(SafeFileHandle handle) =>
+            GetFileInformationByHandle(handle, out var info) && (info.FileAttributes & (uint)FileAttributes.Directory) != 0;
 
         private static int OpenRelative(SafeFileHandle parent, string name, bool directory, bool create, bool hidden, out SafeFileHandle handle)
         {

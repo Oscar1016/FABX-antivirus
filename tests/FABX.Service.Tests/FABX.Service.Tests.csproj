@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\FABX.Core.Tests\Infrastructure.cs" Link="Infrastructure.cs" />
+    <Compile Include="..\FABX.Core.Tests\TestDecoys.cs" Link="TestDecoys.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\FABX.Service\FABX.Service.csproj" />

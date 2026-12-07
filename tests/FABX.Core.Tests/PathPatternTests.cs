@@ -96,20 +96,4 @@ namespace Fabx.Core.Tests
             Assert.Contains(UserProfiles.Enumerate(), p => string.Equals(p.ProfileDir, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), StringComparison.OrdinalIgnoreCase));
         }
     }
-
-    public static class Profiles
-    {
-        /// <summary>A fake profile folder Users\&lt;name&gt; under the test run's temp folder, with these files in it.</summary>
-        public static UserProfile NewProfile(string name, params string[] files)
-        {
-            var dir = TempFiles.NewDir(Path.Combine("Users", name));
-            foreach (var f in files)
-            {
-                var full = Path.Combine(dir, f);
-                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-                File.WriteAllText(full, "fake");
-            }
-            return new UserProfile("S-1-5-21-0-0-0-1001", dir);
-        }
-    }
 }

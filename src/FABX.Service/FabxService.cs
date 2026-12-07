@@ -8,11 +8,13 @@ namespace Fabx.Service
     /// <summary>The Windows service: runs the engine as SYSTEM. Stopping it leaves frozen processes frozen.</summary>
     internal sealed class FabxService : ServiceBase
     {
+        public const string Name = "FABX";
+
         private FabxEngine? _engine;
 
         public FabxService()
         {
-            ServiceName = "FABX";
+            ServiceName = Name;
             CanStop = true;
             CanShutdown = true;
             CanPauseAndContinue = false;

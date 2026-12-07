@@ -97,6 +97,7 @@ namespace Fabx.Core.Native
         // ---- Files and oplocks -----------------------------------------------------------
 
         public const uint GENERIC_READ = 0x80000000;
+        public const uint FILE_SHARE_READ = 0x1;
         public const uint FILE_SHARE_ALL = 0x1 | 0x2 | 0x4; // read | write | delete
         public const uint OPEN_EXISTING = 3;
         public const uint FILE_FLAG_OVERLAPPED = 0x40000000;

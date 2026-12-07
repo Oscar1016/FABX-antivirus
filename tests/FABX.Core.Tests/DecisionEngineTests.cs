@@ -52,6 +52,11 @@ namespace Fabx.Core.Tests
         [Fact] public void Svchost_with_unverifiable_signature_is_never_frozen() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(), Unsigned(@"C:\Windows\System32\svchost.exe"), NotLearning(), Now, false).Verdict);
         [Fact] public void Fake_svchost_outside_windows_is_frozen() => Assert.Equal(Verdict.Freeze, Engine().Decide(Decoy(), Unsigned(@"C:\Users\ana\Downloads\svchost.exe"), NotLearning(), Now, false).Verdict);
 
+        // Review (minor): System (remote access over SMB shows up as PID 4) and processes without a readable path
+        // cannot be frozen: say so instead of logging a failed freeze.
+        [Fact] public void System_process_reading_a_decoy_is_alerted_not_frozen() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(pid: 4), new ProcessIdentity(4, 0, "", "", SignatureInfo.Unsigned, Now.AddDays(-1)), NotLearning(), Now, false).Verdict);
+        [Fact] public void Process_without_readable_path_reading_a_decoy_is_alerted_not_frozen() => Assert.Equal(Verdict.AlertOnly, Engine().Decide(Decoy(), Unsigned("x.exe") with { ImagePath = "" }, NotLearning(), Now, false).Verdict);
+
         [Fact]
         public void Reason_names_what_was_opened()
         {

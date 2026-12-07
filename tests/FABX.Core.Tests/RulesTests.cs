@@ -19,6 +19,16 @@ namespace Fabx.Core.Tests
         [InlineData(@"C:\Windows\Temp\x.exe", true)]                   // writable by any user despite being under Windows
         [InlineData(@"C:\Windows\System32\spool\drivers\color\x.exe", true)]
         [InlineData(@"c:\windows\tasks\x.exe", true)]
+        [InlineData(@"C:\Windows\System32\spool\PRINTERS\x.exe", true)]       // review (minor): more folders any user can write to
+        [InlineData(@"C:\Windows\System32\spool\SERVERS\x.exe", true)]
+        [InlineData(@"C:\Windows\Registration\CRMLog\x.exe", true)]
+        [InlineData(@"C:\Windows\System32\com\dmp\x.exe", true)]
+        [InlineData(@"C:\Windows\System32\FxsTmp\x.exe", true)]
+        [InlineData(@"C:\Windows\SysWOW64\FxsTmp\x.exe", true)]
+        [InlineData(@"C:\Windows\SysWOW64\com\dmp\x.exe", true)]
+        [InlineData(@"C:\Windows\debug\WIA\x.exe", true)]
+        [InlineData(@"C:\Windows\System32\Microsoft\Crypto\RSA\MachineKeys\x.exe", true)]
+        [InlineData(@"C:\Windows\System32\spool\drivers\x64\3\x.dll", false)]
         [InlineData("", true)]
         public void User_writable_paths(string path, bool expected) => Assert.Equal(expected, PathRules.IsUserWritable(path));
 

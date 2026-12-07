@@ -253,11 +253,38 @@ namespace Fabx.Core.Tests
         [Fact]
         public void History_rotates_after_one_megabyte()
         {
-            var dir = TempFiles.NewDir("hist"); var h = new History(dir);
+            var dir = TempFiles.NewDir("hist"); var h = new History(dir, maxFileBytes: 1_000_000);
             for (var i = 0; i < 6000; i++) h.Append(SampleAlert(new string('x', 200)));
             Assert.True(File.Exists(Path.Combine(dir, "history.1.jsonl")));
             Assert.True(new FileInfo(Path.Combine(dir, "history.jsonl")).Length <= 1_100_000);
             Assert.False(File.Exists(Path.Combine(dir, "history.3.jsonl")));
+        }
+
+        [Fact] // review (minor): 3 x 1 MB was far less than the 90 days of spec 5.6 on a busy PC
+        public void Default_history_files_hold_five_megabytes()
+        {
+            var dir = TempFiles.NewDir("hist"); var h = new History(dir);
+            for (var i = 0; i < 6000; i++) h.Append(SampleAlert(new string('x', 200)));
+            Assert.False(File.Exists(Path.Combine(dir, "history.1.jsonl")));
+            Assert.Equal(5_000_000, History.DefaultMaxFileBytes);
+        }
+
+        [Fact] // review (minor): once the user gives the parent internet, its shells are no longer frozen
+        public void Script_host_of_a_quarantined_parent_that_was_approved_later_is_not_frozen()
+        {
+            var (engine, fake) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            try
+            {
+                var who = ProcessIdentity.Capture(parent.Id)!;
+                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, who, null));
+                var shell = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Windows\System32\cmd.exe", "EE",
+                    new SignatureInfo(SignatureState.Valid, "Microsoft Windows"), DateTime.UtcNow);
+                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
+                Assert.Empty(fake.Frozen);
+            }
+            finally { parent.Kill(); }
         }
 
         [Fact]
@@ -360,6 +387,18 @@ namespace Fabx.Core.Tests
                 Assert.False(File.Exists(result));   // frozen inside the open: never read a byte
             }
             finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")] // review (minor): one watcher failing must not take layer 3 down with it
+        public void A_watcher_that_cannot_start_does_not_stop_the_others()
+        {
+            Elevation.RequireAdmin();
+            var fake = new RecordingActions(new DefaultEngineActions(new History(TempFiles.NewDir("h"))));
+            var badFileSession = "FABX-Test-" + new string('x', 1100);   // longer than ETW allows
+            var options = new EngineOptions(badFileSession, "FABX-Test-p-" + Guid.NewGuid().ToString("N"), Array.Empty<UserProfile>());
+            using var engine = new FabxEngine(FabxConfig.SafeDefault(), new StateStore(TempFiles.NewDir("s")), fake, options);
+            engine.Start();
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.AlertOnly && a.Reason.Contains("archivos"));
         }
 
         /// <summary>

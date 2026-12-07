@@ -66,7 +66,14 @@ namespace Fabx.Core.Processes
             var session = _session;
             _thread = new Thread(() =>
             {
-                try { session.Source.Process(); }
+                try
+                {
+                    session.Source.Process();
+                    // Process() returns when the session stops: fine on Dispose, a problem otherwise.
+                    bool stopping;
+                    lock (_gate) stopping = !ReferenceEquals(_session, session);
+                    if (!stopping) Report(new InvalidOperationException($"La sesión ETW {_sessionName} se detuvo."));
+                }
                 catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
             }) { IsBackground = true, Name = "FABX ETW process watcher" };
             _thread.Start();

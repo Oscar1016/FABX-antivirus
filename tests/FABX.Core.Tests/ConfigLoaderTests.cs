@@ -68,6 +68,18 @@ namespace Fabx.Core.Tests
             Assert.Empty(new FabxConfig().Decoys);
         }
 
+        [Fact] // review (minor): a partial list in the file must not drop the safety defaults
+        public void Safety_lists_in_the_file_add_to_the_defaults()
+        {
+            var r = ConfigLoader.Load(TempFiles.NewFile("n.json", @"{""neverFreeze"":[{""exeName"":""myav.exe"",""signer"":""My AV""}],""scriptHosts"":[""node.exe""]}"));
+            Assert.True(r.Error is null, r.Error);
+            Assert.Contains(r.Config.NeverFreeze, m => m.ExeName == "lsass.exe");
+            Assert.Contains(r.Config.NeverFreeze, m => m.ExeName == "myav.exe");
+            Assert.Contains("cmd.exe", r.Config.ScriptHosts);
+            Assert.Contains("node.exe", r.Config.ScriptHosts);
+            Assert.Equal(r.Config.NeverFreeze.Count, r.Config.NeverFreeze.Select(m => m.ExeName.ToLowerInvariant() + "|" + m.Signer).Distinct().Count());   // no duplicates
+        }
+
         [Fact]
         public void Safe_default_never_freezes_windows_critical_processes()
         {

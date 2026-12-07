@@ -64,6 +64,11 @@ namespace Fabx.Core.State
                     if (Serializer.ReadObject(stream) is FabxState state)
                     {
                         if (state.InstalledUtc == default) state.InstalledUtc = DateTime.UtcNow;
+                        // Valid JSON can still hold null items; everything downstream assumes there are none.
+                        state.Approvals.RemoveAll(a => a is null);
+                        state.Pending.RemoveAll(p => p is null);
+                        state.Inventory.RemoveAll(i => i is null || string.IsNullOrEmpty(i.Path));
+                        state.QuarantinedNetwork.RemoveAll(string.IsNullOrEmpty);
                         return state;
                     }
                     LastLoadError = "El estado estaba vacío; se empieza con uno nuevo.";

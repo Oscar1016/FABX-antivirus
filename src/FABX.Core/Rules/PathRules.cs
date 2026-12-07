@@ -11,6 +11,8 @@ namespace Fabx.Core.Rules
         private static readonly string[] WritableUnderWindows =
         {
             @"Temp", @"Tasks", @"tracing", @"System32\Tasks", @"SysWOW64\Tasks", @"System32\spool\drivers\color",
+            @"System32\spool\PRINTERS", @"System32\spool\SERVERS", @"Registration\CRMLog", @"System32\com\dmp", @"SysWOW64\com\dmp",
+            @"System32\FxsTmp", @"SysWOW64\FxsTmp", @"debug\WIA", @"System32\Microsoft\Crypto\RSA\MachineKeys",
         };
 
         private static readonly string[] Protected = new[]

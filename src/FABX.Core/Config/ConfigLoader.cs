@@ -46,8 +46,12 @@ namespace Fabx.Core.Config
             c.ScriptHosts.RemoveAll(string.IsNullOrWhiteSpace);
             foreach (var m in c.NeverFreeze.Concat(c.LogOnly)) m.Signer ??= "";
 
-            if (c.NeverFreeze.Count == 0) c.NeverFreeze.AddRange(FabxConfig.DefaultNeverFreeze());
-            if (c.ScriptHosts.Count == 0) c.ScriptHosts.AddRange(FabxConfig.DefaultScriptHosts());
+            // The safety lists only grow: a file that lists a few entries must not drop the defaults.
+            foreach (var m in FabxConfig.DefaultNeverFreeze())
+                if (!c.NeverFreeze.Any(x => string.Equals(x.ExeName, m.ExeName, StringComparison.OrdinalIgnoreCase) && string.Equals(x.Signer, m.Signer, StringComparison.OrdinalIgnoreCase)))
+                    c.NeverFreeze.Add(m);
+            foreach (var host in FabxConfig.DefaultScriptHosts())
+                if (!c.ScriptHosts.Contains(host, StringComparer.OrdinalIgnoreCase)) c.ScriptHosts.Add(host);
             if (c.LearningDays < 0) c.LearningDays = FabxConfig.DefaultLearningDays;
             if (c.HoldTimeoutMs < 100 || c.HoldTimeoutMs > 30000) c.HoldTimeoutMs = FabxConfig.DefaultHoldTimeoutMs;
             return c;

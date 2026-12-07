@@ -35,6 +35,10 @@ namespace Fabx.Core.Engine
             if (who.Pid == _ownPid) return new Decision(Verdict.Ignore, "FABX");
 
             var isStart = e is ProcessStarted;
+
+            // System (also remote access over SMB) and processes without a readable path cannot be frozen.
+            if (!isStart && (who.Pid <= 4 || string.IsNullOrEmpty(who.ImagePath)))
+                return new Decision(Verdict.AlertOnly, $"un proceso del sistema o sin ruta legible (PID {who.Pid}) abrió: {What(e)}; no se puede congelar");
             if (_config.NeverFreeze.Any(m => ProcessRules.Matches(m, who)) || IsUnverifiedWindowsProcess(who))
                 return isStart
                     ? new Decision(Verdict.Ignore, "proceso de Windows")

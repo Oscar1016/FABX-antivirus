@@ -77,6 +77,20 @@ namespace Fabx.Core.Tests
             Assert.Equal(before, File.ReadAllText(path));
         }
 
+        [Fact] // review (minor): null items in valid JSON must not crash the engine later
+        public void Null_items_in_the_state_are_dropped()
+        {
+            var dir = TempFiles.NewDir("state");
+            File.WriteAllText(Path.Combine(dir, "state.json"), @"{""installedUtc"":""2026-12-01T00:00:00.0000000Z"",""approvals"":[null,{""kind"":1,""sha256"":""AB""}],""pending"":[null],""inventory"":[null],""quarantinedNetwork"":[null,""CC""]}");
+            var store = new StateStore(dir);
+            var s = store.Load();
+            Assert.Null(store.LastLoadError);
+            Assert.Equal("AB", Assert.Single(s.Approvals).Sha256);
+            Assert.Empty(s.Pending);
+            Assert.Empty(s.Inventory);
+            Assert.Equal(new[] { "CC" }, s.QuarantinedNetwork);
+        }
+
         [Fact]
         public void Concurrent_saves_never_throw_or_corrupt()
         {

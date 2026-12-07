@@ -120,12 +120,16 @@ namespace Fabx.Core.Engine
             _files.FileOpened += OnFileOpened;
             _files.Error += OnWatcherError;
 
-            _processes.Start();
-            _files.Start();
+            // Each watcher on its own: if one cannot start (ETW session limit...), the others still protect.
+            var processesStarted = TryStart(_processes.Start, "el vigilante de procesos (capa 3)");
+            var filesStarted = TryStart(_files.Start, "el vigilante de archivos (capas 1 y 2)");
+            if (!processesStarted && !filesStarted)
+                throw new InvalidOperationException("No arrancó ningún vigilante de FABX: revisa el historial.");
 
-            // Creating the decoys is Plan 3: guard the ones FABX already created.
+            // Creating the decoys is Plan 3: guard the ones FABX already created. Without the file watcher
+            // nobody would identify the reader, so the oplocks would only delay it.
             var hold = TimeSpan.FromMilliseconds(_config.HoldTimeoutMs);
-            foreach (var path in _decoys.Keys.Where(File.Exists))
+            foreach (var path in filesStarted ? _decoys.Keys.Where(File.Exists) : Enumerable.Empty<string>())
             {
                 var guard = new OplockGuard(path, hold, OnDecoyBreak);
                 _guards.Add(guard);
@@ -133,6 +137,20 @@ namespace Fabx.Core.Engine
             }
 
             ReportStartupProblems();
+        }
+
+        private bool TryStart(Action start, string what)
+        {
+            try
+            {
+                start();
+                return true;
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                SafeAlert(new EngineAlert(Verdict.AlertOnly, $"no arrancó {what}: {e.Message}", null, null, DateTime.UtcNow));
+                return false;
+            }
         }
 
         /// <summary>Decides on one event and acts. <paramref name="who"/> null: the engine identifies the process itself.</summary>
@@ -411,13 +429,17 @@ namespace Fabx.Core.Engine
         {
             var parent = ProcessIdentity.Peek(who.ParentPid);
             if (parent is null || parent.StartTimeUtc > who.StartTimeUtc) return false;   // gone, or the PID was reused
-            lock (_gate)
-                if (_quarantined.Contains((parent.Pid, parent.StartTimeUtc))) return true;
-            // After a restart the in-memory set is empty: fall back to the saved hashes.
+            bool inQuarantine;
+            lock (_gate) inQuarantine = _quarantined.Contains((parent.Pid, parent.StartTimeUtc));
             var identity = Identify(parent, who.StartTimeUtc);
-            if (identity is null || identity.Sha256.Length == 0) return false;
+            if (identity is null) return inQuarantine;
             lock (_gate)
-                return _state.QuarantinedNetwork.Contains(identity.Sha256, StringComparer.OrdinalIgnoreCase);
+            {
+                // Given internet since: its shells are no longer suspect.
+                if (Approvals.IsApproved(_state, ApprovalKind.Network, identity, null)) return false;
+                // After a restart the in-memory set is empty: fall back to the saved hashes.
+                return inQuarantine || (identity.Sha256.Length > 0 && _state.QuarantinedNetwork.Contains(identity.Sha256, StringComparer.OrdinalIgnoreCase));
+            }
         }
 
         private bool IsParentFrozen(ProcessIdentity who)

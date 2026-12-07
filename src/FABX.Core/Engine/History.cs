@@ -10,13 +10,13 @@ using System.Text;
 namespace Fabx.Core.Engine
 {
     /// <summary>
-    /// What FABX saw and did, one JSON object per line in &lt;directory&gt;\history.jsonl. Past 1 MB the
+    /// What FABX saw and did, one JSON object per line in &lt;directory&gt;\history.jsonl. Past 5 MB the
     /// file becomes history.1.jsonl (and that one history.2.jsonl): at most three files are kept.
     /// Thread-safe.
     /// </summary>
     public sealed class History
     {
-        public const long MaxFileBytes = 1_000_000;
+        public const long DefaultMaxFileBytes = 5_000_000;
         private const int KeptFiles = 3;
         private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
@@ -24,9 +24,14 @@ namespace Fabx.Core.Engine
             new DataContractJsonSerializerSettings { DateTimeFormat = new DateTimeFormat("o") { DateTimeStyles = DateTimeStyles.RoundtripKind } });
 
         private readonly string _directory;
+        private readonly long _maxFileBytes;
         private readonly object _gate = new();
 
-        public History(string directory) => _directory = directory;
+        public History(string directory, long maxFileBytes = DefaultMaxFileBytes)
+        {
+            _directory = directory;
+            _maxFileBytes = maxFileBytes;
+        }
 
         private string FilePath(int index) => Path.Combine(_directory, index == 0 ? "history.jsonl" : $"history.{index}.jsonl");
 
@@ -38,7 +43,7 @@ namespace Fabx.Core.Engine
             {
                 Directory.CreateDirectory(_directory);
                 var current = new FileInfo(FilePath(0));
-                if (current.Exists && current.Length + bytes.Length > MaxFileBytes) Rotate();
+                if (current.Exists && current.Length + bytes.Length > _maxFileBytes) Rotate();
                 using var stream = new FileStream(FilePath(0), FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
                 stream.Write(bytes, 0, bytes.Length);
             }

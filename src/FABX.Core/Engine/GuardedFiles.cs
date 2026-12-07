@@ -20,6 +20,9 @@ namespace Fabx.Core.Engine
         /// <summary>Files watched by exact path.</summary>
         public IReadOnlyCollection<string> Paths => _exact.Keys;
 
+        /// <summary>The files watched by exact path and their spec (the ones that can be held with an oplock).</summary>
+        public IReadOnlyDictionary<string, GuardedFileSpec> Exact => _exact;
+
         /// <summary>Folders whose files are all reported to the engine, which then applies the name pattern.</summary>
         public IReadOnlyList<string> Folders => _patterns.Select(p => p.Folder).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 

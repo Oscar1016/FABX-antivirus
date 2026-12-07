@@ -60,7 +60,11 @@ namespace Fabx.Core.Engine
         private readonly CancellationTokenSource _stop = new();
         // Replaced whole, never changed in place: the ETW and oplock threads read it without the lock.
         private volatile IReadOnlyDictionary<string, PlantedDecoy> _decoys = new Dictionary<string, PlantedDecoy>(StringComparer.OrdinalIgnoreCase);
-        private readonly ConcurrentDictionary<string, DecoySignal> _decoySignals = new(StringComparer.OrdinalIgnoreCase);
+        // One per held file (decoys and real files): the oplock break waits until the open was handled.
+        private readonly ConcurrentDictionary<string, DecoySignal> _holdSignals = new(StringComparer.OrdinalIgnoreCase);
+        private volatile RealFileGuards? _realGuards;
+        private Timer? _realGuardsTimer;
+        private readonly HashSet<int> _ownerPids = new();
         private readonly Dictionary<string, OplockGuard> _guards = new(StringComparer.OrdinalIgnoreCase);
         private volatile GuardedFiles _guarded = new();
         private bool _filesStarted;
@@ -116,7 +120,11 @@ namespace Fabx.Core.Engine
 
             // Without the file watcher nobody would identify the reader, so the oplocks would only delay it.
             lock (_gate) _filesStarted = filesStarted;
-            if (filesStarted) GuardDecoys();
+            if (filesStarted)
+            {
+                GuardDecoys();
+                UpdateRealGuards();
+            }
 
             ReportStartupProblems();
 
@@ -134,9 +142,15 @@ namespace Fabx.Core.Engine
             watcher.ProcessStarted += e =>
             {
                 Tree.Started(e.Pid, e.ParentPid, e.StartedUtc);
+                OnOwnerMaybeStarted(e.Pid, e.ImageFileName);
                 Enqueue(_processQueue, new QueuedEvent(new ProcessStarted(e.Pid, e.ReceivedUtc, e.ParentPid), null));
             };
-            watcher.ProcessStopped += e => { Tree.Stopped(e.Pid); Forget(e.Pid); };
+            watcher.ProcessStopped += e =>
+            {
+                Tree.Stopped(e.Pid);
+                Forget(e.Pid);
+                OnOwnerMaybeStopped(e.Pid);
+            };
             watcher.Error += OnWatcherError;
             return watcher;
         }
@@ -148,6 +162,69 @@ namespace Fabx.Core.Engine
             watcher.FileOpened += OnFileOpened;
             watcher.Error += OnWatcherError;
             return watcher;
+        }
+
+        // ---- real files held while their application is closed ----------------------------
+
+        private static readonly TimeSpan OwnerExitDelay = TimeSpan.FromSeconds(5);
+
+        /// <summary>Holds the real files whose application is closed (only with <see cref="FabxConfig.HoldRealFiles"/> and the file watcher running).</summary>
+        private void UpdateRealGuards()
+        {
+            if (!_config.HoldRealFiles) return;
+            RealFileGuards guards;
+            var created = false;
+            lock (_gate)
+            {
+                if (_disposed || !_filesStarted) return;
+                if (_realGuards is null)
+                {
+                    _realGuards = new RealFileGuards(TimeSpan.FromMilliseconds(_config.HoldTimeoutMs), OnHeldFileBreak);
+                    _realGuardsTimer = new Timer(_ => UpdateRealGuardsSafely(), null, Timeout.Infinite, Timeout.Infinite);
+                    created = true;
+                }
+                guards = _realGuards;
+            }
+            if (created)
+            {
+                // Owners already running when FABX starts: their exit must hold the files again too.
+                foreach (var p in System.Diagnostics.Process.GetProcesses())
+                {
+                    try { if (OwnerSpecs(p.ProcessName + ".exe").Count > 0) lock (_ownerPids) _ownerPids.Add(p.Id); }
+                    catch (InvalidOperationException) { }
+                    finally { p.Dispose(); }
+                }
+            }
+            guards.Update(_guarded.Exact);
+        }
+
+        private void UpdateRealGuardsSafely()
+        {
+            try { UpdateRealGuards(); }
+            catch (Exception e) when (e is not OutOfMemoryException) { OnWatcherError(e); }
+        }
+
+        /// <summary>The specs whose application has this exe name.</summary>
+        private List<GuardedFileSpec> OwnerSpecs(string exe) =>
+            _guarded.Exact.Values.Distinct().Where(s => s.Owners.Any(o => string.Equals(o.ExeName, exe, StringComparison.OrdinalIgnoreCase))).ToList();
+
+        // On the ETW thread, before identifying anything: the application must find its files free at once.
+        private void OnOwnerMaybeStarted(int pid, string imageFileName)
+        {
+            if (_realGuards is not { } guards || string.IsNullOrEmpty(imageFileName)) return;
+            var specs = OwnerSpecs(Path.GetFileName(imageFileName));
+            if (specs.Count == 0) return;
+            lock (_ownerPids) _ownerPids.Add(pid);
+            foreach (var spec in specs) guards.Disarm(spec);
+        }
+
+        // A few seconds after an owner closes, its files are held again (one update for a burst of exits).
+        private void OnOwnerMaybeStopped(int pid)
+        {
+            bool wasOwner;
+            lock (_ownerPids) wasOwner = _ownerPids.Remove(pid);
+            if (!wasOwner) return;
+            lock (_gate) _realGuardsTimer?.Change(OwnerExitDelay, Timeout.InfiniteTimeSpan);
         }
 
         /// <summary>
@@ -181,8 +258,9 @@ namespace Fabx.Core.Engine
 
                 if (started)
                 {
-                    RefreshGuards();
                     RestartDeadWatchers();
+                    RefreshGuards();
+                    UpdateRealGuards();
                 }
 
                 try { _actions.SelfCheck(); }
@@ -322,14 +400,16 @@ namespace Fabx.Core.Engine
             var parentQuarantined = isStart && (isBrowser || ProcessRules.IsScriptHost(_config, identity)) && IsParentQuarantined(identity);
             var parentFrozen = isStart && IsParentFrozen(identity);
 
-            var (quarantine, retire) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen);
+            var (quarantine, retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen);
+            // The owner itself is reading its file: it is open now, so its files are no longer held.
+            if (disarm is not null) _realGuards?.Disarm(disarm);
             // Slow actions run outside the lock: creating a firewall rule takes a while, and decoy readers wait on it.
             if (quarantine is not null) ApplyQuarantine(e, quarantine, identity);
             if (retire is not null) RetireDecoyAt(retire);
         }
 
-        /// <returns>A network quarantine to apply, and a decoy path to retire, once the lock is released.</returns>
-        private (Decision? Quarantine, string? Retire) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentQuarantined, bool parentFrozen)
+        /// <returns>A network quarantine to apply, a decoy path to retire, and real files to let go of, once the lock is released.</returns>
+        private (Decision? Quarantine, string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentQuarantined, bool parentFrozen)
         {
             lock (_gate)
             {
@@ -338,7 +418,7 @@ namespace Fabx.Core.Engine
                 if (done >= FreezeRank)
                 {
                     if (preFrozen) SafeResume(identity.Pid);   // frozen meanwhile by another event: undo our extra suspend
-                    return (null, null);
+                    return (null, null, null);
                 }
 
                 var decision = _decisions.Decide(e, identity, _state, DateTime.UtcNow, parentQuarantined);
@@ -347,16 +427,17 @@ namespace Fabx.Core.Engine
                 if (gone) decision = AfterExit(decision);
                 // Every decoy the real application opens is retired, even when its alert is not repeated.
                 var retire = decision.RetireDecoy && e is DecoyOpened opened ? opened.Path : null;
+                var disarm = decision.Verdict == Verdict.Ignore && e is GuardedFileOpened g && ProcessRules.IsOwner(g.Spec, identity) ? g.Spec : null;
 
                 if (decision.Verdict == Verdict.Ignore)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    return (null, retire);
+                    return (null, retire, disarm);
                 }
                 if (decision.Verdict == Verdict.QuarantineNetwork)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    return (MarkQuarantined(identity) ? decision : null, retire);
+                    return (MarkQuarantined(identity) ? decision : null, retire, disarm);
                 }
 
                 // One action and one alert per process and level: a burst of 50 decoy opens is one freeze.
@@ -364,15 +445,15 @@ namespace Fabx.Core.Engine
                 if (done >= rank)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    return (null, retire);
+                    return (null, retire, disarm);
                 }
                 if (_acted.Count > MaxRemembered) _acted.Clear();
                 _acted[key] = rank;
                 if (rank == FreezeRank)
-                    return (Freeze(e, decision, identity, preFrozen) ? new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes") : null, retire);
+                    return (Freeze(e, decision, identity, preFrozen) ? new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes") : null, retire, disarm);
                 if (preFrozen) SafeResume(identity.Pid);
                 SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, identity, ResourceOf(e), DateTime.UtcNow));
-                return (null, retire);
+                return (null, retire, disarm);
             }
         }
 
@@ -448,7 +529,7 @@ namespace Fabx.Core.Engine
                     }
                 }
             }
-            foreach (var path in planted.Keys) _decoySignals.GetOrAdd(path, _ => new DecoySignal());
+            foreach (var path in planted.Keys) _holdSignals.GetOrAdd(path, _ => new DecoySignal());
             _decoys = planted;
             return resolved.RealFiles;
         }
@@ -464,7 +545,7 @@ namespace Fabx.Core.Engine
                 foreach (var path in _decoys.Keys)
                 {
                     if (_guards.ContainsKey(path) || !File.Exists(path)) continue;
-                    var guard = new OplockGuard(path, hold, OnDecoyBreak);
+                    var guard = new OplockGuard(path, hold, OnHeldFileBreak);
                     _guards[path] = guard;
                     toArm.Add(guard);
                 }
@@ -535,8 +616,15 @@ namespace Fabx.Core.Engine
             timer?.Dispose();
             lock (_selfCheckGate) { }   // a self-check running now finishes before the watchers go
             List<OplockGuard> guards;
-            lock (_gate) guards = _guards.Values.ToList();
+            RealFileGuards? realGuards;
+            lock (_gate)
+            {
+                guards = _guards.Values.ToList();
+                realGuards = _realGuards;
+                _realGuardsTimer?.Dispose();
+            }
             foreach (var guard in guards) guard.Dispose();
+            realGuards?.Dispose();
             _files?.Dispose();
             _processes?.Dispose();
             _worker?.Join(TimeSpan.FromSeconds(2));
@@ -554,15 +642,23 @@ namespace Fabx.Core.Engine
                 return;
             }
             var spec = _guarded.Match(e.Path);
-            if (spec is not null)
-                Enqueue(_fileQueue, new QueuedEvent(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec), ProcessIdentity.Peek(e.Pid)));
+            if (spec is null) return;
+            if (_realGuards?.IsGuarded(e.Path) == true)
+            {
+                // Held by its oplock while its application is closed: decided at once, like a decoy, but without
+                // freezing first (the oplock already holds the reader, and it may well be the owner starting).
+                try { Handle(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec), null, ProcessIdentity.Peek(e.Pid)); }
+                finally { Signal(e.Path); }
+                return;
+            }
+            Enqueue(_fileQueue, new QueuedEvent(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec), ProcessIdentity.Peek(e.Pid)));
         }
 
-        // The oplock holds whoever opened the decoy until this returns: wait until that open was handled
+        // The oplock holds whoever opened the file until this returns: wait until that open was handled
         // (and the reader frozen), or until the hold time runs out.
-        private Task OnDecoyBreak(string path, CancellationToken cancel)
+        private Task OnHeldFileBreak(string path, CancellationToken cancel)
         {
-            if (!_decoySignals.TryGetValue(path, out var signal)) return Task.CompletedTask;
+            var signal = _holdSignals.GetOrAdd(path, _ => new DecoySignal());
             var breakAt = DateTime.UtcNow.Ticks;
             var wait = Math.Max(100, _config.HoldTimeoutMs - 100);
             var deadline = Environment.TickCount + wait;
@@ -580,7 +676,7 @@ namespace Fabx.Core.Engine
 
         private void Signal(string path)
         {
-            if (!_decoySignals.TryGetValue(path, out var signal)) return;
+            if (!_holdSignals.TryGetValue(path, out var signal)) return;
             lock (signal)
             {
                 signal.LastHandledTicks = DateTime.UtcNow.Ticks;

@@ -660,6 +660,51 @@ namespace Fabx.Core.Tests
             finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Real_file_reader_is_frozen_before_reading_while_its_app_is_closed()
+        {
+            Elevation.RequireAdmin();
+            var real = TempFiles.NewFile(@"José Núñez\Login Data");
+            var config = GuardedConfig(real, ownerExe: "fabx-dueño-ausente.exe");   // absolute path, no tokens
+            using var engine = StartedEngine(config, out var fake, Profiles.NewProfile("ana"));
+            var result = TempFiles.NewPath();
+            using var p = TestHelper.Start("open", real, result);
+            try
+            {
+                Thread.Sleep(2500);
+                Assert.False(File.Exists(result));
+                Assert.Contains(fake.Frozen, f => f.Contains(p.Id));
+            }
+            finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Real_file_is_not_held_while_its_app_runs()
+        {
+            Elevation.RequireAdmin();
+            var real = TempFiles.NewFile("Cookies");
+            using var owner = TestHelper.Start("wait");   // the "owner" (by name) is open
+            var config = GuardedConfig(real, ownerExe: "FABX.TestHelper.exe");
+            using var engine = StartedEngine(config, out _, Profiles.NewProfile("ana"));
+            var result = TempFiles.NewPath();
+            using var p = TestHelper.Start("open", real, result);
+            try
+            {
+                Assert.True(SpinWait.SpinUntil(() => File.Exists(result), 2000));
+                Assert.True(SpinWait.SpinUntil(() => TempFiles.ReadAllLinesShared(result).Length == 2, 1000));
+                Assert.NotEqual("-1", TempFiles.ReadAllLinesShared(result)[1]);
+            }
+            finally { ProcessFreezer.Resume(p.Id); if (!p.HasExited) p.Kill(); owner.Kill(); }
+        }
+
+        /// <summary><see cref="FabxConfig.SafeDefault"/> guarding one file by absolute path, owned by a program nobody signs.</summary>
+        internal static FabxConfig GuardedConfig(string path, string ownerExe)
+        {
+            var config = FabxConfig.SafeDefault();
+            config.GuardedFiles.Add(new GuardedFileSpec { Path = path, Label = "archivo real de prueba", Owners = { new OwnerSpec { ExeName = ownerExe, Signer = "Nadie" } } });
+            return config;
+        }
+
         [Fact, Trait("Category", "RequiresAdmin")] // review (minor): one watcher failing must not take layer 3 down with it
         public void A_watcher_that_cannot_start_does_not_stop_the_others()
         {

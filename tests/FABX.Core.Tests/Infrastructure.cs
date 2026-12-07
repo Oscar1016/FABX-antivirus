@@ -64,6 +64,13 @@ namespace Fabx.Core.Tests
             return path;
         }
 
+        public static string NewDir(string relative)
+        {
+            var path = System.IO.Path.Combine(Root, Guid.NewGuid().ToString("N"), relative);
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
         public static string NewFile(string relative, string content = "fake")
         {
             var path = NewPath(relative);

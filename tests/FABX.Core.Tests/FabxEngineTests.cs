@@ -493,6 +493,30 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+        [Fact] // review M1: seen without an identity (as the watcher reports it), the real app is held only while it is identified
+        public void Real_app_opening_its_decoy_unidentified_is_let_go_once_identified()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var spec = TestDecoys.Exodus;
+            spec.Owners.Add(new OwnerSpec { Signer = "Microsoft Windows", ExeName = "cmd.exe" });   // a real signed program plays the app
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(spec), profile: profile);
+            engine.PrepareDecoys();
+            var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            // Waits for input on a console of its own that nobody sees; it runs nothing.
+            using var app = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /k") { UseShellExecute = false, CreateNoWindow = true })!;
+            try
+            {
+                Thread.Sleep(300);
+                engine.Handle(new DecoyOpened(app.Id, DateTime.UtcNow, decoy, "cartera Exodus"), who: null);
+                Assert.Equal(new[] { "freeze " + app.Id, "resume " + app.Id }, fake.Calls);
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Who?.Pid == app.Id);
+                Assert.False(File.Exists(decoy));
+                Assert.Empty(engine.CurrentState.Inventory);
+                Assert.Empty(engine.CurrentState.Pending);
+            }
+            finally { app.Kill(); }
+        }
+
         [Fact] // review I5: a real app with no known signer (portable Electrum) that already made its folder its own
         public void Opening_a_decoy_in_a_folder_the_real_app_took_over_retires_it_instead_of_freezing()
         {

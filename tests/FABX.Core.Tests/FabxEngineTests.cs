@@ -1123,6 +1123,7 @@ namespace Fabx.Core.Tests
             var sha = new string('A', 64);
             PendingFreeze M(FreezeKind kind, MemberRole role, string image = @"C:\Users\ana\Downloads\x.exe", string? hash = null) =>
                 new() { Kind = kind, Role = role, ImagePath = image, Sha256 = hash ?? sha };
+            PendingFreeze Signed(PendingFreeze p) { p.SignatureState = "Valid"; p.Signer = "Python Software Foundation"; return p; }
             string Why(params PendingFreeze[] group) { var c = FabxEngine.ChooseFile(config, group); Assert.Null(c.File); return c.WhyNot; }
 
             Assert.Equal(MemberRole.Culprit, FabxEngine.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit), M(FreezeKind.Decoy, MemberRole.Child) })!.Role);
@@ -1135,9 +1136,34 @@ namespace Fabx.Core.Tests
             Assert.Contains("huella", Why(M(FreezeKind.Decoy, MemberRole.Culprit, hash: "../x")));
             Assert.Contains("ruta", Why(M(FreezeKind.Decoy, MemberRole.Culprit, image: "")));
             Assert.Contains("lanzó", Why(M(FreezeKind.BrowserDebug, MemberRole.Culprit)));   // no launcher
-            Assert.Contains("intérprete", Why(M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\AppData\Local\Programs\Python\python.exe")));
-            Assert.Contains("intérprete", Why(M(FreezeKind.BrowserDebug, MemberRole.Launcher, image: @"C:\Users\ana\node.exe")));
+            // A validly signed interpreter is not moved (the threat is its script); an unsigned file with the same name is.
+            Assert.Contains("intérprete", Why(Signed(M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\AppData\Local\Programs\Python\python.exe"))));
+            Assert.Contains("intérprete", Why(Signed(M(FreezeKind.BrowserDebug, MemberRole.Launcher, image: @"C:\Users\ana\node.exe"))));
+            Assert.NotNull(FabxEngine.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\Downloads\cmd.exe") }));
+            Assert.NotNull(FabxEngine.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\Downloads\powershell.exe") }));
+            var invalid = M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\Downloads\rundll32.exe"); invalid.SignatureState = "Invalid"; invalid.Signer = "X";
+            Assert.NotNull(FabxEngine.FileToQuarantine(config, new[] { invalid }));
             Assert.Null(FabxEngine.FileToQuarantine(config, Array.Empty<PendingFreeze>()));
+        }
+
+        [Fact] // a stealer named like a script host, unsigned, in a user folder: moved like any culprit
+        public void Close_moves_an_unsigned_file_named_like_a_script_host()
+        {
+            var config = FabxConfig.SafeDefault();
+            config.ScriptHosts.AddRange(FabxConfig.DefaultScriptHosts());
+            var (engine, fake) = NewEngine(config: config);
+            var folder = TempFiles.NewDir("Downloads");
+            var file = Path.Combine(folder, "cmd.exe");
+            File.WriteAllText(file, "no soy cmd");
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(p, FreezeKind.Decoy, MemberRole.Culprit, "g15", file, sha: "ABCD"));
+                Assert.Equal(GroupOutcome.Done, engine.Close("g15"));
+                Assert.Contains($"quarantinefile {file} {H("ABCD")}", fake.Calls);
+                Assert.DoesNotContain(fake.Alerts, a => a.Reason.Contains("intérprete"));
+            }
+            finally { p.Kill(); }
         }
 
         [Fact]

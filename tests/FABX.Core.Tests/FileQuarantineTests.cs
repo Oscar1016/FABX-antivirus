@@ -125,6 +125,12 @@ namespace Fabx.Core.Tests
             try
             {
                 System.Threading.Thread.Sleep(300);
+                // Preconditions: the open Move does succeeds on the running exe, and only deleting it is refused.
+                using (var probe = Fabx.Core.Native.NativeMethods.CreateFile(exe, Fabx.Core.Native.NativeMethods.DELETE | Fabx.Core.Native.NativeMethods.GENERIC_READ,
+                    Fabx.Core.Native.NativeMethods.FILE_SHARE_READ, IntPtr.Zero, Fabx.Core.Native.NativeMethods.OPEN_EXISTING,
+                    Fabx.Core.Native.NativeMethods.FILE_FLAG_OPEN_REPARSE_POINT | Fabx.Core.Native.NativeMethods.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero))
+                    Assert.False(probe.IsInvalid, "the open succeeds: the failure must come from the delete");
+                Assert.Throws<UnauthorizedAccessException>(() => File.Delete(exe));
                 var result = FileQuarantine.Move(exe, ShaOf(exe), dir);
                 Assert.Equal(QuarantineFileResult.Failed, result.Result);
                 Assert.Null(result.StoredAs);
@@ -132,6 +138,18 @@ namespace Fabx.Core.Tests
                 Assert.Empty(Directory.GetFiles(dir));
             }
             finally { running.Kill(); running.WaitForExit(); }
+        }
+
+        [Fact] // the read-only attribute does not let a file dodge the move, and no attribute of the original is changed first
+        public void Moves_a_read_only_file()
+        {
+            var file = TempFiles.NewFile("virus.exe", "solo lectura");
+            File.SetAttributes(file, FileAttributes.ReadOnly);
+            var dir = TempFiles.NewDir("cuarentena");
+            var outcome = FileQuarantine.Move(file, ShaOf(file), dir);
+            Assert.Equal(QuarantineFileResult.Moved, outcome.Result);
+            Assert.False(File.Exists(file));
+            Assert.Equal("solo lectura", File.ReadAllText(Path.Combine(dir, outcome.StoredAs!)));
         }
 
         [Fact]

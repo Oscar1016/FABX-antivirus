@@ -28,6 +28,7 @@ namespace Fabx.Service.Tests
         {
             var security = ServiceDirectories.QuarantineSecurity();
             Assert.True(security.AreAccessRulesProtected);
+            Assert.Equal("S-1-5-32-544", security.GetOwner(typeof(SecurityIdentifier))!.Value);
             var rules = security.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToList();
             Assert.Equal(new[] { "S-1-5-18", "S-1-5-32-544" }, rules.Select(r => r.IdentityReference.Value).OrderBy(x => x));
             Assert.All(rules, r =>
@@ -66,6 +67,19 @@ namespace Fabx.Service.Tests
             Assert.False(new DirectoryInfo(Path.Combine(again, "quarantine")).Attributes.HasFlag(FileAttributes.ReparsePoint));
             Assert.Empty(Directory.GetFiles(elsewhere));
             Assert.True(Directory.GetDirectories(Path.GetDirectoryName(dir)!, "FABX.untrusted-*").Length == 1);
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void A_quarantine_owned_by_a_standard_user_moves_the_state_folder_aside()
+        {
+            Elevation.RequireAdmin();
+            var dir = ServiceDirectories.EnsureStateDirectory(TempFiles.NewPath("FABX"));
+            var security = new DirectorySecurity();
+            using (var me = WindowsIdentity.GetCurrent()) security.SetOwner(me.User!);
+            Directory.SetAccessControl(Path.Combine(dir, "quarantine"), security);
+            var again = ServiceDirectories.EnsureStateDirectory(dir);
+            Assert.Equal("S-1-5-32-544", new DirectoryInfo(Path.Combine(again, "quarantine")).GetAccessControl().GetOwner(typeof(SecurityIdentifier))!.Value);
+            Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(dir)!, "FABX.untrusted-*"));
         }
 
         [Fact] // a wrong --state must never lock the user out of a folder with their own files

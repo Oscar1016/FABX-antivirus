@@ -13,6 +13,9 @@ namespace Fabx.Core.Freezing
     /// <summary>Freezes (suspends every thread of) a process and thaws it again. Never throws.</summary>
     public static class ProcessFreezer
     {
+        /// <summary>How far two readings of a process's start time may differ and still be the same process (shared with the engine).</summary>
+        internal static readonly TimeSpan SameStartTolerance = TimeSpan.FromSeconds(1);
+
         private static readonly int CurrentPid = Process.GetCurrentProcess().Id;
 
         private static readonly string WindowsExplorer =
@@ -67,7 +70,7 @@ namespace Fabx.Core.Freezing
         /// <summary>Whether the process behind the handle started at that time (within a second).</summary>
         private static bool StartedAt(SafeProcessHandle handle, DateTime startUtc) =>
             GetProcessTimes(handle, out var creation, out _, out _, out _)
-            && (DateTime.FromFileTimeUtc(creation) - startUtc).Duration() <= TimeSpan.FromSeconds(1);
+            && (DateTime.FromFileTimeUtc(creation) - startUtc).Duration() <= SameStartTolerance;
 
         private static bool HasExited(SafeProcessHandle handle) =>
             GetExitCodeProcess(handle, out var code) && code != STILL_ACTIVE;

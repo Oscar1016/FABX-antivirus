@@ -20,7 +20,7 @@ namespace Fabx.Service
             var network = new WindowsFirewallQuarantine(firewallGroup);
             var directory = ServiceDirectories.EnsureStateDirectory(stateDirectory);
             var loaded = ConfigLoader.Load(configPath);
-            var engine = new FabxEngine(loaded.Config, new StateStore(directory), new DefaultEngineActions(new History(directory), network, Path.Combine(directory, "quarantine")),
+            var engine = new FabxEngine(loaded.Config, new StateStore(directory), new DefaultEngineActions(new History(directory), network, Path.Combine(directory, ServiceDirectories.QuarantineFolderName)),
                 new EngineOptions(fileSession, processSession, UserProfiles.Enumerate(), loaded.Error, onlyDescendantsOf));
             try { engine.Start(); }
             catch { engine.Dispose(); throw; }

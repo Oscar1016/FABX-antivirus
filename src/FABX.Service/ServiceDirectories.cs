@@ -77,6 +77,7 @@ namespace Fabx.Service
         internal static DirectorySecurity QuarantineSecurity()
         {
             var security = new DirectorySecurity();
+            security.SetOwner(AdministratorsSid);   // a folder planted by a user never keeps that user as its owner
             security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
             foreach (var sid in new[] { SystemSid, AdministratorsSid })

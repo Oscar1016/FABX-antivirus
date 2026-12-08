@@ -245,6 +245,7 @@ namespace Fabx.Core.Native
         public const int FileDispositionInfoEx = 21;
         public const uint FILE_DISPOSITION_FLAG_DELETE = 0x1;
         public const uint FILE_DISPOSITION_FLAG_POSIX_SEMANTICS = 0x2;
+        public const uint FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE = 0x10;
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref uint flags, int size);

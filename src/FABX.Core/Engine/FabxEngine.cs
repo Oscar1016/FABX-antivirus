@@ -55,7 +55,7 @@ namespace Fabx.Core.Engine
         private const int MaxRemembered = 4096;
         private static readonly int OwnPid = Process.GetCurrentProcess().Id;
         private static readonly TimeSpan WatcherErrorInterval = TimeSpan.FromMinutes(1);
-        private static readonly TimeSpan SameStartTolerance = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan SameStartTolerance = Fabx.Core.Freezing.ProcessFreezer.SameStartTolerance;
 
         private readonly FabxConfig _config;
         private readonly StateStore _store;
@@ -717,14 +717,15 @@ namespace Fabx.Core.Engine
                 return new FileChoice(null, role == MemberRole.Launcher ? "no se encontró el programa que lanzó el navegador" : "no se encontró el programa que causó el aviso");
             if (member.ImagePath.Length == 0) return new FileChoice(null, "se desconoce la ruta del programa");
             if (!PathRules.IsUserWritable(member.ImagePath)) return new FileChoice(null, "el programa no está en una carpeta del usuario");
-            if (ProcessRules.IsScriptHost(config, IdentityOf(member))) return new FileChoice(null, "es un intérprete de scripts: el peligro es el script, no el intérprete");
-            if (!IsHex64(member.Sha256)) return new FileChoice(null, "no se conoce la huella (SHA-256) del programa");
+            // Only a validly signed interpreter (python.org, Node...): the threat is its script. A same-named file with no valid
+            // signature (a stealer called cmd.exe in Downloads) is moved like any other culprit.
+            if (member.SignatureState == nameof(SignatureState.Valid) && ProcessRules.IsScriptHost(config, IdentityOf(member)))
+                return new FileChoice(null, "es un intérprete de scripts firmado: el peligro es el script, no el intérprete");
+            if (!FileQuarantine.IsSha256Hex(member.Sha256)) return new FileChoice(null, "no se conoce la huella (SHA-256) del programa");
             return new FileChoice(member, "");
         }
 
         internal static PendingFreeze? FileToQuarantine(FabxConfig config, IReadOnlyList<PendingFreeze> group) => ChooseFile(config, group).File;
-
-        private static bool IsHex64(string text) => text.Length == 64 && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
         /// <summary>Whether the pending's PID is still the process FABX froze (same start time, within a second).</summary>
         private static bool IsSameProcess(PendingFreeze p) =>
@@ -746,9 +747,11 @@ namespace Fabx.Core.Engine
         {
             lock (_gate)
             {
+                foreach (var p in done) _state.Pending.Remove(p);
                 foreach (var p in done)
                 {
-                    _state.Pending.Remove(p);
+                    // A process frozen again into another group meanwhile keeps its entries.
+                    if (_state.Pending.Any(o => o.Pid == p.Pid && o.StartTimeUtc == p.StartTimeUtc)) continue;
                     _frozen.Remove((p.Pid, p.StartTimeUtc));
                     _acted.Remove((p.Pid, p.StartTimeUtc));
                 }

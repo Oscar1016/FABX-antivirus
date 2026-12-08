@@ -42,7 +42,8 @@ namespace Fabx.Core.Quarantine
         public static FileQuarantineOutcome Move(string path, string expectedSha256, string quarantineDirectory) =>
             new(MoveCore(path, expectedSha256, quarantineDirectory, out var storedAs), storedAs);
 
-        private static bool IsHash(string? text) =>
+        /// <summary>Exactly 64 hexadecimal characters: the only thing that may become part of a quarantine file name.</summary>
+        internal static bool IsSha256Hex(string? text) =>
             text is { Length: 64 } && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
         private static QuarantineFileResult MoveCore(string path, string expectedSha256, string quarantineDirectory, out string? storedAs)
@@ -55,7 +56,7 @@ namespace Fabx.Core.Quarantine
             catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return QuarantineFileResult.Failed; }
             if (!PathRules.IsUserWritable(full)) return QuarantineFileResult.NotUserWritable;
             // The hash becomes part of a file name: nothing but 64 hex characters may reach a path.
-            if (!IsHash(expectedSha256)) return QuarantineFileResult.Failed;
+            if (!IsSha256Hex(expectedSha256)) return QuarantineFileResult.Failed;
             try
             {
                 if (!Directory.Exists(quarantineDirectory) || new DirectoryInfo(quarantineDirectory).Attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -141,7 +142,8 @@ namespace Fabx.Core.Quarantine
         /// </summary>
         private static bool DeleteByHandle(SafeFileHandle handle)
         {
-            var flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS;
+            // A read-only original cannot dodge the move: the flag ignores the attribute without changing it.
+            var flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
             if (SetFileInformationByHandle(handle, FileDispositionInfoEx, ref flags, sizeof(uint))) return true;
             var error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
             return error is ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction && DecoyPlanter.MarkForDeletion(handle);

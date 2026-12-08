@@ -619,6 +619,81 @@ namespace Fabx.Core.Tests
             finally { browser.Kill(); }
         }
 
+        // A test's FABX watches the whole machine: with a scope it acts only on the programs the test starts.
+        // Without one, a hung test's console FABX froze the user's own program and took its internet for a night.
+        [Fact]
+        public void With_a_scope_a_program_started_by_the_root_is_acted_on()
+        {
+            var (engine, fake) = NewEngine(onlyDescendantsOf: Process.GetCurrentProcess().Id);
+            using var mine = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                engine.Handle(new DecoyOpened(mine.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who: null);
+                Assert.Contains(fake.Frozen, pids => pids.Contains(mine.Id));
+            }
+            finally { mine.Kill(); }
+        }
+
+        [Fact]
+        public void With_a_scope_grandchildren_of_the_root_count_too()
+        {
+            var testHost = ProcessIdentity.Capture(Process.GetCurrentProcess().Id)!;
+            var (engine, fake) = NewEngine(onlyDescendantsOf: testHost.ParentPid);   // the test runner that started this test host
+            using var grandchild = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                engine.Handle(new DecoyOpened(grandchild.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who: null);
+                Assert.Contains(fake.Frozen, pids => pids.Contains(grandchild.Id));
+            }
+            finally { grandchild.Kill(); }
+        }
+
+        [Fact]
+        public void With_a_scope_other_programs_and_the_root_itself_are_left_alone()
+        {
+            using var root = TestHelper.Start("wait");
+            using var other = TestHelper.Start("wait");   // not started by the root
+            var (engine, fake) = NewEngine(onlyDescendantsOf: root.Id);
+            try
+            {
+                Thread.Sleep(100);
+                engine.Handle(new DecoyOpened(other.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who: null);
+                engine.Handle(new DecoyOpened(root.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who: null);
+                var unsignedAdmin = ProcessIdentity.Capture(other.Id)! with { Signature = SignatureInfo.Unsigned, IsElevated = true };
+                engine.Handle(new ProcessStarted(other.Id, DateTime.UtcNow, unsignedAdmin.ParentPid), unsignedAdmin);
+                Assert.Empty(fake.Frozen);
+                Assert.Empty(fake.Quarantined);
+                Assert.Empty(fake.Alerts);
+            }
+            finally { root.Kill(); other.Kill(); }
+        }
+
+        [Fact]
+        public void With_a_scope_the_root_is_never_frozen_as_the_parent_of_a_culprit()
+        {
+            using var root = TestHelper.Start("wait");
+            Thread.Sleep(50);
+            using var browser = TestHelper.Start("wait", "--remote-debugging-port=9222");
+            var (engine, fake) = NewEngine(onlyDescendantsOf: root.Id);
+            try
+            {
+                engine.Tree.Started(browser.Id, root.Id, ProcessIdentity.StartTimeOf(browser.Id)!.Value);   // as the watcher saw it start
+                var who = ProcessIdentity.Capture(browser.Id)! with
+                {
+                    ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    ParentPid = root.Id,
+                    Signature = new SignatureInfo(SignatureState.Valid, "Google LLC"),
+                    IsElevated = false,
+                };
+                engine.Handle(new ProcessStarted(browser.Id, DateTime.UtcNow, root.Id), who);
+                Assert.Contains(fake.Frozen, f => f.Contains(browser.Id));
+                Assert.DoesNotContain(fake.Frozen, f => f.Contains(root.Id));
+            }
+            finally { root.Kill(); browser.Kill(); }
+        }
+
         [Fact] // review I1: a decoy left only because it was in use, in a folder the real app took over
         public void A_decoy_in_use_in_the_real_app_folder_is_not_watched_again_and_goes_later()
         {
@@ -684,16 +759,11 @@ namespace Fabx.Core.Tests
             Owners = { new OwnerSpec { Signer = "Google LLC", ExeName = "chrome.exe" } },
         };
 
-        // Every thread of a frozen process waits with reason "Suspended".
-        private static bool IsSuspended(Process p)
-        {
-            p.Refresh();
-            return p.Threads.Cast<ProcessThread>().All(t => t.ThreadState == System.Diagnostics.ThreadState.Wait && t.WaitReason == ThreadWaitReason.Suspended);
-        }
+        private static bool IsSuspended(Process p) => Suspension.IsFrozen(p);
 
         /// <param name="learning">In the learning period (layers 1-2 only alert); otherwise learning is over and freezing is on.</param>
         private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false, bool learning = false,
-            FabxConfig? config = null, UserProfile? profile = null)
+            FabxConfig? config = null, UserProfile? profile = null, int? onlyDescendantsOf = null)
         {
             config ??= FabxConfig.SafeDefault();
             config.LearningDays = learning ? 3 : 0;
@@ -701,7 +771,7 @@ namespace Fabx.Core.Tests
             if (corruptState) File.WriteAllText(Path.Combine(dir, "state.json"), "{ roto");
             var fake = new FakeActions();
             var options = new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"),
-                profile is null ? Array.Empty<UserProfile>() : new[] { profile }, configError);
+                profile is null ? Array.Empty<UserProfile>() : new[] { profile }, configError, onlyDescendantsOf);
             var engine = new FabxEngine(config, new StateStore(dir), fake, options);
             engine.CurrentState.FreezingEnabled = !learning;
             return (engine, fake);

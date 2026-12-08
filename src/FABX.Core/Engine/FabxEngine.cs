@@ -21,7 +21,12 @@ namespace Fabx.Core.Engine
     /// <param name="ProcessSessionName">ETW session for process starts and ends.</param>
     /// <param name="Profiles">The user profiles whose paths are protected.</param>
     /// <param name="ConfigError">What went wrong loading the configuration, reported at start.</param>
-    public sealed record EngineOptions(string FileSessionName, string ProcessSessionName, IReadOnlyList<UserProfile> Profiles, string? ConfigError = null);
+    /// <param name="OnlyDescendantsOf">
+    /// Tests only: act on nothing but the programs this process started (directly or through others), never on
+    /// the process itself. A test's FABX watches the whole machine, and must not touch the user's own programs.
+    /// </param>
+    public sealed record EngineOptions(string FileSessionName, string ProcessSessionName, IReadOnlyList<UserProfile> Profiles, string? ConfigError = null,
+        int? OnlyDescendantsOf = null);
 
     /// <summary>
     /// Joins everything: watchers report, <see cref="DecisionEngine"/> decides, <see cref="IEngineActions"/>
@@ -362,7 +367,7 @@ namespace Fabx.Core.Engine
         /// <param name="snapshot">What was read about the process when the event arrived, used if it has exited since.</param>
         internal void Handle(SecurityEvent e, ProcessIdentity? who, ProcessSnapshot? snapshot)
         {
-            if (e.Pid == OwnPid) return;
+            if (e.Pid == OwnPid || !InScope(e.Pid)) return;
             if (e is DecoyOpened { Spec: null } opened && _decoys.TryGetValue(opened.Path, out var planted))
                 e = opened with { Spec = planted.Spec };
             // The real application already put its own files in the decoy's folder (one whose signer FABX
@@ -964,8 +969,33 @@ namespace Fabx.Core.Engine
         // Never FABX, explorer (the user opening a browser from the desktop) or another process that is never frozen;
         // and only the parent that is still the same process (its PID was not reused).
         private bool CanFreezeParent(ProcessIdentity parent) =>
-            parent.Pid != OwnPid && parent.Pid > 4 && !IsNeverFreeze(parent)
+            parent.Pid != OwnPid && parent.Pid > 4 && !IsNeverFreeze(parent) && InScope(parent.Pid)
             && ProcessIdentity.Peek(parent.Pid) is { } live && (live.StartTimeUtc - parent.StartTimeUtc).Duration() <= SameStartTolerance;
+
+        private bool InScope(int pid) => _options.OnlyDescendantsOf is not { } root || IsDescendantOf(pid, root);
+
+        /// <summary>
+        /// Whether <paramref name="root"/> started <paramref name="pid"/>, directly or through others (the root
+        /// itself does not count). Each link comes from the process watcher's tree or, for a start it has not
+        /// reported yet, from the live process; every ancestor must have started before its child (PIDs get reused).
+        /// </summary>
+        private bool IsDescendantOf(int pid, int root)
+        {
+            var current = pid;
+            DateTime? childStart = null;
+            for (var depth = 0; depth < 64 && current > 4; depth++)
+            {
+                int parent;
+                DateTime start;
+                if (Tree.TryGetParent(current, out var treeParent) && Tree.TryGetStart(current, out var treeStart)) (parent, start) = (treeParent, treeStart);
+                else if (ProcessIdentity.ParentOf(current) is { } live) (parent, start) = live;
+                else return false;
+                if (childStart is { } below && start > below + SameStartTolerance) return false;
+                if (parent == root) return ProcessIdentity.StartTimeOf(root) is { } rootStart && rootStart <= start + SameStartTolerance;
+                (current, childStart) = (parent, start);
+            }
+            return false;
+        }
 
         /// <summary>Paths of quarantined processes that are still the same process and still running.</summary>
         private List<string> RunningQuarantinedImages()

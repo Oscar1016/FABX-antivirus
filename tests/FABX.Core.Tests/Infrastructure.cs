@@ -9,6 +9,41 @@ using Fabx.Core.Config;
 
 namespace Fabx.Core.Tests
 {
+    /// <summary>Whether a process is frozen.</summary>
+    public static class Suspension
+    {
+        /// <summary>
+        /// Every thread has a suspend count. Its wait reason is not enough: a thread waiting inside the kernel
+        /// (a pipe write, an open held by an oplock) is already suspended but shows its old reason until it returns.
+        /// </summary>
+        public static bool IsFrozen(Process p)
+        {
+            p.Refresh();
+            var threads = p.Threads.Cast<ProcessThread>().Select(t => t.Id).ToList();
+            return threads.Count > 0 && threads.All(id => SuspendCount(id) > 0);
+        }
+
+        private static long SuspendCount(int threadId)
+        {
+            var handle = OpenThread(ThreadQueryLimitedInformation, false, threadId);
+            if (handle == IntPtr.Zero) return -1;
+            try { return NtQueryInformationThread(handle, ThreadSuspendCount, out var count, sizeof(uint), out _) == 0 ? count : -1; }
+            finally { CloseHandle(handle); }
+        }
+
+        private const int ThreadQueryLimitedInformation = 0x0800;
+        private const int ThreadSuspendCount = 35;
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenThread(int access, bool inherit, int threadId);
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+        private static extern int NtQueryInformationThread(IntPtr thread, int infoClass, out uint value, int length, out int returned);
+    }
+
     /// <summary>Starts FABX.TestHelper.exe, the program that plays "another process" in tests.</summary>
     public static class TestHelper
     {

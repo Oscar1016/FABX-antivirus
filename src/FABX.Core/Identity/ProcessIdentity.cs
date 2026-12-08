@@ -87,6 +87,20 @@ namespace Fabx.Core.Identity
         }
 
         /// <summary>
+        /// The PID of the process that started a running process (it may have exited since, and its PID been
+        /// reused), and when this one started; null if it does not exist, has exited or cannot be opened. Cheap.
+        /// </summary>
+        public static (int ParentPid, DateTime StartTimeUtc)? ParentOf(int pid)
+        {
+            using var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (handle.IsInvalid) return null;
+            if (!GetExitCodeProcess(handle, out var exitCode) || exitCode != STILL_ACTIVE) return null;
+            if (!GetProcessTimes(handle, out var creation, out _, out _, out _)) return null;
+            if (NtQueryInformationProcess(handle, 0, out var basic, Marshal.SizeOf<PROCESS_BASIC_INFORMATION>(), out _) != 0) return null;
+            return (basic.InheritedFromUniqueProcessId.ToInt32(), DateTime.FromFileTimeUtc(creation));
+        }
+
+        /// <summary>
         /// The command line a running process was started with (class 60 of NtQueryInformationProcess, which
         /// needs only limited query rights), or null if it cannot be read. Never throws.
         /// </summary>

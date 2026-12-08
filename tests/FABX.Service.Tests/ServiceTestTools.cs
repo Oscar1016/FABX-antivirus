@@ -92,16 +92,21 @@ namespace Fabx.Service.Tests
             return false;
         }
 
-        /// <summary>Every thread of a frozen process waits with reason "Suspended".</summary>
-        public static bool IsSuspended(Process p)
-        {
-            p.Refresh();
-            return p.Threads.Cast<ProcessThread>().All(t => t.ThreadState == System.Diagnostics.ThreadState.Wait && t.WaitReason == ThreadWaitReason.Suspended);
-        }
+        public static bool IsSuspended(Process p) => Suspension.IsFrozen(p);
 
         /// <summary>
-        /// The service also froze the helpers' console hosts (their children), and would freeze any unsigned program
-        /// run as administrator meanwhile: undo every freeze it recorded, so the test leaves nothing frozen.
+        /// Arguments for FABX in console mode in a test: its own firewall group, and only the programs this test host
+        /// starts (FABX watches the whole machine, and must not touch the user's own programs).
+        /// </summary>
+        public static string[] ConsoleArgs(string config, string state, string firewallGroup) => new[]
+        {
+            "--console", "--config", config, "--state", state, "--firewall-group", firewallGroup,
+            "--only-descendants-of", Process.GetCurrentProcess().Id.ToString(),
+        };
+
+        /// <summary>
+        /// The service also froze the helpers' console hosts (their children): undo every freeze it recorded, so the
+        /// test leaves nothing frozen.
         /// </summary>
         public static void ResumeEverythingFrozen(string stateDir)
         {

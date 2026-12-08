@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using Fabx.Core.Config;
 using Fabx.Core.Network;
+using Fabx.Core.State;
 using Fabx.Core.Tests;
 using Xunit;
 using static Fabx.Service.Tests.ServiceTestTools;
@@ -24,14 +25,15 @@ namespace Fabx.Service.Tests
             var state = TempFiles.NewDir("state");
             var group = NewFirewallGroup();
             Seed(state, adminRunFor: new[] { stealer }, internetFor: Array.Empty<string>());   // it runs elevated: allowed, but no internet
-            using var service = StartServiceExe("--console", "--config", config, "--state", state, "--firewall-group", group);
+            using var service = StartServiceExe(ConsoleArgs(config, state, group));
             var lines = ReadLines(service);
             Process? p = null;
             try
             {
                 var seen = new System.Collections.Generic.List<string>();
                 Assert.True(WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(30), seen), string.Join(" | ", seen));
-                Assert.True(File.Exists(decoy));   // FABX planted it
+                // FABX planted it (read from its inventory: this test host touching the decoy would be a decoy open)
+                Assert.Contains(new StateStore(state).Load().Inventory, i => string.Equals(i.Path, decoy, StringComparison.OrdinalIgnoreCase));
                 p = StartWithOutput(stealer, $"--config \"{config}\" --test-file \"{TempFiles.NewPath("vigilado.txt")}\" --wait-ms 2000", out var output);
                 Assert.True(SpinWait.SpinUntil(() => output.Any(l => l.StartsWith("Capa 1: abriendo")), 20000), string.Join(" | ", output));
                 Thread.Sleep(2500);

@@ -13,14 +13,15 @@ namespace Fabx.Service
         public static string DefaultConfigPath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "fabx.json");
 
         /// <param name="firewallGroup">The firewall group of the network quarantine: always "FABX" for the service; tests use their own.</param>
+        /// <param name="onlyDescendantsOf">Tests only: FABX acts on nothing but the programs this process starts.</param>
         public static FabxEngine Start(string configPath, string stateDirectory, string fileSession, string processSession,
-            string firewallGroup = WindowsFirewallQuarantine.DefaultGroup)
+            string firewallGroup = WindowsFirewallQuarantine.DefaultGroup, int? onlyDescendantsOf = null)
         {
             var network = new WindowsFirewallQuarantine(firewallGroup);
             var directory = ServiceDirectories.EnsureStateDirectory(stateDirectory);
             var loaded = ConfigLoader.Load(configPath);
             var engine = new FabxEngine(loaded.Config, new StateStore(directory), new DefaultEngineActions(new History(directory), network),
-                new EngineOptions(fileSession, processSession, UserProfiles.Enumerate(), loaded.Error));
+                new EngineOptions(fileSession, processSession, UserProfiles.Enumerate(), loaded.Error, onlyDescendantsOf));
             try { engine.Start(); }
             catch { engine.Dispose(); throw; }
             return engine;

@@ -21,7 +21,7 @@ namespace Fabx.Service.Tests
             var state = TempFiles.NewDir("state");
             var group = NewFirewallGroup();
             Seed(state, new[] { Fabx.Core.Tests.TestHelper.Path }, new[] { Fabx.Core.Tests.TestHelper.Path }, decoy);   // FABX created this decoy
-            using var service = StartServiceExe("--console", "--config", config, "--state", state, "--firewall-group", group);
+            using var service = StartServiceExe(ConsoleArgs(config, state, group));
             var lines = ReadLines(service);
             try
             {
@@ -57,6 +57,30 @@ namespace Fabx.Service.Tests
             var (code, output) = RunServiceExe("--console", "--firewall-group", "Core Networking");
             Assert.NotEqual(0, code);
             Assert.Contains("--firewall-group", output);
+        }
+
+        [Theory] // limiting FABX to one process's children is for tests only: it comes with a test firewall group
+        [InlineData(false, "1234")]
+        [InlineData(true, "x")]
+        [InlineData(true, "0")]
+        public void Console_mode_refuses_a_scope_outside_tests_or_without_a_process(bool testGroup, string pid)
+        {
+            var args = testGroup
+                ? new[] { "--console", "--firewall-group", NewFirewallGroup(), "--only-descendants-of", pid }
+                : new[] { "--console", "--only-descendants-of", pid };
+            var (code, output) = RunServiceExe(args);
+            Assert.Equal(1, code);
+            Assert.Contains("--only-descendants-of", output);
+        }
+
+        [Fact] // two console FABX take each other's ETW sessions and freeze each other's programs
+        public void Console_mode_refuses_to_start_while_another_console_fabx_runs()
+        {
+            using var other = new Mutex(true, Program.ConsoleMutexName, out var created);
+            Assert.True(created, "another console FABX is running");
+            var (code, output) = RunServiceExe("--console", "--firewall-group", NewFirewallGroup(), "--only-descendants-of", System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+            Assert.Equal(2, code);
+            Assert.Contains("otro FABX", output);
         }
     }
 }

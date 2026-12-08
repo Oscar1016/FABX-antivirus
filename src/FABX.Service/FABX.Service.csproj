@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.ServiceProcess" />
+    <InternalsVisibleTo Include="FABX.Service.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\FABX.Core\FABX.Core.csproj" />

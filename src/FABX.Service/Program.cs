@@ -16,10 +16,14 @@ namespace Fabx.Service
         private const string ConsoleFileSession = "FABX-Console-FileOpen";
         private const string ConsoleProcessSession = "FABX-Console-ProcessStart";
 
+        /// <summary>Held by the FABX running in console mode: a second one would take its ETW sessions.</summary>
+        internal const string ConsoleMutexName = @"Global\FABX-Console";
+
         /// <summary>
         /// No arguments: run as the Windows service. <c>--console [--config &lt;file&gt;] [--state &lt;folder&gt;]
-        /// [--firewall-group FABX-Test-…]</c>: run in this window (as administrator) until Enter or Ctrl+C; tests give
-        /// their own firewall group so they never touch FABX's rules. <c>--retire-decoys [--state &lt;folder&gt;]</c>:
+        /// [--firewall-group FABX-Test-… [--only-descendants-of &lt;pid&gt;]]</c>: run in this window (as administrator,
+        /// one at a time, never with the service running) until Enter or Ctrl+C; tests give their own firewall group so
+        /// they never touch FABX's rules, and their own process so FABX acts only on the programs the test starts. <c>--retire-decoys [--state &lt;folder&gt;]</c>:
         /// remove every decoy FABX created (as administrator, with the service stopped).
         /// </summary>
         private static int Main(string[] args)
@@ -43,8 +47,31 @@ namespace Fabx.Service
                 Console.Error.WriteLine($"--firewall-group solo admite {WindowsFirewallQuarantine.DefaultGroup} o un nombre que empiece por {WindowsFirewallQuarantine.TestGroupPrefix}");
                 return 1;
             }
+            int? scope = null;
+            if (ArgValue(args, "--only-descendants-of") is { } root)
+            {
+                // Tests only: their FABX must not touch the user's own programs.
+                if (!group.StartsWith(WindowsFirewallQuarantine.TestGroupPrefix, StringComparison.Ordinal) || !int.TryParse(root, out var pid) || pid <= 4)
+                {
+                    Console.Error.WriteLine($"--only-descendants-of es solo para pruebas: necesita el número de un proceso y --firewall-group {WindowsFirewallQuarantine.TestGroupPrefix}…");
+                    return 1;
+                }
+                scope = pid;
+            }
+            if (ServiceIsRunning())
+            {
+                Console.Error.WriteLine("Para el servicio FABX antes de usar el modo consola: cada uno vería los cebos del otro");
+                return 2;
+            }
+            using var single = TakeConsoleMutex();
+            if (single is null)
+            {
+                Console.Error.WriteLine("Ya hay otro FABX en modo consola: se quitarían las sesiones de vigilancia");
+                return 2;
+            }
+
             FabxEngine engine;
-            try { engine = EngineHost.Start(config, state, ConsoleFileSession, ConsoleProcessSession, group); }
+            try { engine = EngineHost.Start(config, state, ConsoleFileSession, ConsoleProcessSession, group, scope); }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 Console.Error.WriteLine($"FABX no pudo arrancar: {e.Message}");
@@ -94,6 +121,21 @@ namespace Fabx.Service
             Console.WriteLine($"Retirados: {report.Removed.Count}");
             foreach (var path in report.LeftAlone) Console.WriteLine($"Se deja (no es de FABX o cambió): {path}");
             return 0;
+        }
+
+        /// <summary>The console-mode mutex, owned; null if another FABX holds it (or made it with rights this one lacks).</summary>
+        private static Mutex? TakeConsoleMutex()
+        {
+            Mutex mutex;
+            try { mutex = new Mutex(false, ConsoleMutexName); }
+            catch (UnauthorizedAccessException) { return null; }
+            try
+            {
+                if (mutex.WaitOne(0)) return mutex;
+            }
+            catch (AbandonedMutexException) { return mutex; }   // the last one ended without letting go: it is ours now
+            mutex.Dispose();
+            return null;
         }
 
         /// <summary>Not installed counts as stopped.</summary>

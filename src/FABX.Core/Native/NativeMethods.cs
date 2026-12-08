@@ -115,8 +115,6 @@ namespace Fabx.Core.Native
         public const int ERROR_SHARING_VIOLATION = 32;
         public const int ERROR_NOT_SUPPORTED = 50;
         public const int ERROR_INVALID_PARAMETER = 87;
-        public const int ERROR_OPLOCK_NOT_GRANTED = 300;
-        public const int ERROR_CANNOT_BREAK_OPLOCK = 808;
         public const int ERROR_OPERATION_ABORTED = 995;
         public const uint FSCTL_REQUEST_OPLOCK = 0x00090240;
         public const int ERROR_IO_PENDING = 997;
@@ -156,7 +154,6 @@ namespace Fabx.Core.Native
         public const uint GENERIC_WRITE = 0x40000000;
         public const uint DELETE = 0x00010000;
         public const uint FILE_READ_ATTRIBUTES = 0x0080;
-        public const uint CREATE_NEW = 1;
         public const uint FILE_ATTRIBUTE_HIDDEN = 0x2;
         public const uint FILE_ATTRIBUTE_NORMAL = 0x80;
         public const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
@@ -171,9 +168,6 @@ namespace Fabx.Core.Native
             public long CreationTime, LastAccessTime, LastWriteTime;
             public uint VolumeSerialNumber, FileSizeHigh, FileSizeLow, NumberOfLinks, FileIndexHigh, FileIndexLow;
         }
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern bool CreateDirectory(string pathName, IntPtr securityAttributes);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetFileInformationByHandle(SafeFileHandle file, out BY_HANDLE_FILE_INFORMATION information);

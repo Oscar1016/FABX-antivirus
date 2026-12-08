@@ -135,7 +135,11 @@
     { "path": "{AppData}\\FileZilla\\recentservers.xml", "label": "servidores de FileZilla",
       "owners": [ { "signer": "Tim Kosse", "exeName": "filezilla.exe" } ] },
     { "path": "{AppData}\\FileZilla\\sitemanager.xml", "label": "servidores guardados de FileZilla",
-      "owners": [ { "signer": "Tim Kosse", "exeName": "filezilla.exe" } ] }
+      "owners": [ { "signer": "Tim Kosse", "exeName": "filezilla.exe" } ] },
+
+    { "path": "{LocalAppData}\\FABX-Prueba\\archivo-vigilado.txt", "label": "archivo de prueba del ladrón falso",
+      "owners": [ { "signer": "Microsoft Windows", "exeName": "notepad.exe" },
+                  { "signer": "Microsoft Corporation", "exeName": "notepad.exe" } ] }
   ],
 
   "logOnly": [

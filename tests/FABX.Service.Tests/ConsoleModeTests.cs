@@ -1,15 +1,11 @@
 using System;
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.IO;
-using System.Linq;
-using System.Text;
 using System.Threading;
 using Fabx.Core.Freezing;
-using Fabx.Core.Identity;
-using Fabx.Core.State;
+using Fabx.Core.Network;
 using Fabx.Core.Tests;
 using Xunit;
+using static Fabx.Service.Tests.ServiceTestTools;
 
 namespace Fabx.Service.Tests
 {
@@ -19,12 +15,13 @@ namespace Fabx.Service.Tests
         public void Console_mode_freezes_a_decoy_reader_and_stops_cleanly()
         {
             Elevation.RequireAdmin();
-            // An absolute decoy path without tokens: PathPattern returns it as it is, no profile needed.
+            // An absolute decoy path without tokens: PathPattern returns it as it is for every profile.
             var decoy = TempFiles.NewFile(@"José Núñez\wallet.dat");
             var config = WriteConfig(decoy);
             var state = TempFiles.NewDir("state");
-            SeedInventory(state, decoy);   // FABX created this decoy (Plan 3 records it like this)
-            using var service = StartServiceExe("--console", "--config", config, "--state", state);
+            var group = NewFirewallGroup();
+            Seed(state, new[] { Fabx.Core.Tests.TestHelper.Path }, new[] { Fabx.Core.Tests.TestHelper.Path }, decoy);   // FABX created this decoy
+            using var service = StartServiceExe("--console", "--config", config, "--state", state, "--firewall-group", group);
             var lines = ReadLines(service);
             try
             {
@@ -50,79 +47,16 @@ namespace Fabx.Service.Tests
             {
                 if (!service.HasExited) service.Kill();
                 ResumeEverythingFrozen(state);
+                new WindowsFirewallQuarantine(group).RemoveAll();
             }
         }
 
-        // The service also froze the helper's console host (its child), and would freeze any unsigned program
-        // run as administrator meanwhile: undo every freeze it recorded, so the test leaves nothing frozen.
-        private static void ResumeEverythingFrozen(string stateDir)
+        [Fact] // only a test group may replace FABX's: another group's rules are never touched
+        public void Console_mode_refuses_a_firewall_group_that_is_not_fabx()
         {
-            foreach (var pending in new StateStore(stateDir).Load().Pending)
-                if (ProcessIdentity.StartTimeOf(pending.Pid) is { } start && (start - pending.StartTimeUtc).Duration() < TimeSpan.FromSeconds(1))
-                    ProcessFreezer.Resume(pending.Pid);
-        }
-
-        private static string WriteConfig(string decoy)
-        {
-            var json = "{\"decoys\":[{\"path\":\"" + decoy.Replace("\\", "\\\\") + "\",\"label\":\"cartera de prueba\"}],\"learningDays\":0}";
-            var path = TempFiles.NewPath("fabx.json");
-            File.WriteAllText(path, json, new UTF8Encoding(false));
-            return path;
-        }
-
-        private static void SeedInventory(string stateDir, string decoy)
-        {
-            var store = new StateStore(stateDir);
-            var s = store.Load();
-            s.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
-            // The test runs as administrator, so the unsigned helper starts elevated: approve that, or it is
-            // frozen at start (by the "unsigned program run as administrator" rule) before it opens the decoy.
-            s.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = ProcessIdentity.Sha256Of(Fabx.Core.Tests.TestHelper.Path), CreatedUtc = DateTime.UtcNow });
-            s.FreezingEnabled = true;   // the user turned freezing on after learning (spec 5.5)
-            store.Save(s);
-        }
-
-        private static Process StartServiceExe(params string[] args)
-        {
-            var exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FABX.Service.exe");
-            var psi = new ProcessStartInfo(exe, string.Join(" ", args.Select(a => "\"" + a + "\"")))
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            return Process.Start(psi)!;
-        }
-
-        private static BlockingCollection<string> ReadLines(Process p)
-        {
-            var lines = new BlockingCollection<string>();
-            p.OutputDataReceived += (_, e) => { if (e.Data is not null) lines.Add(e.Data); };
-            p.ErrorDataReceived += (_, e) => { if (e.Data is not null) lines.Add("ERR: " + e.Data); };
-            p.BeginOutputReadLine();
-            p.BeginErrorReadLine();
-            return lines;
-        }
-
-        private static bool WaitForLine(BlockingCollection<string> lines, string expected, TimeSpan timeout, System.Collections.Generic.List<string> seen)
-        {
-            var deadline = DateTime.UtcNow + timeout;
-            while (DateTime.UtcNow < deadline)
-            {
-                if (!lines.TryTake(out var line, 100)) continue;
-                seen.Add(line);
-                if (line.Contains(expected)) return true;
-            }
-            return false;
-        }
-
-        // Every thread of a frozen process waits with reason "Suspended".
-        private static bool IsSuspended(Process p)
-        {
-            p.Refresh();
-            return p.Threads.Cast<ProcessThread>().All(t => t.ThreadState == System.Diagnostics.ThreadState.Wait && t.WaitReason == ThreadWaitReason.Suspended);
+            var (code, output) = RunServiceExe("--console", "--firewall-group", "Core Networking");
+            Assert.NotEqual(0, code);
+            Assert.Contains("--firewall-group", output);
         }
     }
 }

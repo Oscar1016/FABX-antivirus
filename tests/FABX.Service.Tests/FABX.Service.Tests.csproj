@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\src\FABX.Service\FABX.Service.csproj" />
     <ProjectReference Include="..\..\src\FABX.Core\FABX.Core.csproj" />
     <ProjectReference Include="..\FABX.TestHelper\FABX.TestHelper.csproj" />
+    <ProjectReference Include="..\..\src\FABX.FakeStealer\FABX.FakeStealer.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />

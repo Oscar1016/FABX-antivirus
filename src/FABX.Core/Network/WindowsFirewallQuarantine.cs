@@ -17,6 +17,7 @@ namespace Fabx.Core.Network
     public sealed class WindowsFirewallQuarantine : INetworkQuarantine
     {
         public const string DefaultGroup = "FABX";
+        public const string TestGroupPrefix = "FABX-Test-";
 
         private const int DirectionOut = 2;
         private const int ActionBlock = 0;
@@ -27,7 +28,16 @@ namespace Fabx.Core.Network
         private readonly string _group;
         private readonly object _gate = new();
 
-        public WindowsFirewallQuarantine(string group = DefaultGroup) => _group = group;
+        /// <param name="group">"FABX", or "FABX-Test-…" for tests: any other group would mean touching rules that are not FABX's.</param>
+        public WindowsFirewallQuarantine(string group = DefaultGroup)
+        {
+            if (!IsOwnGroup(group)) throw new ArgumentException($"El grupo de reglas debe ser {DefaultGroup} o empezar por {TestGroupPrefix}", nameof(group));
+            _group = group;
+        }
+
+        public static bool IsOwnGroup(string? group) =>
+            string.Equals(group, DefaultGroup, StringComparison.Ordinal)
+            || (group is not null && group.Length > TestGroupPrefix.Length && group.StartsWith(TestGroupPrefix, StringComparison.Ordinal));
 
         public bool IsEnforcing()
         {

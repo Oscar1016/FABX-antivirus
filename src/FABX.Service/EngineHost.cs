@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using Fabx.Core.Config;
 using Fabx.Core.Engine;
+using Fabx.Core.Network;
 using Fabx.Core.State;
 
 namespace Fabx.Service
@@ -11,11 +12,14 @@ namespace Fabx.Service
     {
         public static string DefaultConfigPath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "fabx.json");
 
-        public static FabxEngine Start(string configPath, string stateDirectory, string fileSession, string processSession)
+        /// <param name="firewallGroup">The firewall group of the network quarantine: always "FABX" for the service; tests use their own.</param>
+        public static FabxEngine Start(string configPath, string stateDirectory, string fileSession, string processSession,
+            string firewallGroup = WindowsFirewallQuarantine.DefaultGroup)
         {
+            var network = new WindowsFirewallQuarantine(firewallGroup);
             var directory = ServiceDirectories.EnsureStateDirectory(stateDirectory);
             var loaded = ConfigLoader.Load(configPath);
-            var engine = new FabxEngine(loaded.Config, new StateStore(directory), new DefaultEngineActions(new History(directory)),
+            var engine = new FabxEngine(loaded.Config, new StateStore(directory), new DefaultEngineActions(new History(directory), network),
                 new EngineOptions(fileSession, processSession, UserProfiles.Enumerate(), loaded.Error));
             try { engine.Start(); }
             catch { engine.Dispose(); throw; }

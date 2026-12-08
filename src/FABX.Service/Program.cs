@@ -5,6 +5,7 @@ using System.ServiceProcess;
 using System.Threading;
 using Fabx.Core.Decoys;
 using Fabx.Core.Engine;
+using Fabx.Core.Network;
 using Fabx.Core.State;
 
 namespace Fabx.Service
@@ -16,8 +17,9 @@ namespace Fabx.Service
         private const string ConsoleProcessSession = "FABX-Console-ProcessStart";
 
         /// <summary>
-        /// No arguments: run as the Windows service. <c>--console [--config &lt;file&gt;] [--state &lt;folder&gt;]</c>:
-        /// run in this window (as administrator) until Enter or Ctrl+C. <c>--retire-decoys [--state &lt;folder&gt;]</c>:
+        /// No arguments: run as the Windows service. <c>--console [--config &lt;file&gt;] [--state &lt;folder&gt;]
+        /// [--firewall-group FABX-Test-…]</c>: run in this window (as administrator) until Enter or Ctrl+C; tests give
+        /// their own firewall group so they never touch FABX's rules. <c>--retire-decoys [--state &lt;folder&gt;]</c>:
         /// remove every decoy FABX created (as administrator, with the service stopped).
         /// </summary>
         private static int Main(string[] args)
@@ -35,8 +37,14 @@ namespace Fabx.Service
         {
             var config = ArgValue(args, "--config") ?? EngineHost.DefaultConfigPath;
             var state = ArgValue(args, "--state") ?? ServiceDirectories.DefaultStateDirectory;
+            var group = ArgValue(args, "--firewall-group") ?? WindowsFirewallQuarantine.DefaultGroup;
+            if (!WindowsFirewallQuarantine.IsOwnGroup(group))
+            {
+                Console.Error.WriteLine($"--firewall-group solo admite {WindowsFirewallQuarantine.DefaultGroup} o un nombre que empiece por {WindowsFirewallQuarantine.TestGroupPrefix}");
+                return 1;
+            }
             FabxEngine engine;
-            try { engine = EngineHost.Start(config, state, ConsoleFileSession, ConsoleProcessSession); }
+            try { engine = EngineHost.Start(config, state, ConsoleFileSession, ConsoleProcessSession, group); }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 Console.Error.WriteLine($"FABX no pudo arrancar: {e.Message}");

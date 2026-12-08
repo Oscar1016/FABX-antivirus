@@ -76,6 +76,14 @@ namespace Fabx.Service.Tests
             Assert.All(report.Created, path => Assert.StartsWith(profile.ProfileDir, path, StringComparison.OrdinalIgnoreCase));
         }
 
+        [Fact] // the fake stealer reads this file to show layer 2; Notepad may open it
+        public void Fake_stealer_test_file_is_guarded()
+        {
+            var cfg = ConfigLoader.Load(ShippedConfigPath()).Config;
+            var spec = Assert.Single(cfg.GuardedFiles, g => g.Path == @"{LocalAppData}\FABX-Prueba\archivo-vigilado.txt");
+            Assert.All(spec.Owners, o => Assert.Equal("notepad.exe", o.ExeName, StringComparer.OrdinalIgnoreCase));
+        }
+
         [Fact]
         public void Guarded_browsers_are_in_the_browser_list()
         {

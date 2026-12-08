@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Fabx.FakeStealer</RootNamespace>
+    <AssemblyTitle>FABX fake stealer (harmless program to check that FABX protects this PC)</AssemblyTitle>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FABX.Core\FABX.Core.csproj" />
+  </ItemGroup>
+</Project>

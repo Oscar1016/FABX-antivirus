@@ -109,6 +109,18 @@ namespace Fabx.Core.Tests
             Assert.Equal(0, fw.RemoveOrphans());
         }
 
+        [Theory] // FABX only ever touches its own group's rules
+        [InlineData("FABX", true)]
+        [InlineData("FABX-Test-0123", true)]
+        [InlineData("Core Networking", false)]
+        [InlineData("FABX2", false)]
+        [InlineData("", false)]
+        public void Only_fabx_groups_are_accepted(string group, bool accepted)
+        {
+            Assert.Equal(accepted, WindowsFirewallQuarantine.IsOwnGroup(group));
+            if (!accepted) Assert.Throws<ArgumentException>(() => new WindowsFirewallQuarantine(group));
+        }
+
         [Fact]
         public void Cutting_a_process_without_connections_cuts_nothing() =>
             Assert.Equal(0, TcpConnections.CutIPv4(int.MaxValue - 1));

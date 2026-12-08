@@ -73,8 +73,26 @@ namespace Fabx.Core.Tests
             {
                 Assert.True(fw.Block(exe, "AA"));
                 File.Delete(exe);
-                Assert.Equal(1, fw.RemoveOrphans());
+                Assert.Equal(0, fw.RemoveOrphans());   // missing once could be a moment (an update)
+                Assert.Equal(1, fw.RemoveOrphans());   // missing twice in a row: gone
                 Assert.Empty(fw.BlockedPaths());
+            }
+            finally { fw.RemoveAll(); }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")] // review I3
+        public void Rules_of_programs_still_running_are_kept_without_their_file()
+        {
+            Elevation.RequireAdmin();
+            var fw = new WindowsFirewallQuarantine(NewGroup());
+            var exe = CopyHelper();
+            try
+            {
+                Assert.True(fw.Block(exe, "AA"));
+                File.Delete(exe);
+                Assert.Equal(0, fw.RemoveOrphans(path => string.Equals(path, exe, StringComparison.OrdinalIgnoreCase)));
+                Assert.Equal(0, fw.RemoveOrphans(path => string.Equals(path, exe, StringComparison.OrdinalIgnoreCase)));
+                Assert.Equal(new[] { exe }, fw.BlockedPaths());
             }
             finally { fw.RemoveAll(); }
         }

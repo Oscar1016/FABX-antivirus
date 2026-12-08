@@ -40,8 +40,9 @@ namespace Fabx.Core.Engine
         /// <summary>Every decision except Ignore, and FABX's own problems.</summary>
         void Alert(EngineAlert alert);
 
-        /// <summary>The actions' part of the periodic self-check (orphan firewall rules).</summary>
-        void SelfCheck();
+        /// <summary>The actions' part of the periodic self-check (orphan firewall rules, firewall state).</summary>
+        /// <param name="runningQuarantined">Image paths of quarantined programs still running: their rules stay.</param>
+        void SelfCheck(IReadOnlyCollection<string> runningQuarantined);
     }
 
     /// <summary>Freezes with <see cref="ProcessFreezer"/>, quarantines with the firewall, and writes everything to the history.</summary>
@@ -82,10 +83,11 @@ namespace Fabx.Core.Engine
             return result;
         }
 
-        public void SelfCheck()
+        public void SelfCheck(IReadOnlyCollection<string> runningQuarantined)
         {
             if (_network is null) return;
-            var removed = _network.RemoveOrphans();
+            var inUse = new HashSet<string>(runningQuarantined, StringComparer.OrdinalIgnoreCase);
+            var removed = _network.RemoveOrphans(inUse.Contains);
             if (removed > 0)
                 Alert(new EngineAlert(Verdict.LogOnly, $"quitadas {removed} reglas del firewall de programas que ya no existen", null, null, DateTime.UtcNow));
             ReportEnforcementChange();

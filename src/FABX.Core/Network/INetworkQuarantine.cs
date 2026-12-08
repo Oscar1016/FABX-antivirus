@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Fabx.Core.Network
@@ -18,8 +19,13 @@ namespace Fabx.Core.Network
 
         IReadOnlyList<string> BlockedPaths();
 
-        /// <summary>Removes the rules of programs that no longer exist; returns how many.</summary>
-        int RemoveOrphans();
+        /// <summary>
+        /// Removes the rules of programs that no longer exist: missing at this call and at the one before (an
+        /// update replaces a file for a moment), and not still running (a program can rename or delete its own
+        /// exe to lose its rule). Returns how many.
+        /// </summary>
+        /// <param name="stillInUse">True for a path that a quarantined program still running was started from.</param>
+        int RemoveOrphans(Func<string, bool>? stillInUse = null);
 
         /// <summary>Removes every rule of the group (uninstall, tests); returns how many.</summary>
         int RemoveAll();

@@ -27,6 +27,7 @@ namespace Fabx.Core.Network
 
         private readonly string _group;
         private readonly object _gate = new();
+        private HashSet<string> _missingBefore = new(StringComparer.OrdinalIgnoreCase);
 
         /// <param name="group">"FABX", or "FABX-Test-…" for tests: any other group would mean touching rules that are not FABX's.</param>
         public WindowsFirewallQuarantine(string group = DefaultGroup)
@@ -97,11 +98,23 @@ namespace Fabx.Core.Network
             }
         }
 
-        public int RemoveOrphans()
+        public int RemoveOrphans(Func<string, bool>? stillInUse = null)
         {
             lock (_gate)
             {
-                try { return Remove(r => !File.Exists(Expand((string)r.ApplicationName))); }
+                try
+                {
+                    var missingNow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var removed = Remove(r =>
+                    {
+                        var path = Expand((string)r.ApplicationName);
+                        if (File.Exists(path) || stillInUse?.Invoke(path) == true) return false;
+                        missingNow.Add(path);
+                        return _missingBefore.Contains(path);
+                    });
+                    _missingBefore = missingNow;
+                    return removed;
+                }
                 catch (Exception e) when (IsComProblem(e)) { return 0; }
             }
         }

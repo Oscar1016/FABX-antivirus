@@ -48,9 +48,18 @@ namespace Fabx.Core.Tests
         {
             var net = new FakeNetwork { Orphans = 2 };
             var dir = TempFiles.NewDir("h");
-            new DefaultEngineActions(new History(dir), net).SelfCheck();
+            new DefaultEngineActions(new History(dir), net).SelfCheck(Array.Empty<string>());
             Assert.Equal(1, net.OrphanCalls);
             Assert.Contains("2", string.Join("\n", new History(dir).ReadLast(10)));
+        }
+
+        [Fact] // review I3: renaming or deleting its own exe must not give a running program its internet back
+        public void Self_check_keeps_the_rules_of_quarantined_programs_still_running()
+        {
+            var net = new FakeNetwork();
+            new DefaultEngineActions(new History(TempFiles.NewDir("h")), net).SelfCheck(new[] { @"C:\Users\ana\Downloads\x.exe" });
+            Assert.True(net.LastInUse!(@"C:\Users\ana\Downloads\X.EXE"));
+            Assert.False(net.LastInUse!(@"C:\Users\ana\Downloads\other.exe"));
         }
 
         [Fact] // review I2: a firewall turned off later is not silent
@@ -60,12 +69,12 @@ namespace Fabx.Core.Tests
             net.Blocked.Add(@"C:\Users\ana\Downloads\x.exe");
             var dir = TempFiles.NewDir("h");
             var actions = new DefaultEngineActions(new History(dir), net);
-            actions.SelfCheck();
-            actions.SelfCheck();   // told once, not every few minutes
+            actions.SelfCheck(Array.Empty<string>());
+            actions.SelfCheck(Array.Empty<string>());   // told once, not every few minutes
             var lines = new History(dir).ReadLast(10);
             Assert.Single(lines, l => l.Contains("apagado"));
             net.Enforcing = true;
-            actions.SelfCheck();
+            actions.SelfCheck(Array.Empty<string>());
             Assert.Contains(new History(dir).ReadLast(10), l => l.Contains("vuelve a aplicar"));
         }
 
@@ -74,7 +83,7 @@ namespace Fabx.Core.Tests
         {
             var net = new FakeNetwork { Enforcing = false };
             var dir = TempFiles.NewDir("h");
-            new DefaultEngineActions(new History(dir), net).SelfCheck();
+            new DefaultEngineActions(new History(dir), net).SelfCheck(Array.Empty<string>());
             Assert.Empty(new History(dir).ReadLast(10));
         }
 
@@ -95,7 +104,8 @@ namespace Fabx.Core.Tests
         public bool Block(string imagePath, string sha256) { lock (Blocked) Blocked.Add(imagePath); return BlockResult; }
         public bool Unblock(string imagePath) { lock (Blocked) return Blocked.Remove(imagePath); }
         public IReadOnlyList<string> BlockedPaths() { lock (Blocked) return Blocked.ToArray(); }
-        public int RemoveOrphans() { OrphanCalls++; return Orphans; }
+        public Func<string, bool>? LastInUse { get; private set; }
+        public int RemoveOrphans(Func<string, bool>? stillInUse = null) { OrphanCalls++; LastInUse = stillInUse; return Orphans; }
         public int RemoveAll() { lock (Blocked) { var n = Blocked.Count; Blocked.Clear(); return n; } }
     }
 }

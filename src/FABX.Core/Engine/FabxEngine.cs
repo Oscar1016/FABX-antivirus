@@ -54,6 +54,8 @@ namespace Fabx.Core.Engine
         private readonly Dictionary<(int Pid, DateTime Start), int> _acted = new();
         private readonly Dictionary<(int Pid, DateTime Start), ProcessIdentity> _identities = new();
         private readonly HashSet<(int Pid, DateTime Start)> _quarantined = new();
+        // The path each quarantined process was started from: its rule stays while it runs, even if the file goes.
+        private readonly Dictionary<(int Pid, DateTime Start), string> _quarantinedImages = new();
         private readonly HashSet<(int Pid, DateTime Start)> _frozen = new();
         private readonly BlockingCollection<QueuedEvent> _fileQueue = new();
         private readonly BlockingCollection<QueuedEvent> _processQueue = new();
@@ -263,7 +265,7 @@ namespace Fabx.Core.Engine
                     UpdateRealGuards();
                 }
 
-                try { _actions.SelfCheck(); }
+                try { _actions.SelfCheck(RunningQuarantinedImages()); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
                 lock (_gate) Save();
             }
@@ -793,6 +795,7 @@ namespace Fabx.Core.Engine
                 foreach (var key in _identities.Keys.Where(k => k.Pid == pid).ToList()) _identities.Remove(key);
                 foreach (var key in _acted.Keys.Where(k => k.Pid == pid).ToList()) _acted.Remove(key);
                 _quarantined.RemoveWhere(k => k.Pid == pid);
+                foreach (var key in _quarantinedImages.Keys.Where(k => k.Pid == pid).ToList()) _quarantinedImages.Remove(key);
                 _frozen.RemoveWhere(k => k.Pid == pid);
             }
         }
@@ -908,10 +911,20 @@ namespace Fabx.Core.Engine
             parent.Pid != OwnPid && parent.Pid > 4 && !IsNeverFreeze(parent)
             && ProcessIdentity.Peek(parent.Pid) is { } live && (live.StartTimeUtc - parent.StartTimeUtc).Duration() <= SameStartTolerance;
 
+        /// <summary>Paths of quarantined processes that are still the same process and still running.</summary>
+        private List<string> RunningQuarantinedImages()
+        {
+            lock (_gate)
+                return _quarantinedImages
+                    .Where(q => ProcessIdentity.Peek(q.Key.Pid) is { } live && (live.StartTimeUtc - q.Key.Start).Duration() <= SameStartTolerance)
+                    .Select(q => q.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         /// <summary>Records the quarantine (in memory and, by hash, in the state). False if it already was.</summary>
         private bool MarkQuarantined(ProcessIdentity who)
         {
             if (!_quarantined.Add((who.Pid, who.StartTimeUtc))) return false;
+            if (who.ImagePath.Length > 0) _quarantinedImages[(who.Pid, who.StartTimeUtc)] = who.ImagePath;
             if (who.Sha256.Length > 0 && !_state.QuarantinedNetwork.Contains(who.Sha256, StringComparer.OrdinalIgnoreCase))
             {
                 _state.QuarantinedNetwork.Add(who.Sha256);

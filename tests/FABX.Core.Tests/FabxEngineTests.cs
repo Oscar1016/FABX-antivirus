@@ -581,6 +581,20 @@ namespace Fabx.Core.Tests
             Assert.Equal(1, fake.SelfChecks);
         }
 
+        [Fact] // review I3: the rules of quarantined programs that still run are kept
+        public void Self_check_tells_the_actions_which_quarantined_programs_still_run()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe"));
+                engine.SelfCheck();
+                Assert.Equal(new[] { @"C:\Users\ana\Downloads\x.exe" }, fake.LastRunningQuarantined);
+            }
+            finally { p.Kill(); }
+        }
+
         // ---- helpers -----------------------------------------------------------------------
 
         /// <summary>The live test helper, presented with another path and a valid signature.</summary>
@@ -642,7 +656,12 @@ namespace Fabx.Core.Tests
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) { lock (Frozen) { Quarantined.Add(who); Calls.Add("quarantine " + who.Pid); } return QuarantineResult; }
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); }
         public int SelfChecks;
-        public void SelfCheck() => Interlocked.Increment(ref SelfChecks);
+        public IReadOnlyCollection<string> LastRunningQuarantined { get; private set; } = Array.Empty<string>();
+        public void SelfCheck(IReadOnlyCollection<string> runningQuarantined)
+        {
+            LastRunningQuarantined = runningQuarantined;
+            Interlocked.Increment(ref SelfChecks);
+        }
     }
 
     /// <summary>
@@ -673,7 +692,7 @@ namespace Fabx.Core.Tests
         public bool Resume(int pid) => _inner.Resume(pid);
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }
-        public void SelfCheck() => _inner.SelfCheck();
+        public void SelfCheck(IReadOnlyCollection<string> runningQuarantined) => _inner.SelfCheck(runningQuarantined);
     }
 
     public class FabxEngineIntegrationTests

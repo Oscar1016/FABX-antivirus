@@ -118,7 +118,9 @@ namespace Fabx.Core.Decoys
             else baseDir = folder;
             if (!Directory.Exists(baseDir)) { reason = NoFolder; return false; }
 
-            return Create(spec, file, baseDir, state, nowUtc, out reason);
+            var created = Create(spec, file, baseDir, state, nowUtc, out reason);
+            if (created) RememberVerified(file, Find(state, file, CreatedKind.File)!.Sha256);
+            return created;
         }
 
         private static bool Create(DecoySpec spec, string file, string baseDir, FabxState state, DateTime nowUtc, out string reason)
@@ -378,18 +380,47 @@ namespace Fabx.Core.Decoys
 
         /// <summary>
         /// The file is one FABX created and nobody changed: listed in the inventory with the same hash.
-        /// A file bigger than any decoy is not hashed at all (it cannot be one, and hashing it would take long).
+        /// <list type="bullet">
+        /// <item>A file bigger than any decoy is not hashed at all (it cannot be one, and hashing it would take long).</item>
+        /// <item>A file whose size and write time are those FABX saw when it last hashed it is not opened again.
+        /// Opening a decoy would break FABX's own oplock on it and wait the whole hold time for nothing;
+        /// reading its attributes does not. Changing the contents needs an open for data, which the oplock
+        /// reports as a decoy reader anyway.</item>
+        /// </list>
         /// </summary>
         internal static bool IsIntactDecoy(FabxState state, string path)
         {
             var mine = Find(state, path, CreatedKind.File);
             if (mine is null || mine.Sha256.Length == 0) return false;
+            long length;
+            DateTime lastWriteUtc;
             try
             {
-                if (!File.Exists(path) || new FileInfo(path).Length > DecoyContent.MaxSize) return false;
+                var info = new FileInfo(path);
+                if (!info.Exists || info.Length > DecoyContent.MaxSize) return false;
+                length = info.Length;
+                lastWriteUtc = info.LastWriteTimeUtc;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
-            return string.Equals(mine.Sha256, ProcessIdentity.Sha256Of(path), StringComparison.OrdinalIgnoreCase);
+            if (Verified.TryGetValue(path, out var seen) && seen.Length == length && seen.LastWriteUtc == lastWriteUtc)
+                return string.Equals(mine.Sha256, seen.Sha256, StringComparison.OrdinalIgnoreCase);
+            var sha = ProcessIdentity.Sha256Of(path);
+            if (sha.Length > 0) Verified[path] = (length, lastWriteUtc, sha);
+            return string.Equals(mine.Sha256, sha, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // What FABX saw when it last hashed (or wrote) each decoy: size, write time, hash.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, DateTime LastWriteUtc, string Sha256)> Verified =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        private static void RememberVerified(string path, string sha256)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                if (info.Exists) Verified[path] = (info.Length, info.LastWriteTimeUtc, sha256);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
         }
 
         internal static bool IsSameOrUnderFolder(string path, string folder) => IsSameOrUnder(path, folder);

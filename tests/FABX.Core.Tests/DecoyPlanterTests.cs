@@ -27,6 +27,44 @@ namespace Fabx.Core.Tests
             Assert.All(state.Inventory, i => Assert.Equal(Now, i.CreatedUtc));
         }
 
+        [Fact] // review C1: FABX's own oplock on a decoy must not make the self-check wait on itself
+        public void Checking_a_decoy_held_by_fabx_never_breaks_fabx_own_oplock()
+        {
+            var p = Profile("ana");
+            var state = new FabxState();
+            var cfg = TestDecoys.Config(Exodus);
+            var decoy = DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Created.Single();
+            var breaks = 0;
+            using var guard = new Fabx.Core.Oplocks.OplockGuard(decoy, TimeSpan.FromMilliseconds(1500), async (_, cancel) =>
+            {
+                System.Threading.Interlocked.Increment(ref breaks);
+                try { await System.Threading.Tasks.Task.Delay(1400, cancel); } catch (OperationCanceledException) { }
+            });
+            guard.Arm();
+            Assert.True(System.Threading.SpinWait.SpinUntil(() => guard.IsArmed, 3000));
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Assert.Empty(DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Skipped);
+            var (decoys, _) = Fabx.Core.Engine.FabxEngine.ResolveDecoys(cfg, new[] { p }, state);
+            sw.Stop();
+            Assert.Equal(new[] { decoy }, decoys.Keys);
+            Assert.Equal(0, breaks);
+            Assert.True(sw.ElapsedMilliseconds < 500, $"{sw.ElapsedMilliseconds} ms");
+        }
+
+        [Fact] // a decoy changed since FABX checked it is hashed again (and is then no longer FABX's)
+        public void A_decoy_changed_later_is_noticed()
+        {
+            var p = Profile("ana");
+            var state = new FabxState();
+            var cfg = TestDecoys.Config(Exodus);
+            var decoy = DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Created.Single();
+            Assert.True(DecoyPlanter.IsIntactDecoy(state, decoy));
+            File.AppendAllText(decoy, "x");
+            File.SetLastWriteTimeUtc(decoy, DateTime.UtcNow.AddMinutes(1));
+            Assert.False(DecoyPlanter.IsIntactDecoy(state, decoy));
+        }
+
         [Fact]
         public void Planting_twice_creates_nothing_new()
         {

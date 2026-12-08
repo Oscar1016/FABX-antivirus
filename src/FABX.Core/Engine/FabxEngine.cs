@@ -33,7 +33,7 @@ namespace Fabx.Core.Engine
     /// <item>Guarded-file and process events go through two queues, guarded files first. Their process is
     /// snapshotted when the event arrives, so a reader that exits at once is still identified.</item>
     /// </list>
-    /// No file is hashed while <c>_gate</c> is held.
+    /// No program image is hashed while <c>_gate</c> is held; a decoy (1 MiB at most) only when it changed since FABX last saw it.
     /// </summary>
     public sealed class FabxEngine : IDisposable
     {

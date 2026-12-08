@@ -20,7 +20,7 @@ namespace Fabx.Core.Engine
         private const int KeptFiles = 3;
         private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-        private static readonly DataContractJsonSerializer Serializer = new DataContractJsonSerializer(typeof(Line),
+        private static readonly DataContractJsonSerializer Serializer = new DataContractJsonSerializer(typeof(HistoryEntry),
             new DataContractJsonSerializerSettings { DateTimeFormat = new DateTimeFormat("o") { DateTimeStyles = DateTimeStyles.RoundtripKind } });
 
         private readonly string _directory;
@@ -61,6 +61,35 @@ namespace Fabx.Core.Engine
             }
         }
 
+        /// <summary>
+        /// The last <paramref name="n"/> entries that can be read, oldest first (reaching into older files if needed).
+        /// A line that is not a history entry (cut by a crash, edited by hand) is skipped and does not count.
+        /// </summary>
+        public IReadOnlyList<HistoryEntry> ReadLastEntries(int n)
+        {
+            lock (_gate)
+            {
+                var entries = new List<HistoryEntry>();
+                for (var i = 0; i < KeptFiles && entries.Count < n; i++)
+                {
+                    var parsed = ReadLines(FilePath(i)).Select(ParseEntry).Where(e => e is not null).Select(e => e!).ToList();
+                    entries.InsertRange(0, parsed);
+                }
+                return entries.Skip(Math.Max(0, entries.Count - n)).ToList();
+            }
+        }
+
+        private static HistoryEntry? ParseEntry(string line)
+        {
+            try
+            {
+                using var stream = new MemoryStream(Utf8.GetBytes(line));
+                var entry = Serializer.ReadObject(stream) as HistoryEntry;
+                return entry is null || entry.TimeUtc == default || string.IsNullOrEmpty(entry.Verdict) ? null : entry;
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+        }
+
         private void Rotate()
         {
             var oldest = FilePath(KeptFiles - 1);
@@ -79,7 +108,7 @@ namespace Fabx.Core.Engine
 
         private static string ToJson(EngineAlert a)
         {
-            var line = new Line
+            var line = new HistoryEntry
             {
                 TimeUtc = a.TimeUtc,
                 Verdict = a.Verdict.ToString(),
@@ -95,19 +124,20 @@ namespace Fabx.Core.Engine
             Serializer.WriteObject(stream, line);
             return Utf8.GetString(stream.ToArray());
         }
+    }
 
-        [DataContract]
-        private sealed class Line
-        {
-            [DataMember(Name = "timeUtc", Order = 0)] public DateTime TimeUtc { get; set; }
-            [DataMember(Name = "verdict", Order = 1)] public string Verdict { get; set; } = "";
-            [DataMember(Name = "reason", Order = 2)] public string Reason { get; set; } = "";
-            [DataMember(Name = "pid", Order = 3, EmitDefaultValue = false)] public int? Pid { get; set; }
-            [DataMember(Name = "imagePath", Order = 4, EmitDefaultValue = false)] public string? ImagePath { get; set; }
-            [DataMember(Name = "sha256", Order = 5, EmitDefaultValue = false)] public string? Sha256 { get; set; }
-            [DataMember(Name = "signature", Order = 6, EmitDefaultValue = false)] public string? Signature { get; set; }
-            [DataMember(Name = "signer", Order = 7, EmitDefaultValue = false)] public string? Signer { get; set; }
-            [DataMember(Name = "resource", Order = 8, EmitDefaultValue = false)] public string? Resource { get; set; }
-        }
+    /// <summary>One line of the history, as written by <see cref="History.Append"/>.</summary>
+    [DataContract]
+    public sealed class HistoryEntry
+    {
+        [DataMember(Name = "timeUtc", Order = 0)] public DateTime TimeUtc { get; set; }
+        [DataMember(Name = "verdict", Order = 1)] public string Verdict { get; set; } = "";
+        [DataMember(Name = "reason", Order = 2)] public string Reason { get; set; } = "";
+        [DataMember(Name = "pid", Order = 3, EmitDefaultValue = false)] public int? Pid { get; set; }
+        [DataMember(Name = "imagePath", Order = 4, EmitDefaultValue = false)] public string? ImagePath { get; set; }
+        [DataMember(Name = "sha256", Order = 5, EmitDefaultValue = false)] public string? Sha256 { get; set; }
+        [DataMember(Name = "signature", Order = 6, EmitDefaultValue = false)] public string? Signature { get; set; }
+        [DataMember(Name = "signer", Order = 7, EmitDefaultValue = false)] public string? Signer { get; set; }
+        [DataMember(Name = "resource", Order = 8, EmitDefaultValue = false)] public string? Resource { get; set; }
     }
 }

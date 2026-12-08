@@ -51,7 +51,54 @@ namespace Fabx.Core.Rules
             catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException) { return false; }
         }
 
-        private static readonly string WindowsFolder = WithSlash(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+        /// <summary>Whether <paramref name="path"/> is inside <paramref name="folder"/> (not the folder itself): case-insensitive, whole folder names only.</summary>
+        public static bool IsInsideFolder(string path, string folder)
+        {
+            if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(folder)) return false;
+            try { return Path.GetFullPath(path).StartsWith(WithSlash(Path.GetFullPath(folder)), StringComparison.OrdinalIgnoreCase); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException) { return false; }
+        }
+
+        /// <summary>
+        /// Whether approving this whole folder would let too much through: it is, or contains, a drive root, %TEMP%, or of
+        /// each profile its folder, Desktop, Documents, Downloads, AppData\Roaming, \Local, \LocalLow, \Local\Temp or
+        /// \Local\Programs. A path that cannot be normalized counts as too broad.
+        /// </summary>
+        public static bool IsTooBroadToApprove(string folder, System.Collections.Generic.IReadOnlyList<Fabx.Core.Config.UserProfile> profiles)
+        {
+            string full;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(folder)) return true;
+                full = Path.GetFullPath(folder);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException) { return true; }
+
+            var root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root) || string.Equals(WithSlash(full), WithSlash(root), StringComparison.OrdinalIgnoreCase)) return true;
+
+            var broad = new System.Collections.Generic.List<string>();
+            try { broad.Add(Path.GetTempPath()); }
+            catch (Exception e) when (e is System.Security.SecurityException or InvalidOperationException) { }
+            foreach (var profile in profiles)
+            {
+                foreach (var sub in new[] { "", "Desktop", "Documents", "Downloads", @"AppData\Roaming", @"AppData\Local", @"AppData\LocalLow", @"AppData\Local\Temp", @"AppData\Local\Programs" })
+                    broad.Add(sub.Length == 0 ? profile.ProfileDir : Path.Combine(profile.ProfileDir, sub));
+                // AppData itself holds Roaming, Local and LocalLow: containing any of them already counts.
+            }
+            var mine = WithSlash(full);
+            foreach (var item in broad)
+            {
+                string other;
+                try { other = WithSlash(Path.GetFullPath(item)); }
+                catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+                // The folder is that path or one above it (contains it).
+                if (other.StartsWith(mine, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private static readonly string WindowsFolder =WithSlash(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
 
         private static string WithSlash(string path) => path.EndsWith(@"\", StringComparison.Ordinal) ? path : path + @"\";
     }

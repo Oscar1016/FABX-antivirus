@@ -87,6 +87,55 @@ namespace Fabx.Core.Tests
             Assert.Empty(new History(dir).ReadLast(10));
         }
 
+        [Fact]
+        public void Unblock_removes_the_rule_and_lists_what_is_still_blocked()
+        {
+            var net = new FakeNetwork();
+            net.Blocked.Add(@"C:\Users\ana\x.exe");
+            net.Blocked.Add(@"C:\Users\ana\y.exe");
+            var actions = new DefaultEngineActions(new History(TempFiles.NewDir("h")), net);
+            Assert.Equal(2, actions.BlockedPaths().Count);
+            Assert.True(actions.Unblock(@"C:\Users\ana\x.exe"));
+            Assert.False(actions.Unblock(@"C:\Users\ana\x.exe"));
+            Assert.Equal(new[] { @"C:\Users\ana\y.exe" }, actions.BlockedPaths());
+        }
+
+        [Fact]
+        public void Without_a_network_quarantine_nothing_is_blocked_or_unblocked()
+        {
+            var actions = new DefaultEngineActions(new History(TempFiles.NewDir("h")));
+            Assert.False(actions.Unblock(@"C:\Users\ana\x.exe"));
+            Assert.Empty(actions.BlockedPaths());
+        }
+
+        [Fact]
+        public void History_entries_skip_broken_lines()
+        {
+            var dir = TempFiles.NewDir("h");
+            var history = new History(dir);
+            var who = Unsigned(@"C:\Users\ana\x.exe", pid: 4242);
+            history.Append(new EngineAlert(Verdict.Freeze, "primero", who, @"C:\cebo", new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc)));
+            System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "history.jsonl"), "{ roto\nno es json\n\n{}\n");
+            history.Append(new EngineAlert(Verdict.LogOnly, "segundo", null, null, new DateTime(2026, 12, 1, 11, 0, 0, DateTimeKind.Utc)));
+            System.IO.File.AppendAllText(System.IO.Path.Combine(dir, "history.jsonl"), "[1,2\n");
+            history.Append(new EngineAlert(Verdict.AlertOnly, "tercero", who, null, new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc)));
+
+            var entries = history.ReadLastEntries(10);
+            Assert.Equal(new[] { "primero", "segundo", "tercero" }, entries.Select(e => e.Reason));
+            var first = entries[0];
+            Assert.Equal("Freeze", first.Verdict);
+            Assert.Equal(4242, first.Pid);
+            Assert.Equal(@"C:\Users\ana\x.exe", first.ImagePath);
+            Assert.Equal("AA", first.Sha256);
+            Assert.Equal("Unsigned", first.Signature);
+            Assert.Equal(@"C:\cebo", first.Resource);
+            Assert.Equal(new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc), first.TimeUtc);
+            Assert.Null(entries[1].Pid);
+            // The count is of good entries: broken lines in between do not use it up.
+            Assert.Equal(new[] { "segundo", "tercero" }, history.ReadLastEntries(2).Select(e => e.Reason));
+            Assert.Empty(new History(TempFiles.NewDir("h2")).ReadLastEntries(5));
+        }
+
         private static ProcessIdentity Unsigned(string path, int pid) =>
             new(pid, 1, path, "AA", SignatureInfo.Unsigned, DateTime.UtcNow, false);
     }

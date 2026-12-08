@@ -47,6 +47,12 @@ namespace Fabx.Core.Engine
         /// <summary>Takes the program off the internet and says whether it worked; the engine words the alert from that.</summary>
         NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who);
 
+        /// <summary>Gives the program its internet back (removes its firewall rule); false when there was no rule or it could not be removed.</summary>
+        bool Unblock(string imagePath);
+
+        /// <summary>The program paths that have a firewall rule of FABX (empty without a network quarantine).</summary>
+        IReadOnlyList<string> BlockedPaths();
+
         /// <summary>Every decision except Ignore, and FABX's own problems.</summary>
         void Alert(EngineAlert alert);
 
@@ -89,6 +95,10 @@ namespace Fabx.Core.Engine
 
         public FileQuarantineOutcome QuarantineFile(string path, string sha256) =>
             _quarantineDirectory is null ? new FileQuarantineOutcome(QuarantineFileResult.Failed) : FileQuarantine.Move(path, sha256, _quarantineDirectory);
+
+        public bool Unblock(string imagePath) => _network is not null && _network.Unblock(imagePath);
+
+        public IReadOnlyList<string> BlockedPaths() => _network?.BlockedPaths() ?? Array.Empty<string>();
 
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {

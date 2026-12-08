@@ -97,5 +97,48 @@ namespace Fabx.Core.Tests
 
         internal static ProcessIdentity Who(string name, SignatureState state, string? signer) =>
             new ProcessIdentity(1234, 1, @"C:\x\" + name, "AA", new SignatureInfo(state, signer), DateTime.UtcNow);
+
+        private static readonly UserProfile[] Ana = { new UserProfile("S-1-5-21-1", @"C:\Users\ana") };
+
+        [Theory]
+        [InlineData(@"C:\", true)]
+        [InlineData(@"D:\", true)]
+        [InlineData(@"C:\Users", true)]
+        [InlineData(@"C:\Users\ana", true)]
+        [InlineData(@"C:\Users\ana\", true)]
+        [InlineData(@"C:\USERS\ANA\DESKTOP", true)]
+        [InlineData(@"C:\Users\ana\Documents", true)]
+        [InlineData(@"C:\Users\ana\Downloads", true)]
+        [InlineData(@"C:\Users\ana\AppData", true)]
+        [InlineData(@"C:\Users\ana\AppData\Roaming", true)]
+        [InlineData(@"C:\Users\ana\AppData\Local", true)]
+        [InlineData(@"C:\Users\ana\AppData\LocalLow", true)]
+        [InlineData(@"C:\Users\ana\AppData\Local\Temp", true)]
+        [InlineData(@"C:\Users\ana\AppData\Local\Programs", true)]
+        [InlineData(@"C:\Users\ana\AppData\Local\Programs\..\..", true)]
+        [InlineData("", true)]
+        [InlineData(@"C:\a|b", true)]
+        [InlineData(@"C:\Users\ana\AppData\Local\Programs\MyApp", false)]
+        [InlineData(@"C:\Users\ana\AppData\Roaming\MyApp", false)]
+        [InlineData(@"C:\Users\ana\Downloads\portable-app", false)]
+        [InlineData(@"C:\Users\ana\Documents\Projects", false)]
+        [InlineData(@"C:\Users\ana\Tools", false)]
+        [InlineData(@"C:\Users\ana2", false)]
+        [InlineData(@"C:\Program Files\MyApp", false)]
+        [InlineData(@"D:\Games\MyGame", false)]
+        public void Too_broad_folders(string folder, bool expected) =>
+            Assert.Equal(expected, PathRules.IsTooBroadToApprove(folder, Ana));
+
+        [Fact]
+        public void The_temp_folder_and_every_profile_count_as_too_broad()
+        {
+            var temp = System.IO.Path.GetTempPath();
+            Assert.True(PathRules.IsTooBroadToApprove(temp, Array.Empty<UserProfile>()));
+            Assert.True(PathRules.IsTooBroadToApprove(temp.TrimEnd('\\'), Array.Empty<UserProfile>()));
+            Assert.False(PathRules.IsTooBroadToApprove(System.IO.Path.Combine(temp, "some-app"), Array.Empty<UserProfile>()));
+            var two = new[] { Ana[0], new UserProfile("S-1-5-21-2", @"D:\Profiles\bea") };
+            Assert.True(PathRules.IsTooBroadToApprove(@"D:\Profiles\bea\Downloads", two));
+            Assert.False(PathRules.IsTooBroadToApprove(@"D:\Profiles\bea\Downloads\app", two));
+        }
     }
 }

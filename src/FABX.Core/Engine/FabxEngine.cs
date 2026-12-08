@@ -93,6 +93,14 @@ namespace Fabx.Core.Engine
         private bool _started;
         private bool _disposed;
         private DateTime _lastWatcherError = DateTime.MinValue;
+        // Grows with every change the tray shows. Own monitor, never held together with _gate while waiting.
+        private readonly object _changed = new();
+        private long _version;
+        private const int MaxRecentAlerts = 50;
+        private const int MaxNotices = 500;
+        private readonly object _recentGate = new();
+        private readonly List<AlertView> _recent = new();
+        private long _alertSeq;
 
         public FabxEngine(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options)
         {
@@ -102,6 +110,14 @@ namespace Fabx.Core.Engine
             _options = options;
             _state = store.Load();
             _decisions = new DecisionEngine(config, OwnPid);
+            // State files from before the tray have approvals without an id: they get one now, and it is saved.
+            var missing = false;
+            foreach (var approval in _state.Approvals.Where(a => string.IsNullOrEmpty(a.Id)))
+            {
+                approval.Id = Approvals.NewId();
+                missing = true;
+            }
+            if (missing) Save();
         }
 
         internal ProcessTree Tree { get; } = new();
@@ -123,7 +139,11 @@ namespace Fabx.Core.Engine
                     _frozen.Add((p.Pid, p.StartTimeUtc));
                     _acted[(p.Pid, p.StartTimeUtc)] = FreezeRank;
                 }
-                if (removed > 0) Save();
+                if (removed > 0)
+                {
+                    Save();
+                    Bump();
+                }
             }
         }
 
@@ -757,6 +777,7 @@ namespace Fabx.Core.Engine
                 }
                 _deciding.Remove(group);
                 Save();
+                Bump();
             }
         }
 
@@ -883,15 +904,296 @@ namespace Fabx.Core.Engine
             return GroupOutcome.Done;
         }
 
+        // ---- programs without internet (the tray's "Permitir internet", "Mantener bloqueado" and "Cerrar") ------
+
+        private static string NoticeIdOf(ProcessIdentity who) => who.Sha256.Length > 0 ? who.Sha256 : who.ImagePath.ToUpperInvariant();
+
+        private static bool SamePath(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        private NetworkNotice? FindNotice(string id) => _state.NetworkNotices.FirstOrDefault(n => SamePath(n.Id, id));
+
+        /// <summary>One notice per program: a program that starts ten times updates its notice.</summary>
+        private void RecordNotice(ProcessIdentity who, bool enforced, string reason)
+        {
+            var id = NoticeIdOf(who);
+            var session = Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)who.Pid, out var s) ? (int)s : -1;
+            lock (_gate)
+            {
+                var notice = FindNotice(id);
+                if (notice is null)
+                {
+                    notice = new NetworkNotice { Id = id };
+                    _state.NetworkNotices.Add(notice);
+                    if (_state.NetworkNotices.Count > MaxNotices)
+                        _state.NetworkNotices.Remove(_state.NetworkNotices.OrderBy(n => n.TimeUtc).First());
+                }
+                notice.ImagePath = who.ImagePath;
+                notice.Sha256 = who.Sha256;
+                notice.Signer = who.Signature.Signer;
+                notice.SignatureState = who.Signature.State.ToString();
+                notice.Enforced = enforced;
+                notice.Reason = reason;
+                notice.TimeUtc = DateTime.UtcNow;
+                notice.SessionId = session;
+                Save();
+            }
+            Bump();
+        }
+
+        private static string FolderOf(string imagePath)
+        {
+            try { return Path.GetDirectoryName(imagePath) ?? ""; }
+            catch (Exception e) when (e is ArgumentException or PathTooLongException) { return ""; }
+        }
+
+        private static ProcessIdentity IdentityOf(NetworkNotice n) =>
+            new(0, 0, n.ImagePath, n.Sha256,
+                new SignatureInfo(Enum.TryParse<SignatureState>(n.SignatureState, out var state) ? state : SignatureState.Unsigned, n.Signer),
+                DateTime.MinValue);
+
+        private List<string> BlockedPathsNow()
+        {
+            try { return _actions.BlockedPaths().ToList(); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return new List<string>(); }
+        }
+
+        private bool SafeUnblock(string path)
+        {
+            try { return _actions.Unblock(path); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return false; }
+        }
+
+        /// <summary>
+        /// "Permitir internet": approves the program (by hash, or signer and exe name when validly signed) or, with
+        /// <paramref name="wholeFolder"/>, every program in its folder (refused for a folder that is too general), then takes
+        /// the firewall rule off. False when there is no such notice, the approval was refused, or a rule could not be removed
+        /// (the notice stays, so the user can try again).
+        /// </summary>
+        public bool AllowNetwork(string noticeId, bool wholeFolder)
+        {
+            NetworkNotice notice;
+            string? folder = null;
+            lock (_gate)
+            {
+                if (FindNotice(noticeId) is not { } found) return false;
+                notice = found;
+                if (wholeFolder)
+                {
+                    folder = FolderOf(notice.ImagePath);
+                    if (folder.Length == 0 || PathRules.IsTooBroadToApprove(folder, _options.Profiles)) return false;
+                    if (!_state.Approvals.Any(a => a.Kind == ApprovalKind.Network && SamePath(a.Folder, folder)))
+                        _state.Approvals.Add(new Approval { Id = Approvals.NewId(), Kind = ApprovalKind.Network, Folder = folder, CreatedUtc = DateTime.UtcNow });
+                }
+                else
+                {
+                    var identity = IdentityOf(notice);
+                    if (!Approvals.CanApprove(identity)) return false;
+                    if (!Approvals.IsApproved(_state, ApprovalKind.Network, identity, null))
+                        _state.Approvals.Add(Approvals.For(ApprovalKind.Network, identity, null));
+                }
+                Save();
+            }
+            Bump();
+
+            // The rules come off after the approval is saved, so a program that starts at once is not cut off again.
+            var targets = new List<string> { notice.ImagePath };
+            if (folder is not null) targets.AddRange(BlockedPathsNow().Where(p => PathRules.IsInsideFolder(p, folder)));
+            foreach (var path in targets.Distinct(StringComparer.OrdinalIgnoreCase)) SafeUnblock(path);
+            var stillBlocked = BlockedPathsNow();
+
+            lock (_gate)
+            {
+                bool Cleared(string path) => !stillBlocked.Contains(path, StringComparer.OrdinalIgnoreCase);
+                bool InScope(string path) => SamePath(path, notice.ImagePath) || (folder is not null && PathRules.IsInsideFolder(path, folder));
+                foreach (var n in _state.NetworkNotices.Where(n => InScope(n.ImagePath) && Cleared(n.ImagePath)).ToList())
+                {
+                    _state.NetworkNotices.Remove(n);
+                    if (n.Sha256.Length > 0) _state.QuarantinedNetwork.RemoveAll(h => SamePath(h, n.Sha256));
+                }
+                foreach (var key in _quarantinedImages.Where(q => InScope(q.Value) && Cleared(q.Value)).Select(q => q.Key).ToList())
+                {
+                    _quarantinedImages.Remove(key);
+                    _quarantined.Remove(key);
+                }
+                Save();
+            }
+            Bump();
+            var done = !stillBlocked.Contains(notice.ImagePath, StringComparer.OrdinalIgnoreCase)
+                && (folder is null || !stillBlocked.Any(p => PathRules.IsInsideFolder(p, folder)));
+            SafeAlert(new EngineAlert(Verdict.LogOnly,
+                $"el usuario dio internet a {Path.GetFileName(notice.ImagePath)}" + (folder is null ? "" : $" y a todo lo que hay en {folder}") + (done ? "" : "; no se pudo quitar alguna regla del firewall"),
+                IdentityOf(notice), null, DateTime.UtcNow));
+            return done;
+        }
+
+        /// <summary>"Mantener bloqueado": the notice goes away; the rule stays.</summary>
+        public bool KeepBlocked(string noticeId)
+        {
+            lock (_gate)
+            {
+                if (FindNotice(noticeId) is not { } notice) return false;
+                _state.NetworkNotices.Remove(notice);
+                Save();
+            }
+            Bump();
+            return true;
+        }
+
+        /// <summary>
+        /// "Cerrar": ends every quarantined process FABX knows for that program and its descendants, each only if it is still the
+        /// same process, and removes the notice. The file stays and so does the rule.
+        /// </summary>
+        public bool CloseProgram(string noticeId)
+        {
+            var targets = new List<(int Pid, DateTime Start)>();
+            lock (_gate)
+            {
+                if (FindNotice(noticeId) is not { } notice) return false;
+                foreach (var root in _quarantinedImages.Where(q => SamePath(q.Value, notice.ImagePath)).Select(q => q.Key).ToList())
+                {
+                    targets.Add(root);
+                    foreach (var pid in Tree.Descendants(root.Pid))
+                        if (Tree.TryGetStart(pid, out var start)) targets.Add((pid, start));
+                }
+                _state.NetworkNotices.Remove(notice);
+                Save();
+            }
+            Bump();
+            foreach (var target in targets.Distinct()) SafeKill(target.Pid, target.Start);
+            return true;
+        }
+
+        // ---- learning, approvals and the status snapshot -------------------------------------
+
+        /// <summary>The user turned freezing on (the tray's proposal at the end of learning).</summary>
+        public void EnableFreezing()
+        {
+            lock (_gate)
+            {
+                if (_state.FreezingEnabled) return;
+                _state.FreezingEnabled = true;
+                Save();
+            }
+            Bump();
+            SafeAlert(new EngineAlert(Verdict.LogOnly, "el usuario activó el congelado de programas", null, null, DateTime.UtcNow));
+        }
+
+        /// <summary>Forgets an approval: the program is asked about again.</summary>
+        public bool RemoveApproval(string id)
+        {
+            Approval? removed;
+            lock (_gate)
+            {
+                removed = _state.Approvals.FirstOrDefault(a => a.Id == id && !string.IsNullOrEmpty(id));
+                if (removed is null) return false;
+                _state.Approvals.Remove(removed);
+                Save();
+            }
+            Bump();
+            var what = removed.Folder ?? removed.Signer ?? removed.Sha256 ?? removed.Resource ?? "";
+            SafeAlert(new EngineAlert(Verdict.LogOnly, $"el usuario quitó una aprobación ({removed.Kind}): {removed.ExeName ?? what}", null, removed.Resource, DateTime.UtcNow));
+            return true;
+        }
+
+        private void Bump()
+        {
+            lock (_changed)
+            {
+                _version++;
+                Monitor.PulseAll(_changed);
+            }
+        }
+
+        /// <summary>
+        /// Waits until the version is past <paramref name="afterVersion"/> (true) or the time runs out (false). Never holds the
+        /// engine's lock while waiting; ends early, with false, when the engine is disposed.
+        /// </summary>
+        public bool WaitForChange(long afterVersion, TimeSpan timeout)
+        {
+            var watch = Stopwatch.StartNew();
+            lock (_changed)
+            {
+                while (_version <= afterVersion)
+                {
+                    var left = timeout - watch.Elapsed;
+                    if (left <= TimeSpan.Zero || _stop.IsCancellationRequested) return false;
+                    Monitor.Wait(_changed, left);
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// A copy of what the tray shows. With a <paramref name="sessionId"/> only the frozen groups and notices of that
+        /// Windows session (or whose session is unknown, -1); with null, everything.
+        /// </summary>
+        public EngineStatus Status(int? sessionId)
+        {
+            // The version first: what is read next is at least as new, so a change in between is simply seen twice.
+            long version;
+            lock (_changed) version = _version;
+            var now = DateTime.UtcNow;
+            var status = new EngineStatus { Version = version };
+            bool Visible(int session) => sessionId is not { } wanted || session == wanted || session == -1;
+            lock (_gate)
+            {
+                status.Learning = DecisionEngine.InLearning(_state, _config, now);
+                status.LearningEndsUtc = _state.InstalledUtc.AddDays(_config.LearningDays);
+                status.FreezingEnabled = _state.FreezingEnabled;
+                status.ProposeFreezing = !status.Learning && !_state.FreezingEnabled;
+                foreach (var group in _state.Pending.GroupBy(p => p.GroupKey))
+                {
+                    var members = group.OrderBy(p => p.Role).ToList();
+                    var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit) ?? members[0];
+                    if (!Visible(culprit.SessionId)) continue;
+                    var launcher = members.FirstOrDefault(p => p.Role == MemberRole.Launcher);
+                    status.Frozen.Add(new FrozenGroupView
+                    {
+                        Group = group.Key,
+                        Kind = culprit.Kind,
+                        Culprit = ViewOf(culprit),
+                        Launcher = launcher is null ? null : ViewOf(launcher),
+                        Members = members.Select(ViewOf).ToList(),
+                        Reason = culprit.Reason,
+                        ResourceLabel = culprit.ResourceLabel,
+                        FrozenUtc = culprit.FrozenUtc,
+                        SessionId = culprit.SessionId,
+                        QuarantinesFile = ChooseFile(_config, members).File is not null,
+                    });
+                }
+                status.Frozen.Sort((a, b) => a.FrozenUtc.CompareTo(b.FrozenUtc));
+                foreach (var n in _state.NetworkNotices.Where(n => Visible(n.SessionId)).OrderBy(n => n.TimeUtc))
+                    status.WithoutInternet.Add(new NetworkNoticeView
+                    {
+                        Id = n.Id, ImagePath = n.ImagePath, Signer = n.Signer, Enforced = n.Enforced, Reason = n.Reason, TimeUtc = n.TimeUtc, SessionId = n.SessionId,
+                        FolderApprovable = FolderOf(n.ImagePath) is { Length: > 0 } folder && !PathRules.IsTooBroadToApprove(folder, _options.Profiles),
+                    });
+                foreach (var a in _state.Approvals)
+                    status.Approvals.Add(new ApprovalView
+                    {
+                        Id = a.Id ?? "", Kind = a.Kind, Signer = a.Signer, ExeName = a.ExeName, Sha256 = a.Sha256, Folder = a.Folder, Resource = a.Resource, CreatedUtc = a.CreatedUtc,
+                    });
+            }
+            lock (_recentGate) status.RecentAlerts = _recent.Select(a => new AlertView { Seq = a.Seq, TimeUtc = a.TimeUtc, Reason = a.Reason, ImagePath = a.ImagePath, Resource = a.Resource }).ToList();
+            return status;
+        }
+
+        private static MemberView ViewOf(PendingFreeze p) => new()
+        {
+            Pid = p.Pid, StartTimeUtc = p.StartTimeUtc, ImagePath = p.ImagePath, Sha256 = p.Sha256, Signer = p.Signer, SignatureState = p.SignatureState, Role = p.Role, Reason = p.Reason,
+        };
+
         private bool SafeResumeFully(PendingFreeze p)
         {
             try { return _actions.ResumeFully(p.Pid, p.StartTimeUtc); }
             catch (Exception e) when (e is not OutOfMemoryException) { return false; }
         }
 
-        private bool SafeKill(PendingFreeze p)
+        private bool SafeKill(PendingFreeze p) => SafeKill(p.Pid, p.StartTimeUtc);
+
+        private bool SafeKill(int pid, DateTime startUtc)
         {
-            try { return _actions.Kill(p.Pid, p.StartTimeUtc); }
+            try { return _actions.Kill(pid, startUtc); }
             catch (Exception e) when (e is not OutOfMemoryException) { return false; }
         }
 
@@ -919,6 +1221,7 @@ namespace Fabx.Core.Engine
                 _disposed = true;
             }
             _stop.Cancel();
+            lock (_changed) Monitor.PulseAll(_changed);   // whoever waits for a change stops waiting
             Timer? timer;
             lock (_gate) timer = _selfCheckTimer;
             timer?.Dispose();
@@ -1227,6 +1530,7 @@ namespace Fabx.Core.Engine
                 }
             }
             Save();
+            Bump();
             SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, who, ResourceOf(e), now));
 
             // An unsigned program run as administrator also stays without internet (§5.4), even if the
@@ -1326,6 +1630,7 @@ namespace Fabx.Core.Engine
                 NetworkQuarantineResult.Failed => KeepsInternet("no se pudo crear la regla del firewall"),
                 _ => KeepsInternet("cuarentena de red no disponible"),
             };
+            if (result != NetworkQuarantineResult.Unavailable) RecordNotice(who, result == NetworkQuarantineResult.Blocked, alert.Reason);
             SafeAlert(alert);
 
             EngineAlert KeepsInternet(string why) =>
@@ -1375,6 +1680,15 @@ namespace Fabx.Core.Engine
 
         private void SafeAlert(EngineAlert alert)
         {
+            if (alert.Verdict == Verdict.AlertOnly)
+            {
+                lock (_recentGate)
+                {
+                    _recent.Add(new AlertView { Seq = ++_alertSeq, TimeUtc = alert.TimeUtc, Reason = alert.Reason, ImagePath = alert.Who?.ImagePath, Resource = alert.Resource });
+                    if (_recent.Count > MaxRecentAlerts) _recent.RemoveRange(0, _recent.Count - MaxRecentAlerts);
+                }
+                Bump();
+            }
             try { _actions.Alert(alert); }
             catch (Exception e) when (e is not OutOfMemoryException) { }
         }

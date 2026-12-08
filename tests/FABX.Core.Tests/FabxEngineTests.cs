@@ -1237,6 +1237,335 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+
+        // ---- network notices, learning proposal, approvals and the status snapshot -----------
+
+        private const string ShaA = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        private const string ShaB = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+        private static ProcessIdentity Started(FabxEngine engine, int pid, string path, string sha, DateTime? start = null)
+        {
+            var who = new ProcessIdentity(pid, 1, path, sha, SignatureInfo.Unsigned, start ?? DateTime.UtcNow.AddMinutes(-1), false);
+            engine.Handle(new ProcessStarted(pid, DateTime.UtcNow, 1), who);
+            return who;
+        }
+
+        [Fact]
+        public void A_quarantined_program_gets_one_notice_however_often_it_starts()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            for (var i = 0; i < 10; i++) Started(engine, 987_100 + i, path, ShaA);
+            var notice = Assert.Single(engine.CurrentState.NetworkNotices);
+            Assert.Equal(ShaA, notice.Id);
+            Assert.Equal(path, notice.ImagePath);
+            Assert.True(notice.Enforced);
+            Assert.Equal(path, Assert.Single(engine.Status(null).WithoutInternet).ImagePath);
+
+            // No hash: the id is the path in capitals; a rule that does not apply is shown as not enforced.
+            fake.QuarantineResult = NetworkQuarantineResult.NotEnforcing;
+            Started(engine, 987_200, @"C:\Users\ana\Downloads\y.exe", "");
+            var other = Assert.Single(engine.CurrentState.NetworkNotices, n => n.ImagePath.EndsWith("y.exe"));
+            Assert.Equal(@"C:\USERS\ANA\DOWNLOADS\Y.EXE", other.Id);
+            Assert.False(other.Enforced);
+        }
+
+        [Theory]
+        [InlineData(NetworkQuarantineResult.Unavailable)]
+        public void Without_a_network_quarantine_there_is_no_notice(NetworkQuarantineResult result)
+        {
+            var (engine, fake) = NewEngine();
+            fake.QuarantineResult = result;
+            Started(engine, 987_300, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+        }
+
+        [Fact]
+        public void AllowNetwork_approves_by_hash_unblocks_and_clears_the_notice()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            Started(engine, 987_400, path, ShaA);
+            Assert.Contains(ShaA, engine.CurrentState.QuarantinedNetwork);
+            var before = engine.Status(null).Version;
+
+            Assert.False(engine.AllowNetwork("no-such-notice", false));
+            Assert.True(engine.AllowNetwork(ShaA, false));
+
+            var approval = Assert.Single(engine.CurrentState.Approvals);
+            Assert.Equal(ApprovalKind.Network, approval.Kind);
+            Assert.Equal(ShaA, approval.Sha256);
+            Assert.Null(approval.Folder);
+            Assert.False(string.IsNullOrEmpty(approval.Id));
+            Assert.Equal(new[] { path }, fake.Unblocked);
+            Assert.Empty(fake.Blocked);
+            Assert.DoesNotContain(ShaA, engine.CurrentState.QuarantinedNetwork);
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+            Assert.True(engine.Status(null).Version > before);
+            Assert.False(engine.AllowNetwork(ShaA, false));   // already decided
+        }
+
+        [Fact]
+        public void AllowNetwork_keeps_the_notice_when_the_rule_cannot_be_removed()
+        {
+            var (engine, fake) = NewEngine();
+            Started(engine, 987_450, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            fake.UnblockWorks = false;
+            Assert.False(engine.AllowNetwork(ShaA, false));
+            Assert.Single(engine.CurrentState.NetworkNotices);
+            Assert.Contains(ShaA, engine.CurrentState.QuarantinedNetwork);
+        }
+
+        [Fact]
+        public void AllowNetwork_for_a_whole_folder_refuses_Downloads_and_unblocks_every_program_inside_an_app_folder()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, fake) = NewEngine(profile: profile);
+            var downloads = Path.Combine(profile.ProfileDir, "Downloads", "x.exe");
+            var app = Path.Combine(profile.ProfileDir, @"AppData\Local\MyApp");
+            var a = Path.Combine(app, "a.exe");
+            var b = Path.Combine(app, @"sub\b.exe");
+            var elsewhere = Path.Combine(profile.ProfileDir, @"AppData\Local\MyAppOther\c.exe");
+            Started(engine, 987_501, downloads, ShaA);
+            Started(engine, 987_502, a, ShaB);
+            Started(engine, 987_503, b, new string('C', 64));
+            Started(engine, 987_504, elsewhere, new string('D', 64));
+            var views = engine.Status(null).WithoutInternet;
+            Assert.True(views.Single(v => v.ImagePath == a).FolderApprovable);
+            Assert.False(views.Single(v => v.ImagePath == downloads).FolderApprovable);
+
+            Assert.False(engine.AllowNetwork(ShaA, wholeFolder: true));   // Downloads is too general
+            Assert.Empty(engine.CurrentState.Approvals);
+            Assert.Empty(fake.Unblocked);
+            Assert.Equal(4, engine.CurrentState.NetworkNotices.Count);
+
+            Assert.True(engine.AllowNetwork(ShaB, wholeFolder: true));
+            var approval = Assert.Single(engine.CurrentState.Approvals);
+            Assert.Equal(ApprovalKind.Network, approval.Kind);
+            Assert.Equal(app, approval.Folder);
+            Assert.Equal(new[] { a, b }.OrderBy(x => x), fake.Unblocked.OrderBy(x => x));
+            Assert.Equal(new[] { downloads, elsewhere }.OrderBy(x => x), fake.Blocked.OrderBy(x => x));   // the neighbour folder keeps its rule
+            Assert.Equal(new[] { downloads, elsewhere }.OrderBy(x => x), engine.CurrentState.NetworkNotices.Select(n => n.ImagePath).OrderBy(x => x));
+            Assert.DoesNotContain(ShaB, engine.CurrentState.QuarantinedNetwork);
+            Assert.DoesNotContain(new string('C', 64), engine.CurrentState.QuarantinedNetwork);
+            Assert.Contains(ShaA, engine.CurrentState.QuarantinedNetwork);
+        }
+
+        [Fact]
+        public void CloseProgram_kills_only_the_same_process()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            var start1 = DateTime.UtcNow.AddMinutes(-5);
+            var start2 = DateTime.UtcNow.AddMinutes(-4);
+            var childStart = DateTime.UtcNow.AddMinutes(-3);
+            Started(engine, 987_601, path, ShaA, start1);
+            Started(engine, 987_602, path, ShaA, start2);                                  // a second copy of the same program
+            Started(engine, 987_603, @"C:\Users\ana\Downloads\other.exe", ShaB);            // another program: untouched
+            engine.Tree.Started(987_601, 1, start1);
+            engine.Tree.Started(987_650, 987_601, childStart);                              // a child of the first copy
+            engine.Tree.Started(987_651, 987_650, childStart.AddSeconds(1));                // and its own child
+
+            Assert.True(engine.CloseProgram(ShaA));
+
+            Assert.Equal(new[] { (987_601, start1), (987_602, start2), (987_650, childStart), (987_651, childStart.AddSeconds(1)) }.OrderBy(k => k.Item1),
+                fake.Killed.OrderBy(k => k.Pid).Select(k => (k.Pid, k.Start)));
+            Assert.DoesNotContain(fake.Calls, c => c.StartsWith("quarantinefile"));   // the file stays
+            Assert.DoesNotContain(engine.CurrentState.NetworkNotices, n => n.Id == ShaA);
+            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == ShaB);
+            Assert.Contains(ShaA, engine.CurrentState.QuarantinedNetwork);              // the rule stays
+            Assert.False(engine.CloseProgram(ShaA));
+        }
+
+        [Fact]
+        public void KeepBlocked_keeps_the_rule()
+        {
+            var (engine, fake) = NewEngine();
+            Started(engine, 987_700, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            var before = engine.Status(null).Version;
+            Assert.True(engine.KeepBlocked(ShaA));
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+            Assert.Empty(fake.Unblocked);
+            Assert.Single(fake.Blocked);
+            Assert.Contains(ShaA, engine.CurrentState.QuarantinedNetwork);
+            Assert.Empty(engine.CurrentState.Approvals);
+            Assert.True(engine.Status(null).Version > before);
+            Assert.False(engine.KeepBlocked(ShaA));
+        }
+
+        [Fact]
+        public void Status_of_a_session_hides_other_sessions()
+        {
+            var (engine, _) = NewEngine();
+            var now = DateTime.UtcNow;
+            var file = @"C:\Users\ana\Downloads\x.exe";
+            PendingFreeze Pending(int pid, string group, int session, MemberRole role, FreezeKind kind = FreezeKind.Decoy, string path = "") => new()
+            {
+                Pid = pid, StartTimeUtc = now.AddMinutes(-1), ImagePath = path.Length > 0 ? path : file, Reason = "motivo " + pid, FrozenUtc = now,
+                Group = group, Kind = kind, Role = role, Resource = @"C:\cebo", ResourceLabel = "cartera", Sha256 = ShaA,
+                SignatureState = "Unsigned", SessionId = session,
+            };
+            engine.CurrentState.Pending.Add(Pending(1001, "g-one", 1, MemberRole.Culprit));
+            engine.CurrentState.Pending.Add(Pending(1002, "g-one", 1, MemberRole.Child, path: @"C:\Users\ana\Downloads\child.exe"));
+            engine.CurrentState.Pending.Add(Pending(2001, "g-two", 2, MemberRole.Culprit));
+            engine.CurrentState.Pending.Add(Pending(3001, "g-unknown", -1, MemberRole.Culprit, FreezeKind.AdminRun));
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 4001, StartTimeUtc = now, ImagePath = file, SessionId = 1 });   // Plan 3: no group
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "n1", ImagePath = file, SessionId = 1 });
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "n2", ImagePath = file, SessionId = 2 });
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "n3", ImagePath = file, SessionId = -1 });
+
+            var one = engine.Status(1);
+            Assert.Equal(new[] { "g-one", "g-unknown", "4001-" + now.Ticks }.OrderBy(x => x), one.Frozen.Select(f => f.Group).OrderBy(x => x));
+            Assert.Equal(new[] { "n1", "n3" }, one.WithoutInternet.Select(n => n.Id).OrderBy(x => x));
+            Assert.Equal(new[] { "g-one", "g-two", "g-unknown", "4001-" + now.Ticks }.OrderBy(x => x), engine.Status(null).Frozen.Select(f => f.Group).OrderBy(x => x));
+            Assert.Equal(new[] { "g-two", "g-unknown" }.OrderBy(x => x), engine.Status(2).Frozen.Select(f => f.Group).OrderBy(x => x));
+
+            var group = one.Frozen.Single(f => f.Group == "g-one");
+            Assert.Equal(FreezeKind.Decoy, group.Kind);
+            Assert.Equal(1001, group.Culprit.Pid);
+            Assert.Equal(MemberRole.Culprit, group.Culprit.Role);
+            Assert.Null(group.Launcher);
+            Assert.Equal(2, group.Members.Count);
+            Assert.Equal("motivo 1001", group.Reason);
+            Assert.Equal("cartera", group.ResourceLabel);
+            Assert.Equal(1, group.SessionId);
+            Assert.True(group.QuarantinesFile);                                   // a decoy culprit in a user folder with a hash
+            Assert.False(one.Frozen.Single(f => f.Group == "g-unknown").QuarantinesFile);   // AdminRun never moves a file
+            var plan3 = one.Frozen.Single(f => f.Group.StartsWith("4001"));
+            Assert.Equal(4001, plan3.Culprit.Pid);
+            Assert.Single(plan3.Members);
+        }
+
+        [Fact]
+        public void Status_launcher_and_the_move_promise_follow_what_Close_does()
+        {
+            var (engine, _) = NewEngine();
+            var now = DateTime.UtcNow;
+            PendingFreeze Member(int pid, MemberRole role, string path, string signer = "", FreezeKind kind = FreezeKind.BrowserDebug) => new()
+            {
+                Pid = pid, StartTimeUtc = now, ImagePath = path, Group = "g", Kind = kind, Role = role, Sha256 = ShaA, FrozenUtc = now,
+                Signer = signer.Length > 0 ? signer : null, SignatureState = signer.Length > 0 ? "Valid" : "Unsigned",
+            };
+            engine.CurrentState.Pending.Add(Member(1, MemberRole.Culprit, @"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC"));
+            engine.CurrentState.Pending.Add(Member(2, MemberRole.Launcher, @"C:\Users\ana\Downloads\launcher.exe"));
+            var view = Assert.Single(engine.Status(null).Frozen);
+            Assert.Equal(2, view.Launcher!.Pid);
+            Assert.Equal(1, view.Culprit.Pid);
+            Assert.True(view.QuarantinesFile);   // the launcher's file moves for a browser driven through debugging
+            Assert.Equal(Fabx.Core.Engine.FabxEngine.FileToQuarantine(FabxConfig.SafeDefault(), engine.CurrentState.Pending) is not null, view.QuarantinesFile);
+
+            engine.CurrentState.Pending.Clear();
+            engine.CurrentState.Pending.Add(Member(3, MemberRole.Culprit, @"C:\Program Files\Python\python.exe", "Python Software Foundation", FreezeKind.Decoy));
+            Assert.False(Assert.Single(engine.Status(null).Frozen).QuarantinesFile);   // a signed interpreter is never moved
+        }
+
+        [Fact]
+        public void WaitForChange_returns_at_the_next_freeze_and_times_out_without_one()
+        {
+            var (engine, _) = NewEngine();
+            var version = engine.Status(null).Version;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.False(engine.WaitForChange(version, TimeSpan.FromMilliseconds(300)));
+            Assert.True(watch.ElapsedMilliseconds >= 250);
+            Assert.Equal(version, engine.Status(null).Version);
+
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                bool? woke = null;
+                var waiter = new Thread(() => woke = engine.WaitForChange(version, TimeSpan.FromSeconds(20)));
+                waiter.Start();
+                Thread.Sleep(200);
+                Assert.Null(woke);
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(p.Id));
+                Assert.True(waiter.Join(TimeSpan.FromSeconds(10)));
+                Assert.True(woke);
+                var status = engine.Status(null);
+                Assert.True(status.Version > version);
+                Assert.Single(status.Frozen);
+                Assert.True(engine.WaitForChange(version, TimeSpan.Zero));   // already past: no wait
+                Assert.False(engine.WaitForChange(status.Version, TimeSpan.FromMilliseconds(100)));
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void ProposeFreezing_after_learning_until_EnableFreezing()
+        {
+            var (learning, _) = NewEngine(learning: true);
+            var during = learning.Status(null);
+            Assert.True(during.Learning);
+            Assert.False(during.ProposeFreezing);
+            Assert.False(during.FreezingEnabled);
+            Assert.Equal(learning.CurrentState.InstalledUtc.AddDays(3), during.LearningEndsUtc);
+
+            var (engine, fake) = NewEngine();
+            engine.CurrentState.FreezingEnabled = false;
+            var before = engine.Status(null);
+            Assert.False(before.Learning);
+            Assert.True(before.ProposeFreezing);
+
+            engine.EnableFreezing();
+            var after = engine.Status(null);
+            Assert.True(after.FreezingEnabled);
+            Assert.False(after.ProposeFreezing);
+            Assert.True(after.Version > before.Version);
+            Assert.True(engine.CurrentState.FreezingEnabled);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("congelado"));
+        }
+
+        [Fact]
+        public void Approvals_get_an_id_and_RemoveApproval_removes_it()
+        {
+            var dir = TempFiles.NewDir("state");
+            var seed = new FabxState();
+            seed.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Sha256 = ShaA, CreatedUtc = DateTime.UtcNow });
+            seed.Approvals.Add(new Approval { Id = "keepme", Kind = ApprovalKind.Resource, Signer = "Google LLC", ExeName = "chrome.exe", Resource = @"C:\x", CreatedUtc = DateTime.UtcNow });
+            new StateStore(dir).Save(seed);
+
+            var (engine, fake) = NewEngine(stateDir: dir);
+            Assert.All(engine.CurrentState.Approvals, a => Assert.False(string.IsNullOrEmpty(a.Id)));
+            Assert.Contains(engine.CurrentState.Approvals, a => a.Id == "keepme");
+            var generated = engine.CurrentState.Approvals.Single(a => a.Id != "keepme").Id;
+            Assert.Equal(32, generated!.Length);   // a GUID without dashes
+            Assert.Equal(engine.CurrentState.Approvals.Select(a => a.Id).OrderBy(x => x), new StateStore(dir).Load().Approvals.Select(a => a.Id).OrderBy(x => x));   // saved
+
+            var status = engine.Status(null);
+            Assert.Equal(2, status.Approvals.Count);
+            var view = status.Approvals.Single(a => a.Id == "keepme");
+            Assert.Equal(ApprovalKind.Resource, view.Kind);
+            Assert.Equal("Google LLC", view.Signer);
+            Assert.Equal("chrome.exe", view.ExeName);
+            Assert.Equal(@"C:\x", view.Resource);
+
+            Assert.False(engine.RemoveApproval("nope"));
+            Assert.True(engine.RemoveApproval(generated));
+            Assert.False(engine.RemoveApproval(generated));
+            Assert.Equal("keepme", Assert.Single(engine.Status(null).Approvals).Id);
+            Assert.Equal("keepme", Assert.Single(new StateStore(dir).Load().Approvals).Id);
+            Assert.True(engine.Status(null).Version > status.Version);
+        }
+
+        [Fact]
+        public void RecentAlerts_keep_the_last_50_AlertOnly_with_increasing_Seq()
+        {
+            var (engine, fake) = NewEngine(learning: true);   // while learning a decoy open is an alert only
+            for (var i = 0; i < 60; i++)
+            {
+                var who = new ProcessIdentity(988_000 + i, 1, $@"C:\Users\ana\Downloads\x{i}.exe", ShaA, SignatureInfo.Unsigned, DateTime.UtcNow.AddMinutes(-1), false);
+                engine.Handle(new DecoyOpened(who.Pid, DateTime.UtcNow, @"C:\cebo", "cebo"), who);
+            }
+            var alerts = engine.Status(null).RecentAlerts;
+            Assert.Equal(50, alerts.Count);
+            Assert.Equal(alerts.Select(a => a.Seq).OrderBy(x => x), alerts.Select(a => a.Seq));
+            Assert.Equal(alerts.Select(a => a.Seq).Distinct().Count(), alerts.Count);
+            Assert.EndsWith("x59.exe", alerts.Last().ImagePath);
+            Assert.EndsWith("x10.exe", alerts.First().ImagePath);
+            Assert.Equal(@"C:\cebo", alerts.Last().Resource);
+            Assert.Contains("aviso", alerts.Last().Reason);
+            Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.Freeze);
+        }
+
         // ---- helpers -----------------------------------------------------------------------
 
         /// <summary>The live test helper, presented with another path and a valid signature.</summary>
@@ -1261,11 +1590,11 @@ namespace Fabx.Core.Tests
 
         /// <param name="learning">In the learning period (layers 1-2 only alert); otherwise learning is over and freezing is on.</param>
         private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false, bool learning = false,
-            FabxConfig? config = null, UserProfile? profile = null, int? onlyDescendantsOf = null)
+            FabxConfig? config = null, UserProfile? profile = null, int? onlyDescendantsOf = null, string? stateDir = null)
         {
             config ??= FabxConfig.SafeDefault();
             config.LearningDays = learning ? 3 : 0;
-            var dir = TempFiles.NewDir("state");
+            var dir = stateDir ?? TempFiles.NewDir("state");
             if (corruptState) File.WriteAllText(Path.Combine(dir, "state.json"), "{ roto");
             var fake = new FakeActions();
             var options = new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"),
@@ -1292,7 +1621,22 @@ namespace Fabx.Core.Tests
         public bool ResumeFullyResult { get; set; } = true;
         public bool KillResult { get; set; } = true;
         public bool ResumeFully(int pid, DateTime startUtc) { lock (Frozen) Calls.Add("resumefully " + pid); return ResumeFullyResult; }
-        public bool Kill(int pid, DateTime startUtc) { lock (Frozen) Calls.Add("kill " + pid); return KillResult; }
+        public bool Kill(int pid, DateTime startUtc) { lock (Frozen) { Calls.Add("kill " + pid); Killed.Add((pid, startUtc)); } return KillResult; }
+        public List<(int Pid, DateTime Start)> Killed { get; } = new();
+        /// <summary>The paths with a firewall rule: added by the quarantines that worked, removed by <see cref="Unblock"/>.</summary>
+        public List<string> Blocked { get; } = new();
+        public List<string> Unblocked { get; } = new();
+        public bool UnblockWorks { get; set; } = true;
+        public bool Unblock(string imagePath)
+        {
+            lock (Frozen)
+            {
+                Unblocked.Add(imagePath);
+                if (!UnblockWorks) return false;
+                return Blocked.RemoveAll(b => string.Equals(b, imagePath, StringComparison.OrdinalIgnoreCase)) > 0;
+            }
+        }
+        public IReadOnlyList<string> BlockedPaths() { lock (Frozen) return Blocked.ToArray(); }
         /// <summary>What the next file quarantines report.</summary>
         public QuarantineFileResult FileResult { get; set; } = QuarantineFileResult.Moved;
         public FileQuarantineOutcome QuarantineFile(string path, string sha256)
@@ -1302,7 +1646,15 @@ namespace Fabx.Core.Tests
         }
         /// <summary>What the next quarantines report.</summary>
         public NetworkQuarantineResult QuarantineResult { get; set; } = NetworkQuarantineResult.Blocked;
-        public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) { lock (Frozen) { Quarantined.Add(who); Calls.Add("quarantine " + who.Pid); } return QuarantineResult; }
+        public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
+        {
+            lock (Frozen)
+            {
+                Quarantined.Add(who); Calls.Add("quarantine " + who.Pid);
+                if (QuarantineResult != NetworkQuarantineResult.Unavailable && QuarantineResult != NetworkQuarantineResult.Failed && !Blocked.Contains(who.ImagePath)) Blocked.Add(who.ImagePath);
+            }
+            return QuarantineResult;
+        }
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); }
         public int SelfChecks;
         public IReadOnlyCollection<string> LastRunningQuarantined { get; private set; } = Array.Empty<string>();
@@ -1341,6 +1693,8 @@ namespace Fabx.Core.Tests
         public bool Resume(int pid) => _inner.Resume(pid);
         public bool ResumeFully(int pid, DateTime startUtc) => _inner.ResumeFully(pid, startUtc);
         public bool Kill(int pid, DateTime startUtc) => _inner.Kill(pid, startUtc);
+        public bool Unblock(string imagePath) => _inner.Unblock(imagePath);
+        public IReadOnlyList<string> BlockedPaths() => _inner.BlockedPaths();
         public FileQuarantineOutcome QuarantineFile(string path, string sha256) => _inner.QuarantineFile(path, sha256);
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }

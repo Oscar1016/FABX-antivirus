@@ -1,0 +1,100 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.Serialization;
+using Fabx.Core.State;
+
+namespace Fabx.Core.Engine
+{
+    /// <summary>
+    /// What the tray shows, in one piece: <see cref="FabxEngine.Status"/>. Everything is a copy, so it is safe to
+    /// serialize while the engine keeps working.
+    /// </summary>
+    [DataContract]
+    public sealed class EngineStatus
+    {
+        /// <summary>Grows with every change (pendings, notices, approvals, freezing, alerts); see <see cref="FabxEngine.WaitForChange"/>.</summary>
+        [DataMember(Name = "version")] public long Version { get; set; }
+        [DataMember(Name = "learning")] public bool Learning { get; set; }
+        [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get; set; }
+        [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }
+        /// <summary>Learning is over and freezing is not on yet: the tray offers to turn it on.</summary>
+        [DataMember(Name = "proposeFreezing")] public bool ProposeFreezing { get; set; }
+        [DataMember(Name = "frozen")] public List<FrozenGroupView> Frozen { get; set; } = new();
+        [DataMember(Name = "withoutInternet")] public List<NetworkNoticeView> WithoutInternet { get; set; } = new();
+        [DataMember(Name = "approvals")] public List<ApprovalView> Approvals { get; set; } = new();
+        /// <summary>The last 50 alerts that did not freeze anything, oldest first.</summary>
+        [DataMember(Name = "recentAlerts")] public List<AlertView> RecentAlerts { get; set; } = new();
+    }
+
+    [DataContract]
+    public sealed class MemberView
+    {
+        [DataMember(Name = "pid")] public int Pid { get; set; }
+        [DataMember(Name = "startTimeUtc")] public DateTime StartTimeUtc { get; set; }
+        [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
+        [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
+        [DataMember(Name = "signer")] public string? Signer { get; set; }
+        [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
+        [DataMember(Name = "role")] public MemberRole Role { get; set; }
+        [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+    }
+
+    /// <summary>A group of frozen programs waiting for "Es mío" or "Cerrar".</summary>
+    [DataContract]
+    public sealed class FrozenGroupView
+    {
+        [DataMember(Name = "group")] public string Group { get; set; } = "";
+        [DataMember(Name = "kind")] public FreezeKind Kind { get; set; }
+        [DataMember(Name = "culprit")] public MemberView Culprit { get; set; } = new();
+        /// <summary>The program that launched the culprit (a browser driven through debugging); null when there is none.</summary>
+        [DataMember(Name = "launcher", EmitDefaultValue = false)] public MemberView? Launcher { get; set; }
+        [DataMember(Name = "members")] public List<MemberView> Members { get; set; } = new();
+        [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+        [DataMember(Name = "resourceLabel", EmitDefaultValue = false)] public string? ResourceLabel { get; set; }
+        [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get; set; }
+        [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
+        /// <summary>Whether "Cerrar" will move a program file to the quarantine (the same rule <see cref="FabxEngine.Close"/> follows).</summary>
+        [DataMember(Name = "quarantinesFile")] public bool QuarantinesFile { get; set; }
+    }
+
+    /// <summary>A program without internet that the user has not decided about.</summary>
+    [DataContract]
+    public sealed class NetworkNoticeView
+    {
+        [DataMember(Name = "id")] public string Id { get; set; } = "";
+        [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
+        [DataMember(Name = "signer", EmitDefaultValue = false)] public string? Signer { get; set; }
+        /// <summary>False: the rule exists but the firewall does not apply it, so the program still has internet.</summary>
+        [DataMember(Name = "enforced")] public bool Enforced { get; set; }
+        [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get; set; }
+        [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
+        /// <summary>Whether "Permitir siempre esta carpeta" is offered (the folder is not too general).</summary>
+        [DataMember(Name = "folderApprovable")] public bool FolderApprovable { get; set; }
+    }
+
+    [DataContract]
+    public sealed class ApprovalView
+    {
+        [DataMember(Name = "id")] public string Id { get; set; } = "";
+        [DataMember(Name = "kind")] public ApprovalKind Kind { get; set; }
+        [DataMember(Name = "signer", EmitDefaultValue = false)] public string? Signer { get; set; }
+        [DataMember(Name = "exeName", EmitDefaultValue = false)] public string? ExeName { get; set; }
+        [DataMember(Name = "sha256", EmitDefaultValue = false)] public string? Sha256 { get; set; }
+        [DataMember(Name = "folder", EmitDefaultValue = false)] public string? Folder { get; set; }
+        [DataMember(Name = "resource", EmitDefaultValue = false)] public string? Resource { get; set; }
+        [DataMember(Name = "createdUtc")] public DateTime CreatedUtc { get; set; }
+    }
+
+    /// <summary>An alert that only warned (nothing frozen). <see cref="Seq"/> grows by one per alert, so the tray tells which ones are new.</summary>
+    [DataContract]
+    public sealed class AlertView
+    {
+        [DataMember(Name = "seq")] public long Seq { get; set; }
+        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get; set; }
+        [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+        /// <summary>Who did it; null for FABX's own problems.</summary>
+        [DataMember(Name = "imagePath", EmitDefaultValue = false)] public string? ImagePath { get; set; }
+        [DataMember(Name = "resource", EmitDefaultValue = false)] public string? Resource { get; set; }
+    }
+}

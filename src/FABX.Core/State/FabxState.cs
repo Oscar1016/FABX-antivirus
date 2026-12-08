@@ -19,6 +19,8 @@ namespace Fabx.Core.State
     [DataContract]
     public sealed class Approval
     {
+        /// <summary>GUID ("N" format) the tray uses to remove it. Older state files lack it: the engine gives one when it loads them.</summary>
+        [DataMember(Name = "id")] public string? Id { get; set; }
         [DataMember(Name = "kind")] public ApprovalKind Kind { get; set; }
         [DataMember(Name = "resource")] public string? Resource { get; set; }
         [DataMember(Name = "sha256")] public string? Sha256 { get; set; }
@@ -123,6 +125,31 @@ namespace Fabx.Core.State
         private void SetDefaults(StreamingContext _) => OriginalPath = Sha256 = StoredAs = "";
     }
 
+    /// <summary>A program FABX left without internet and the user has not decided about yet (one per program, not per start).</summary>
+    [DataContract]
+    public sealed class NetworkNotice
+    {
+        /// <summary>The SHA-256, or the image path in capitals when there is no hash.</summary>
+        [DataMember(Name = "id")] public string Id { get; set; } = "";
+        [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
+        [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
+        [DataMember(Name = "signer")] public string? Signer { get; set; }
+        [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
+        /// <summary>False when the rule exists but does not apply (the firewall is off): the program still has internet.</summary>
+        [DataMember(Name = "enforced")] public bool Enforced { get; set; }
+        [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get; set; }
+        /// <summary>-1 when it could not be read.</summary>
+        [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
+
+        [OnDeserializing]
+        private void SetDefaults(StreamingContext _)
+        {
+            Id = ImagePath = Sha256 = SignatureState = Reason = "";
+            SessionId = -1;
+        }
+    }
+
     // Lists are created on first read: the serializer does not run constructors or initializers.
     [DataContract]
     public sealed class FabxState
@@ -132,6 +159,7 @@ namespace Fabx.Core.State
         private List<CreatedItem>? _inventory;
         private List<string>? _quarantinedNetwork;
         private List<QuarantinedFile>? _quarantinedFiles;
+        private List<NetworkNotice>? _networkNotices;
 
         [DataMember(Name = "installedUtc")] public DateTime InstalledUtc { get; set; }
         /// <summary>
@@ -146,5 +174,7 @@ namespace Fabx.Core.State
         [DataMember(Name = "quarantinedNetwork")] public List<string> QuarantinedNetwork { get => _quarantinedNetwork ??= new List<string>(); set => _quarantinedNetwork = value; }
         /// <summary>Program files moved to the file quarantine.</summary>
         [DataMember(Name = "quarantinedFiles")] public List<QuarantinedFile> QuarantinedFiles { get => _quarantinedFiles ??= new List<QuarantinedFile>(); set => _quarantinedFiles = value; }
+        /// <summary>Programs without internet waiting for the user's decision.</summary>
+        [DataMember(Name = "networkNotices")] public List<NetworkNotice> NetworkNotices { get => _networkNotices ??= new List<NetworkNotice>(); set => _networkNotices = value; }
     }
 }

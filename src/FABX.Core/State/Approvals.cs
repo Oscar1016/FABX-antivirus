@@ -28,7 +28,7 @@ namespace Fabx.Core.State
         /// <summary>The approval that matches this program from now on, chosen by its signature.</summary>
         public static Approval For(ApprovalKind kind, ProcessIdentity who, string? resource)
         {
-            var approval = new Approval { Kind = kind, Resource = resource, CreatedUtc = DateTime.UtcNow };
+            var approval = new Approval { Id = NewId(), Kind = kind, Resource = resource, CreatedUtc = DateTime.UtcNow };
             if (IsSigned(who))
             {
                 approval.Signer = who.Signature.Signer;
@@ -37,6 +37,8 @@ namespace Fabx.Core.State
             else approval.Sha256 = who.Sha256;
             return approval;
         }
+
+        public static string NewId() => Guid.NewGuid().ToString("N");
 
         private static bool IsSigned(ProcessIdentity who) =>
             who.Signature.State == SignatureState.Valid && !string.IsNullOrEmpty(who.Signature.Signer);

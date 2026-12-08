@@ -12,6 +12,19 @@ namespace Fabx.Core.Engine
     /// <param name="Resource">The decoy or guarded file involved, if any.</param>
     public sealed record EngineAlert(Verdict Verdict, string Reason, ProcessIdentity? Who, string? Resource, DateTime TimeUtc);
 
+    /// <summary>What became of a network quarantine.</summary>
+    public enum NetworkQuarantineResult
+    {
+        /// <summary>The program has no internet.</summary>
+        Blocked,
+        /// <summary>The rule exists, but the firewall is off or a policy ignores it: the program still has internet.</summary>
+        NotEnforcing,
+        /// <summary>The rule could not be created.</summary>
+        Failed,
+        /// <summary>This FABX has no network quarantine.</summary>
+        Unavailable,
+    }
+
     /// <summary>What the engine does to the outside world. Tests replace it; implementations must not throw.</summary>
     public interface IEngineActions
     {
@@ -21,8 +34,8 @@ namespace Fabx.Core.Engine
         /// <summary>Thaws a process frozen while it was being identified, when the decision says it may go on.</summary>
         bool Resume(int pid);
 
-        /// <summary>Takes the program off the internet. The engine records the decision itself; this records only problems and extras.</summary>
-        void QuarantineNetwork(ProcessIdentity who);
+        /// <summary>Takes the program off the internet and says whether it worked; the engine words the alert from that.</summary>
+        NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who);
 
         /// <summary>Every decision except Ignore, and FABX's own problems.</summary>
         void Alert(EngineAlert alert);
@@ -36,6 +49,7 @@ namespace Fabx.Core.Engine
     {
         private readonly History _history;
         private readonly INetworkQuarantine? _network;
+        private bool? _lastEnforcing;
 
         /// <param name="network">Null: the network quarantine is not available (it is only recorded).</param>
         public DefaultEngineActions(History history, INetworkQuarantine? network = null)
@@ -55,22 +69,17 @@ namespace Fabx.Core.Engine
 
         public bool Resume(int pid) => ProcessFreezer.Resume(pid);
 
-        public void QuarantineNetwork(ProcessIdentity who)
+        public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {
-            if (_network is null)
-            {
-                Alert(new EngineAlert(Verdict.LogOnly, "cuarentena de red no disponible", who, null, DateTime.UtcNow));
-                return;
-            }
-            var exe = Path.GetFileName(who.ImagePath);
-            if (!_network.Block(who.ImagePath, who.Sha256))
-                Alert(new EngineAlert(Verdict.AlertOnly, $"no se pudo crear la regla del firewall para {exe}", who, null, DateTime.UtcNow));
-            else if (!_network.IsEnforcing())
-                // The rule exists and will apply when the firewall is back; FABX never turns the firewall on itself.
-                Alert(new EngineAlert(Verdict.AlertOnly, $"el firewall de Windows está apagado o lo controla otro programa: {exe} no queda sin internet", who, null, DateTime.UtcNow));
+            if (_network is null) return NetworkQuarantineResult.Unavailable;
+            // The rule stays even when the firewall is off: it applies as soon as it is back. FABX never turns it on itself.
+            var result = !_network.Block(who.ImagePath, who.Sha256) ? NetworkQuarantineResult.Failed
+                : _network.IsEnforcing() ? NetworkQuarantineResult.Blocked
+                : NetworkQuarantineResult.NotEnforcing;
             var cut = TcpConnections.CutIPv4(who.Pid);
             if (cut > 0)
-                Alert(new EngineAlert(Verdict.LogOnly, $"cortadas {cut} conexiones de {exe}", who, null, DateTime.UtcNow));
+                Alert(new EngineAlert(Verdict.LogOnly, $"cortadas {cut} conexiones de {Path.GetFileName(who.ImagePath)}", who, null, DateTime.UtcNow));
+            return result;
         }
 
         public void SelfCheck()
@@ -79,6 +88,21 @@ namespace Fabx.Core.Engine
             var removed = _network.RemoveOrphans();
             if (removed > 0)
                 Alert(new EngineAlert(Verdict.LogOnly, $"quitadas {removed} reglas del firewall de programas que ya no existen", null, null, DateTime.UtcNow));
+            ReportEnforcementChange();
+        }
+
+        // A firewall turned off (or taken over) after the rules were made is said once, and so is its return.
+        private void ReportEnforcementChange()
+        {
+            var quarantined = _network!.BlockedPaths().Count;
+            if (quarantined == 0) return;
+            var enforcing = _network.IsEnforcing();
+            if (_lastEnforcing == enforcing) return;
+            if (!enforcing)
+                Alert(new EngineAlert(Verdict.AlertOnly, $"el firewall de Windows está apagado o lo controla otro programa: los {quarantined} programas en cuarentena tienen internet", null, null, DateTime.UtcNow));
+            else if (_lastEnforcing == false)
+                Alert(new EngineAlert(Verdict.LogOnly, "el firewall de Windows vuelve a aplicar las reglas de FABX", null, null, DateTime.UtcNow));
+            _lastEnforcing = enforcing;
         }
 
         public void Alert(EngineAlert alert)

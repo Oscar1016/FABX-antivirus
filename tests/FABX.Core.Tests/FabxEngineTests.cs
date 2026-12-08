@@ -333,6 +333,27 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+        [Theory] // review I2 / Review Focus 3: the history never claims a program lost internet when it did not
+        [InlineData(NetworkQuarantineResult.NotEnforcing, "firewall de Windows está apagado")]
+        [InlineData(NetworkQuarantineResult.Failed, "no se pudo crear la regla")]
+        [InlineData(NetworkQuarantineResult.Unavailable, "cuarentena de red no disponible")]
+        public void A_quarantine_that_did_not_work_says_the_program_keeps_internet(NetworkQuarantineResult outcome, string why)
+        {
+            var (engine, fake) = NewEngine();
+            fake.QuarantineResult = outcome;
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe"));
+                Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork);
+                var alert = Assert.Single(fake.Alerts, a => a.Who?.Pid == p.Id);
+                Assert.Equal(Verdict.AlertOnly, alert.Verdict);
+                Assert.Contains(why, alert.Reason);
+                Assert.Contains("sigue con internet", alert.Reason);
+            }
+            finally { p.Kill(); }
+        }
+
         [Fact] // an elevated unsigned program is already frozen: the quarantine neither freezes nor thaws it
         public void Quarantine_of_a_frozen_program_leaves_it_frozen()
         {
@@ -616,7 +637,9 @@ namespace Fabx.Core.Tests
 
         public bool Freeze(IReadOnlyList<int> pids) { lock (Frozen) { Frozen.Add(pids.ToList()); Calls.Add("freeze " + string.Join(" ", pids)); } return true; }
         public bool Resume(int pid) { lock (Frozen) { Resumed.Add(pid); Calls.Add("resume " + pid); } return true; }
-        public void QuarantineNetwork(ProcessIdentity who) { lock (Frozen) { Quarantined.Add(who); Calls.Add("quarantine " + who.Pid); } }
+        /// <summary>What the next quarantines report.</summary>
+        public NetworkQuarantineResult QuarantineResult { get; set; } = NetworkQuarantineResult.Blocked;
+        public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) { lock (Frozen) { Quarantined.Add(who); Calls.Add("quarantine " + who.Pid); } return QuarantineResult; }
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); }
         public int SelfChecks;
         public void SelfCheck() => Interlocked.Increment(ref SelfChecks);
@@ -648,7 +671,7 @@ namespace Fabx.Core.Tests
             string.Equals(ProcessIdentity.ImagePathOf(pid), Path.GetFullPath(TestHelper.Path), StringComparison.OrdinalIgnoreCase);
 
         public bool Resume(int pid) => _inner.Resume(pid);
-        public void QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
+        public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }
         public void SelfCheck() => _inner.SelfCheck();
     }

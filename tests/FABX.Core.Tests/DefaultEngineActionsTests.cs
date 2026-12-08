@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Fabx.Core.Engine;
 using Fabx.Core.Identity;
 using Fabx.Core.Network;
@@ -13,19 +14,17 @@ namespace Fabx.Core.Tests
         public void Firewall_off_is_reported_and_the_rule_is_still_created()
         {
             var net = new FakeNetwork { Enforcing = false };
-            var dir = TempFiles.NewDir("h");
-            new DefaultEngineActions(new History(dir), net).QuarantineNetwork(Unsigned(@"C:\Users\ana\Downloads\x.exe", pid: 999999));
+            var result = new DefaultEngineActions(new History(TempFiles.NewDir("h")), net).QuarantineNetwork(Unsigned(@"C:\Users\ana\Downloads\x.exe", pid: 999999));
+            Assert.Equal(NetworkQuarantineResult.NotEnforcing, result);
             Assert.Single(net.Blocked);
-            Assert.Contains("firewall de Windows está apagado", string.Join("\n", new History(dir).ReadLast(10)));
         }
 
         [Fact]
         public void Failed_rule_is_reported()
         {
             var net = new FakeNetwork { BlockResult = false };
-            var dir = TempFiles.NewDir("h");
-            new DefaultEngineActions(new History(dir), net).QuarantineNetwork(Unsigned(@"C:\Users\ana\x.exe", pid: 999999));
-            Assert.Contains("no se pudo crear la regla", string.Join("\n", new History(dir).ReadLast(10)));
+            var result = new DefaultEngineActions(new History(TempFiles.NewDir("h")), net).QuarantineNetwork(Unsigned(@"C:\Users\ana\x.exe", pid: 999999));
+            Assert.Equal(NetworkQuarantineResult.Failed, result);
         }
 
         [Fact]
@@ -33,18 +32,16 @@ namespace Fabx.Core.Tests
         {
             var net = new FakeNetwork();
             var dir = TempFiles.NewDir("h");
-            new DefaultEngineActions(new History(dir), net).QuarantineNetwork(Unsigned(@"C:\Users\ana\x.exe", pid: 999999));
+            var result = new DefaultEngineActions(new History(dir), net).QuarantineNetwork(Unsigned(@"C:\Users\ana\x.exe", pid: 999999));
+            Assert.Equal(NetworkQuarantineResult.Blocked, result);
             Assert.Equal(new[] { @"C:\Users\ana\x.exe" }, net.Blocked);
-            Assert.Empty(new History(dir).ReadLast(10));   // the engine writes the decision itself
+            Assert.Empty(new History(dir).ReadLast(10));   // the engine writes the outcome itself
         }
 
         [Fact]
-        public void Without_a_network_quarantine_it_says_so()
-        {
-            var dir = TempFiles.NewDir("h");
-            new DefaultEngineActions(new History(dir)).QuarantineNetwork(Unsigned(@"C:\Users\ana\x.exe", pid: 999999));
-            Assert.Contains("cuarentena de red no disponible", string.Join("\n", new History(dir).ReadLast(10)));
-        }
+        public void Without_a_network_quarantine_it_says_so() =>
+            Assert.Equal(NetworkQuarantineResult.Unavailable,
+                new DefaultEngineActions(new History(TempFiles.NewDir("h"))).QuarantineNetwork(Unsigned(@"C:\Users\ana\x.exe", pid: 999999)));
 
         [Fact]
         public void Self_check_removes_orphan_rules()
@@ -54,6 +51,31 @@ namespace Fabx.Core.Tests
             new DefaultEngineActions(new History(dir), net).SelfCheck();
             Assert.Equal(1, net.OrphanCalls);
             Assert.Contains("2", string.Join("\n", new History(dir).ReadLast(10)));
+        }
+
+        [Fact] // review I2: a firewall turned off later is not silent
+        public void Self_check_reports_when_the_firewall_stops_and_starts_applying_the_rules()
+        {
+            var net = new FakeNetwork { Enforcing = false };
+            net.Blocked.Add(@"C:\Users\ana\Downloads\x.exe");
+            var dir = TempFiles.NewDir("h");
+            var actions = new DefaultEngineActions(new History(dir), net);
+            actions.SelfCheck();
+            actions.SelfCheck();   // told once, not every few minutes
+            var lines = new History(dir).ReadLast(10);
+            Assert.Single(lines, l => l.Contains("apagado"));
+            net.Enforcing = true;
+            actions.SelfCheck();
+            Assert.Contains(new History(dir).ReadLast(10), l => l.Contains("vuelve a aplicar"));
+        }
+
+        [Fact] // with no program in quarantine there is nothing to warn about
+        public void Self_check_says_nothing_about_the_firewall_without_rules()
+        {
+            var net = new FakeNetwork { Enforcing = false };
+            var dir = TempFiles.NewDir("h");
+            new DefaultEngineActions(new History(dir), net).SelfCheck();
+            Assert.Empty(new History(dir).ReadLast(10));
         }
 
         private static ProcessIdentity Unsigned(string path, int pid) =>

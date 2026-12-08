@@ -929,10 +929,22 @@ namespace Fabx.Core.Engine
             bool alreadyFrozen;
             lock (_gate) alreadyFrozen = _frozen.Contains((who.Pid, who.StartTimeUtc));
             var frozenHere = !alreadyFrozen && !IsNeverFreezeImage(who.ImagePath) && SafeFreeze(new[] { who.Pid });
-            try { _actions.QuarantineNetwork(who); }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            NetworkQuarantineResult result;
+            try { result = _actions.QuarantineNetwork(who); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { result = NetworkQuarantineResult.Failed; }
             if (frozenHere) SafeResume(who.Pid);
-            SafeAlert(new EngineAlert(Verdict.QuarantineNetwork, decision.Reason, who, ResourceOf(e), DateTime.UtcNow));
+            // Only a rule that really applies may be called "sin internet" (Review Focus 3).
+            var alert = result switch
+            {
+                NetworkQuarantineResult.Blocked => new EngineAlert(Verdict.QuarantineNetwork, decision.Reason, who, ResourceOf(e), DateTime.UtcNow),
+                NetworkQuarantineResult.NotEnforcing => KeepsInternet("el firewall de Windows está apagado o lo controla otro programa (la regla queda creada)"),
+                NetworkQuarantineResult.Failed => KeepsInternet("no se pudo crear la regla del firewall"),
+                _ => KeepsInternet("cuarentena de red no disponible"),
+            };
+            SafeAlert(alert);
+
+            EngineAlert KeepsInternet(string why) =>
+                new(Verdict.AlertOnly, $"{why}: este programa sin firma sigue con internet", who, ResourceOf(e), DateTime.UtcNow);
         }
 
         private void AddPending(int pid, DateTime start, string imagePath, string reason, DateTime now) =>

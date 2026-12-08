@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Fabx.Core.Config;
 using Fabx.Core.Engine;
+using Fabx.Core.Identity;
 using Xunit;
 
 namespace Fabx.Core.Tests
@@ -68,6 +70,33 @@ namespace Fabx.Core.Tests
             Assert.False(guards.IsGuarded(missing));
             guards.Update(new Dictionary<string, GuardedFileSpec>());
             Assert.False(guards.IsGuarded(file));
+        }
+
+        [Fact] // review M2: an unsigned program named like the app (a fake chrome.exe) does not free the app's files
+        public void A_program_identified_as_not_the_app_does_not_count_as_the_app_running()
+        {
+            var file = TempFiles.NewFile("Cookies");
+            using var impostor = StartCopy("fabx-impostor-" + Guid.NewGuid().ToString("N") + ".exe");
+            try
+            {
+                Thread.Sleep(200);
+                var spec = Spec(System.IO.Path.GetFileName(impostor.MainModule!.FileName));
+                using var guards = NewGuards();
+                guards.Update(new Dictionary<string, GuardedFileSpec> { [file] = spec });
+                Assert.False(guards.IsGuarded(file));   // by name it is the app
+                var notOwners = new Dictionary<int, DateTime> { [impostor.Id] = ProcessIdentity.StartTimeOf(impostor.Id)!.Value };
+                guards.Update(new Dictionary<string, GuardedFileSpec> { [file] = spec }, notOwners);
+                Assert.True(guards.IsGuarded(file));
+            }
+            finally { impostor.Kill(); }
+        }
+
+        /// <summary>The test helper under another exe name, in a folder of its own, waiting.</summary>
+        internal static Process StartCopy(string exeName)
+        {
+            var exe = TempFiles.NewPath(exeName);
+            System.IO.File.Copy(TestHelper.Path, exe);
+            return Process.Start(new ProcessStartInfo(exe, "wait") { UseShellExecute = false, CreateNoWindow = true })!;
         }
     }
 }

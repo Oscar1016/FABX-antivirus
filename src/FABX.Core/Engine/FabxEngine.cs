@@ -72,6 +72,7 @@ namespace Fabx.Core.Engine
         private volatile RealFileGuards? _realGuards;
         private Timer? _realGuardsTimer;
         private readonly HashSet<int> _ownerPids = new();
+        private readonly Dictionary<int, DateTime> _notOwners = new();   // under the _ownerPids lock
         private readonly Dictionary<string, OplockGuard> _guards = new(StringComparer.OrdinalIgnoreCase);
         private volatile GuardedFiles _guarded = new();
         private bool _filesStarted;
@@ -202,7 +203,9 @@ namespace Fabx.Core.Engine
                     finally { p.Dispose(); }
                 }
             }
-            guards.Update(_guarded.Exact);
+            Dictionary<int, DateTime> notOwners;
+            lock (_ownerPids) notOwners = new Dictionary<int, DateTime>(_notOwners);
+            guards.Update(_guarded.Exact, notOwners);
         }
 
         private void UpdateRealGuardsSafely()
@@ -225,11 +228,34 @@ namespace Fabx.Core.Engine
             foreach (var spec in specs) guards.Disarm(spec);
         }
 
+        /// <summary>
+        /// A program with an owner's exe name that is not that owner (an unsigned chrome.exe): it no longer counts as
+        /// the application running, so the files it freed when it started are held again, before it is let go
+        /// (a new program from a user folder is held while it is identified).
+        /// </summary>
+        private void NoteImpostor(ProcessIdentity who)
+        {
+            if (_realGuards is null || who.ImagePath.Length == 0) return;
+            var specs = OwnerSpecs(ExeNameOf(who.ImagePath));
+            if (specs.Count == 0 || specs.Any(s => ProcessRules.IsOwner(s, who))) return;
+            lock (_ownerPids)
+            {
+                _ownerPids.Remove(who.Pid);
+                if (_notOwners.Count > MaxRemembered) _notOwners.Clear();
+                _notOwners[who.Pid] = who.StartTimeUtc;
+            }
+            UpdateRealGuardsSafely();
+        }
+
         // A few seconds after an owner closes, its files are held again (one update for a burst of exits).
         private void OnOwnerMaybeStopped(int pid)
         {
             bool wasOwner;
-            lock (_ownerPids) wasOwner = _ownerPids.Remove(pid);
+            lock (_ownerPids)
+            {
+                _notOwners.Remove(pid);
+                wasOwner = _ownerPids.Remove(pid);
+            }
             if (!wasOwner) return;
             lock (_gate) _realGuardsTimer?.Change(OwnerExitDelay, Timeout.InfiniteTimeSpan);
         }
@@ -417,6 +443,7 @@ namespace Fabx.Core.Engine
                     CommandLine = browserStart.CommandLine ?? ProcessIdentity.CommandLineOf(identity.Pid),
                     Parent = browserStart.Parent ?? IdentifyParent(identity),
                 };
+            if (isStart) NoteImpostor(identity);
             var parentQuarantined = isStart && (isBrowser || ProcessRules.IsScriptHost(_config, identity)) && IsParentQuarantined(identity);
             var parentFrozen = isStart && IsParentFrozen(identity);
 

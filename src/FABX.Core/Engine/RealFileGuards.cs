@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Fabx.Core.Config;
+using Fabx.Core.Identity;
 using Fabx.Core.Oplocks;
 
 namespace Fabx.Core.Engine
@@ -15,7 +16,8 @@ namespace Fabx.Core.Engine
     /// owns them is closed: nobody legitimate reads them then, so a reader is held until it is identified,
     /// like a decoy reader. While the owner runs nothing is held, so the application is never slowed down.
     /// An owner counts as running if any process on the machine has its exe name (less protection when two
-    /// users share a browser, never a blocked browser).
+    /// users share a browser, never a blocked browser), except a process already identified as someone else
+    /// (an unsigned program called chrome.exe).
     /// </summary>
     internal sealed class RealFileGuards : IDisposable
     {
@@ -32,9 +34,10 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>Holds every existing file whose owner is closed; lets go of the rest.</summary>
-        public void Update(IReadOnlyDictionary<string, GuardedFileSpec> files)
+        /// <param name="notOwners">Processes with an owner's exe name identified as someone else: PID and start time.</param>
+        public void Update(IReadOnlyDictionary<string, GuardedFileSpec> files, IReadOnlyDictionary<int, DateTime>? notOwners = null)
         {
-            var running = RunningExeNames();
+            var running = RunningExeNames(notOwners);
             var toArm = new List<OplockGuard>();
             lock (_gate)
             {
@@ -77,18 +80,24 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>Some process on the machine has the exe name of one of the owners.</summary>
-        public static bool OwnerRunning(GuardedFileSpec spec) => IsRunning(spec, RunningExeNames());
+        public static bool OwnerRunning(GuardedFileSpec spec) => IsRunning(spec, RunningExeNames(null));
 
         private static bool IsRunning(GuardedFileSpec spec, HashSet<string> running) =>
             spec.Owners.Any(o => running.Contains(Path.GetFileNameWithoutExtension(o.ExeName)));
 
         // One snapshot of the process list instead of one per owner.
-        private static HashSet<string> RunningExeNames()
+        private static HashSet<string> RunningExeNames(IReadOnlyDictionary<int, DateTime>? notOwners)
         {
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in Process.GetProcesses())
             {
-                try { names.Add(p.ProcessName); }
+                try
+                {
+                    // Still the same process (its PID was not reused by a newer one).
+                    if (notOwners is not null && notOwners.TryGetValue(p.Id, out var start)
+                        && ProcessIdentity.StartTimeOf(p.Id) is { } now && (now - start).Duration() <= TimeSpan.FromSeconds(1)) continue;
+                    names.Add(p.ProcessName);
+                }
                 catch (InvalidOperationException) { /* exited meanwhile */ }
                 finally { p.Dispose(); }
             }

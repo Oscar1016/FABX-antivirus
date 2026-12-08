@@ -923,6 +923,32 @@ namespace Fabx.Core.Tests
             finally { ProcessFreezer.Resume(p.Id); if (!p.HasExited) p.Kill(); owner.Kill(); }
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")] // review M2
+        public void A_program_named_like_the_app_but_not_signed_by_it_does_not_free_the_files()
+        {
+            Elevation.RequireAdmin();
+            var real = TempFiles.NewFile(@"José Núñez\Login Data");
+            var impostorName = "fabx-impostor-" + Guid.NewGuid().ToString("N") + ".exe";
+            var config = GuardedConfig(real, ownerExe: impostorName);   // the real app is signed by "Nadie"
+            using var engine = StartedEngine(config, out var fake, Profiles.NewProfile("ana"));
+            using var impostor = RealFileGuardsTests.StartCopy(impostorName);   // unsigned: not the app
+            var result = TempFiles.NewPath();
+            Process? p = null;
+            try
+            {
+                Thread.Sleep(2000);   // seen starting (the files are let go at once), then identified
+                p = TestHelper.Start("open", real, result);
+                Thread.Sleep(2500);
+                Assert.False(File.Exists(result));
+                Assert.Contains(fake.Frozen, f => f.Contains(p.Id));
+            }
+            finally
+            {
+                if (p is not null) { ProcessFreezer.Resume(p.Id); if (!p.HasExited) p.Kill(); p.Dispose(); }
+                impostor.Kill();
+            }
+        }
+
         /// <summary><see cref="FabxConfig.SafeDefault"/> guarding one file by absolute path, owned by a program nobody signs.</summary>
         internal static FabxConfig GuardedConfig(string path, string ownerExe)
         {

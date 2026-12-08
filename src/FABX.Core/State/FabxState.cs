@@ -29,6 +29,33 @@ namespace Fabx.Core.State
         [DataMember(Name = "createdUtc")] public DateTime CreatedUtc { get; set; }
     }
 
+    /// <summary>Why a group of processes was frozen.</summary>
+    [DataContract]
+    public enum FreezeKind
+    {
+        [EnumMember] Other,
+        /// <summary>Opened a decoy.</summary>
+        [EnumMember] Decoy,
+        /// <summary>Read a guarded real file.</summary>
+        [EnumMember] GuardedFile,
+        /// <summary>Launched a browser to drive it (remote debugging, hidden).</summary>
+        [EnumMember] BrowserDebug,
+        /// <summary>An unsigned program run as administrator.</summary>
+        [EnumMember] AdminRun,
+        /// <summary>A program without internet launched a script host or a browser.</summary>
+        [EnumMember] QuarantinedChild,
+    }
+
+    /// <summary>What a process is in its group.</summary>
+    [DataContract]
+    public enum MemberRole
+    {
+        [EnumMember] Culprit,
+        /// <summary>The program that launched the culprit (a browser's launcher).</summary>
+        [EnumMember] Launcher,
+        [EnumMember] Child,
+    }
+
     /// <summary>A process FABX froze and that waits for the user's decision.</summary>
     [DataContract]
     public sealed class PendingFreeze
@@ -38,6 +65,29 @@ namespace Fabx.Core.State
         [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
         [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get; set; }
+        /// <summary>"pid-start ticks (UTC)" of the culprit. Empty in Plan 3 state files: each member is its own group.</summary>
+        [DataMember(Name = "group")] public string Group { get; set; } = "";
+        [DataMember(Name = "kind")] public FreezeKind Kind { get; set; }
+        [DataMember(Name = "role")] public MemberRole Role { get; set; }
+        /// <summary>The decoy or guarded file that caused the freeze.</summary>
+        [DataMember(Name = "resource")] public string? Resource { get; set; }
+        [DataMember(Name = "resourceLabel")] public string? ResourceLabel { get; set; }
+        [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
+        [DataMember(Name = "signer")] public string? Signer { get; set; }
+        [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
+        /// <summary>-1 when it could not be read.</summary>
+        [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
+
+        /// <summary>The group this member belongs to; a member without one is a group of its own.</summary>
+        public string GroupKey => string.IsNullOrEmpty(Group) ? $"{Pid}-{StartTimeUtc.Ticks}" : Group;
+
+        // The serializer runs no initializers: what a Plan 3 file lacks gets its default here, and a null never comes out.
+        [OnDeserializing]
+        private void SetDefaults(StreamingContext _)
+        {
+            ImagePath = Reason = Group = Sha256 = SignatureState = "";
+            SessionId = -1;
+        }
     }
 
     [DataContract]

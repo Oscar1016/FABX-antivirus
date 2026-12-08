@@ -34,6 +34,12 @@ namespace Fabx.Core.Engine
         /// <summary>Thaws a process frozen while it was being identified, when the decision says it may go on.</summary>
         bool Resume(int pid);
 
+        /// <summary>Thaws a process whatever its suspend counts (a decision to let it go on).</summary>
+        bool ResumeFully(int pid);
+
+        /// <summary>Ends a process (a decision to close it). Never a protected process.</summary>
+        bool Kill(int pid);
+
         /// <summary>Takes the program off the internet and says whether it worked; the engine words the alert from that.</summary>
         NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who);
 
@@ -69,6 +75,10 @@ namespace Fabx.Core.Engine
         }
 
         public bool Resume(int pid) => ProcessFreezer.Resume(pid);
+
+        public bool ResumeFully(int pid) => ProcessFreezer.ResumeFully(pid);
+
+        public bool Kill(int pid) => ProcessFreezer.Kill(pid);
 
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {

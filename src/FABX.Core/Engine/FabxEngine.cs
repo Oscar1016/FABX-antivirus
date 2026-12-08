@@ -99,6 +99,25 @@ namespace Fabx.Core.Engine
 
         internal FabxState CurrentState => _state;
 
+        /// <summary>
+        /// The pendings of an earlier run: one whose PID is no longer the same process (start time within a second)
+        /// is dropped; the others are remembered as frozen, so a new event does not freeze them a second time.
+        /// </summary>
+        internal void RecoverPending()
+        {
+            lock (_gate)
+            {
+                var removed = _state.Pending.RemoveAll(p =>
+                    ProcessIdentity.StartTimeOf(p.Pid) is not { } live || (live - p.StartTimeUtc).Duration() > SameStartTolerance);
+                foreach (var p in _state.Pending)
+                {
+                    _frozen.Add((p.Pid, p.StartTimeUtc));
+                    _acted[(p.Pid, p.StartTimeUtc)] = FreezeRank;
+                }
+                if (removed > 0) Save();
+            }
+        }
+
         /// <summary>The decoys being watched now (FABX created them and they are intact).</summary>
         internal IReadOnlyCollection<string> DecoyPaths => _decoys.Keys.ToList();
 
@@ -111,6 +130,7 @@ namespace Fabx.Core.Engine
                 _started = true;
             }
 
+            RecoverPending();
             PrepareDecoys();
             _guarded = ResolveGuarded(_config, _options.Profiles, _decoys.Keys);
 
@@ -469,8 +489,12 @@ namespace Fabx.Core.Engine
                 }
 
                 var decision = _decisions.Decide(e, identity, _state, DateTime.UtcNow, parentQuarantined);
+                PendingFreeze? joined = null;
                 if (parentFrozen && !IsNeverFreeze(identity))
+                {
                     decision = new Decision(Verdict.Freeze, "hijo de un proceso congelado");
+                    joined = PendingOf(identity.ParentPid);
+                }
                 if (gone) decision = AfterExit(decision);
                 // Every decoy the real application opens is retired, even when its alert is not repeated.
                 var retire = decision.RetireDecoy && e is DecoyOpened opened ? opened.Path : null;
@@ -500,7 +524,7 @@ namespace Fabx.Core.Engine
                 if (_acted.Count > MaxRemembered) _acted.Clear();
                 _acted[key] = rank;
                 if (rank == FreezeRank)
-                    return (Freeze(e, decision, identity, preFrozen) ? new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes") : null, false, retire, disarm);
+                    return (Freeze(e, decision, identity, preFrozen, joined) ? new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes") : null, false, retire, disarm);
                 if (preFrozen) SafeResume(identity.Pid);
                 SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, identity, ResourceOf(e), DateTime.UtcNow));
                 return (null, false, retire, disarm);
@@ -859,6 +883,13 @@ namespace Fabx.Core.Engine
             return parent is null || parent.StartTimeUtc > who.StartTimeUtc ? null : Identify(parent, who.StartTimeUtc);
         }
 
+        /// <summary>The pending of the live process with this PID (the same process, not a reused PID), if FABX froze it.</summary>
+        private PendingFreeze? PendingOf(int pid)
+        {
+            if (ProcessIdentity.StartTimeOf(pid) is not { } start) return null;
+            return _state.Pending.LastOrDefault(p => p.Pid == pid && (p.StartTimeUtc - start).Duration() <= SameStartTolerance);
+        }
+
         private bool IsParentFrozen(ProcessIdentity who)
         {
             var parent = ProcessIdentity.Peek(who.ParentPid);
@@ -938,7 +969,8 @@ namespace Fabx.Core.Engine
         // ---- actions (called under _gate unless said otherwise) ---------------------------
 
         /// <returns>True when the process must also lose internet (an unsigned program run as administrator).</returns>
-        private bool Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen)
+        /// <param name="joined">The pending of the frozen parent: the process joins its group instead of starting one.</param>
+        private bool Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen, PendingFreeze? joined = null)
         {
             var now = DateTime.UtcNow;
             var key = (who.Pid, who.StartTimeUtc);
@@ -950,10 +982,13 @@ namespace Fabx.Core.Engine
                 return false;
             }
             _frozen.Add(key);
-            AddPending(who.Pid, who.StartTimeUtc, who.ImagePath, decision.Reason, now);
+            var group = joined is null
+                ? new FreezeGroup($"{who.Pid}-{who.StartTimeUtc.Ticks}", KindOf(e, decision), ResourceOf(e), LabelOf(e))
+                : new FreezeGroup(joined.GroupKey, joined.Kind, joined.Resource, joined.ResourceLabel);
+            AddPending(who.Pid, who.StartTimeUtc, who.ImagePath, decision.Reason, now, group, joined is null ? MemberRole.Culprit : MemberRole.Child, who);
 
             if (!Tree.TryGetParent(who.Pid, out _)) Tree.Started(who.Pid, who.ParentPid, who.StartTimeUtc);
-            FreezeDescendants(who.Pid, $"hijo del proceso {who.Pid}: {decision.Reason}", now);
+            FreezeDescendants(who.Pid, $"hijo del proceso {who.Pid}: {decision.Reason}", now, group);
 
             // The program that launched the browser to drive it is the real culprit (§5.3).
             if (decision.IncludeParent && e is ProcessStarted { Parent: { } parent } && CanFreezeParent(parent))
@@ -962,10 +997,10 @@ namespace Fabx.Core.Engine
                 if (_frozen.Contains(parentKey) || SafeFreeze(new[] { parent.Pid }))
                 {
                     if (_frozen.Add(parentKey))
-                        AddPending(parent.Pid, parent.StartTimeUtc, parent.ImagePath, $"lanzó el proceso {who.Pid}: {decision.Reason}", now);
+                        AddPending(parent.Pid, parent.StartTimeUtc, parent.ImagePath, $"lanzó el proceso {who.Pid}: {decision.Reason}", now, group, MemberRole.Launcher, parent);
                     _acted[parentKey] = FreezeRank;
                     if (!Tree.TryGetParent(parent.Pid, out _)) Tree.Started(parent.Pid, parent.ParentPid, parent.StartTimeUtc);
-                    FreezeDescendants(parent.Pid, $"hijo del proceso {parent.Pid}: {decision.Reason}", now);
+                    FreezeDescendants(parent.Pid, $"hijo del proceso {parent.Pid}: {decision.Reason}", now, group);
                 }
             }
             Save();
@@ -978,7 +1013,7 @@ namespace Fabx.Core.Engine
         }
 
         // Every descendant the tree saw start, except Windows processes that are never frozen.
-        private void FreezeDescendants(int rootPid, string reason, DateTime now)
+        private void FreezeDescendants(int rootPid, string reason, DateTime now, FreezeGroup group)
         {
             foreach (var pid in Tree.Descendants(rootPid))
             {
@@ -989,7 +1024,7 @@ namespace Fabx.Core.Engine
                 if (!SafeFreeze(new[] { pid })) continue;
                 _frozen.Add((pid, child.StartTimeUtc));
                 _acted[(pid, child.StartTimeUtc)] = FreezeRank;
-                AddPending(pid, child.StartTimeUtc, child.ImagePath, reason, now);
+                AddPending(pid, child.StartTimeUtc, child.ImagePath, reason, now, group, MemberRole.Child, null);
             }
         }
 
@@ -1074,8 +1109,34 @@ namespace Fabx.Core.Engine
                 new(Verdict.AlertOnly, $"{why}: este programa sin firma sigue con internet", who, ResourceOf(e), DateTime.UtcNow);
         }
 
-        private void AddPending(int pid, DateTime start, string imagePath, string reason, DateTime now) =>
-            _state.Pending.Add(new PendingFreeze { Pid = pid, StartTimeUtc = start, ImagePath = imagePath, Reason = reason, FrozenUtc = now });
+        /// <param name="identity">Who it is, when already identified; else what the engine remembers of it (no hashing under the lock).</param>
+        private void AddPending(int pid, DateTime start, string imagePath, string reason, DateTime now, FreezeGroup group, MemberRole role, ProcessIdentity? identity)
+        {
+            if (identity is null) _identities.TryGetValue((pid, start), out identity);
+            _state.Pending.Add(new PendingFreeze
+            {
+                Pid = pid, StartTimeUtc = start, ImagePath = imagePath, Reason = reason, FrozenUtc = now,
+                Group = group.Id, Kind = group.Kind, Role = role, Resource = group.Resource, ResourceLabel = group.Label,
+                Sha256 = identity?.Sha256 ?? "", Signer = identity?.Signature.Signer,
+                SignatureState = identity?.Signature.State.ToString() ?? "",
+                SessionId = Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)pid, out var session) ? (int)session : -1,
+            });
+        }
+
+        private static FreezeKind KindOf(SecurityEvent e, Decision decision) =>
+            decision.IncludeParent ? FreezeKind.BrowserDebug
+            : decision.Verdict == Verdict.FreezeAndWarnAdmin ? FreezeKind.AdminRun
+            : decision.Reason is DecisionEngine.QuarantinedScriptHostReason or DecisionEngine.QuarantinedBrowserReason ? FreezeKind.QuarantinedChild
+            : e is DecoyOpened ? FreezeKind.Decoy
+            : e is GuardedFileOpened ? FreezeKind.GuardedFile
+            : FreezeKind.Other;
+
+        private static string? LabelOf(SecurityEvent e) => e switch
+        {
+            DecoyOpened d => d.Label,
+            GuardedFileOpened g => g.Spec.Label,
+            _ => null,
+        };
 
         private bool SafeFreeze(IReadOnlyList<int> pids)
         {
@@ -1126,6 +1187,8 @@ namespace Fabx.Core.Engine
             GuardedFileOpened g => g.Path,
             _ => null,
         };
+
+        private sealed record FreezeGroup(string Id, FreezeKind Kind, string? Resource, string? Label);
 
         private sealed record QueuedEvent(SecurityEvent Event, ProcessSnapshot? Snapshot);
 

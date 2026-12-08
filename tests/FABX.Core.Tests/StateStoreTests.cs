@@ -26,6 +26,37 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void Plan3_pending_without_group_loads_as_its_own_group()
+        {
+            var dir = TempFiles.NewDir("state");
+            File.WriteAllText(Path.Combine(dir, "state.json"), @"{""installedUtc"":""2026-12-01T00:00:00.0000000Z"",""pending"":[{""pid"":42,""startTimeUtc"":""2026-12-01T10:00:00.0000000Z"",""imagePath"":""C:\\x.exe"",""reason"":""abrio un cebo"",""frozenUtc"":""2026-12-01T10:01:00.0000000Z""}]}");
+            var store = new StateStore(dir);
+            var s = store.Load();
+            Assert.Null(store.LastLoadError);
+            var p = Assert.Single(s.Pending);
+            Assert.Equal(string.Empty, p.Group);
+            Assert.Equal($"42-{p.StartTimeUtc.Ticks}", p.GroupKey);
+            Assert.Equal(FreezeKind.Other, p.Kind);
+            Assert.Equal(MemberRole.Culprit, p.Role);
+            Assert.Equal(string.Empty, p.Sha256);
+            Assert.Equal(string.Empty, p.SignatureState);
+            Assert.Null(p.Resource);
+            Assert.Equal(-1, p.SessionId);
+        }
+
+        [Fact]
+        public void Group_and_details_roundtrip()
+        {
+            var dir = TempFiles.NewDir("state"); var store = new StateStore(dir);
+            var s = store.Load();
+            s.Pending.Add(new PendingFreeze { Pid = 7, Group = "7-123", Kind = FreezeKind.BrowserDebug, Role = MemberRole.Launcher, Resource = @"C:\cebo", ResourceLabel = "cartera", Sha256 = "AB", Signer = "Vendor", SignatureState = "Valid", SessionId = 2 });
+            store.Save(s);
+            var p = new StateStore(dir).Load().Pending.Single();
+            Assert.Equal(("7-123", FreezeKind.BrowserDebug, MemberRole.Launcher), (p.Group, p.Kind, p.Role));
+            Assert.Equal(("cartera", "AB", "Vendor", "Valid", 2), (p.ResourceLabel, p.Sha256, p.Signer, p.SignatureState, p.SessionId));
+        }
+
+        [Fact]
         public void Missing_state_is_new_without_error()
         {
             var store = new StateStore(TempFiles.NewDir("state"));

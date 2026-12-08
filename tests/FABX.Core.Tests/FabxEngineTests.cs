@@ -763,6 +763,115 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+        [Fact]
+        public void A_frozen_decoy_reader_forms_a_group_with_its_details()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                var who = ProcessIdentity.Capture(p.Id)!;
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cartera de prueba"), who);
+                var pending = Assert.Single(engine.CurrentState.Pending, x => x.Pid == p.Id);
+                Assert.Equal($"{p.Id}-{who.StartTimeUtc.Ticks}", pending.Group);
+                Assert.Equal(FreezeKind.Decoy, pending.Kind);
+                Assert.Equal(MemberRole.Culprit, pending.Role);
+                Assert.Equal(@"C:\cebo", pending.Resource);
+                Assert.Equal("cartera de prueba", pending.ResourceLabel);
+                Assert.Equal(who.Sha256, pending.Sha256);
+                Assert.NotEmpty(pending.Sha256);
+                Assert.Equal(who.Signature.State.ToString(), pending.SignatureState);
+                Assert.True(pending.SessionId >= 0);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void A_browser_debug_freeze_puts_the_launcher_in_the_browser_group()
+        {
+            var (engine, _) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            Thread.Sleep(50);
+            using var browser = TestHelper.Start("wait", "--remote-debugging-port=9222");
+            try
+            {
+                var who = ProcessIdentity.Capture(browser.Id)! with
+                {
+                    ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    ParentPid = parent.Id,
+                    Signature = new SignatureInfo(SignatureState.Valid, "Google LLC"),
+                    IsElevated = false,
+                };
+                engine.Handle(new ProcessStarted(browser.Id, DateTime.UtcNow, parent.Id), who);
+                var culprit = Assert.Single(engine.CurrentState.Pending, x => x.Pid == browser.Id);
+                var launcher = Assert.Single(engine.CurrentState.Pending, x => x.Pid == parent.Id);
+                Assert.Equal(MemberRole.Culprit, culprit.Role);
+                Assert.Equal(MemberRole.Launcher, launcher.Role);
+                Assert.Equal(culprit.Group, launcher.Group);
+                Assert.Equal(FreezeKind.BrowserDebug, culprit.Kind);
+                Assert.Equal(FreezeKind.BrowserDebug, launcher.Kind);
+            }
+            finally { parent.Kill(); browser.Kill(); }
+        }
+
+        [Fact]
+        public void A_child_of_a_frozen_process_joins_its_group()
+        {
+            var (engine, _) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(parent.Id));
+                var child = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Program Files\App\helper.exe", "EE",
+                    new SignatureInfo(SignatureState.Valid, "Some Vendor"), DateTime.UtcNow);
+                engine.Handle(new ProcessStarted(child.Pid, DateTime.UtcNow, parent.Id), child);
+                var culprit = Assert.Single(engine.CurrentState.Pending, x => x.Pid == parent.Id);
+                var member = Assert.Single(engine.CurrentState.Pending, x => x.Pid == child.Pid);
+                Assert.Equal(culprit.Group, member.Group);
+                Assert.Equal(MemberRole.Child, member.Role);
+                Assert.Equal(FreezeKind.Decoy, member.Kind);
+                Assert.Equal("EE", member.Sha256);
+                Assert.Equal("Some Vendor", member.Signer);
+            }
+            finally { parent.Kill(); }
+        }
+
+        [Fact]
+        public void Pending_that_is_no_longer_the_same_process_is_dropped_at_start()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                var start = ProcessIdentity.StartTimeOf(p.Id)!.Value;
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = p.Id, StartTimeUtc = start.AddMinutes(-5), ImagePath = "x.exe", Reason = "antiguo" });
+                engine.RecoverPending();
+                Assert.Empty(engine.CurrentState.Pending);
+                Assert.Empty(fake.Calls);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void Pending_still_frozen_is_kept_at_start_and_not_frozen_again()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                Assert.True(ProcessFreezer.Suspend(p.Id));
+                var who = ProcessIdentity.Capture(p.Id)!;
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = p.Id, StartTimeUtc = who.StartTimeUtc, ImagePath = who.ImagePath, Reason = "antes" });
+                engine.RecoverPending();
+                Assert.Single(engine.CurrentState.Pending, x => x.Pid == p.Id);
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who);
+                Assert.DoesNotContain(fake.Calls, c => c.StartsWith("freeze"));
+                Assert.Single(engine.CurrentState.Pending, x => x.Pid == p.Id);
+            }
+            finally { ProcessFreezer.ResumeFully(p.Id); p.Kill(); }
+        }
+
         // ---- helpers -----------------------------------------------------------------------
 
         /// <summary>The live test helper, presented with another path and a valid signature.</summary>
@@ -814,6 +923,8 @@ namespace Fabx.Core.Tests
 
         public bool Freeze(IReadOnlyList<int> pids) { lock (Frozen) { Frozen.Add(pids.ToList()); Calls.Add("freeze " + string.Join(" ", pids)); } return true; }
         public bool Resume(int pid) { lock (Frozen) { Resumed.Add(pid); Calls.Add("resume " + pid); } return true; }
+        public bool ResumeFully(int pid) { lock (Frozen) Calls.Add("resumefully " + pid); return true; }
+        public bool Kill(int pid) { lock (Frozen) Calls.Add("kill " + pid); return true; }
         /// <summary>What the next quarantines report.</summary>
         public NetworkQuarantineResult QuarantineResult { get; set; } = NetworkQuarantineResult.Blocked;
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) { lock (Frozen) { Quarantined.Add(who); Calls.Add("quarantine " + who.Pid); } return QuarantineResult; }
@@ -853,6 +964,8 @@ namespace Fabx.Core.Tests
             string.Equals(ProcessIdentity.ImagePathOf(pid), Path.GetFullPath(TestHelper.Path), StringComparison.OrdinalIgnoreCase);
 
         public bool Resume(int pid) => _inner.Resume(pid);
+        public bool ResumeFully(int pid) => _inner.ResumeFully(pid);
+        public bool Kill(int pid) => _inner.Kill(pid);
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }
         public void SelfCheck(IReadOnlyCollection<string> runningQuarantined) => _inner.SelfCheck(runningQuarantined);

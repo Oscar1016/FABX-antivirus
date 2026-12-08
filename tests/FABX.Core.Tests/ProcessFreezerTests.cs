@@ -74,6 +74,52 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+        [Fact]
+        public void ResumeFully_thaws_a_process_suspended_twice()
+        {
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(150);
+                Assert.True(ProcessFreezer.Suspend(p.Id));
+                Assert.True(ProcessFreezer.Suspend(p.Id));
+                Assert.True(ProcessFreezer.IsFrozen(p.Id));
+                Assert.True(ProcessFreezer.Resume(p.Id));
+                Assert.True(ProcessFreezer.IsFrozen(p.Id));   // one resume is not enough
+                Assert.True(ProcessFreezer.ResumeFully(p.Id));
+                Assert.False(ProcessFreezer.IsFrozen(p.Id));
+                Assert.False(Suspension.IsFrozen(p));
+            }
+            finally { ProcessFreezer.ResumeFully(p.Id); p.Kill(); }
+        }
+
+        [Fact]
+        public void Kill_ends_a_frozen_process_with_code_1()
+        {
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(150);
+                Assert.True(ProcessFreezer.Suspend(p.Id));
+                Assert.True(ProcessFreezer.Kill(p.Id));
+                Assert.True(p.WaitForExit(5000));
+                Assert.Equal(1, p.ExitCode);
+            }
+            finally { try { p.Kill(); } catch (System.InvalidOperationException) { } }
+        }
+
+        [Fact] // never calls Kill on the real explorer: a failing test must not take the desktop down
+        public void Kill_never_touches_explorer_or_fabx()
+        {
+            Assert.False(ProcessFreezer.Kill(4));
+            Assert.False(ProcessFreezer.Kill(Process.GetCurrentProcess().Id));
+            var explorer = Process.GetProcessesByName("explorer").FirstOrDefault();
+            if (explorer is not null) Assert.True(ProcessFreezer.IsProtected(explorer.Id));   // the check Kill and Suspend share
+            using var p = TestHelper.Start("wait");
+            try { Assert.False(ProcessFreezer.IsProtected(p.Id)); }
+            finally { p.Kill(); }
+        }
+
         private static int FindUnusedPid()
         {
             var used = Process.GetProcesses().Select(x => x.Id).ToHashSet();

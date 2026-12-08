@@ -1,6 +1,9 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using static Fabx.Core.Native.NativeMethods;
@@ -35,6 +38,68 @@ namespace Fabx.Core.Freezing
             using var handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
             if (handle.IsInvalid) return false;
             return NtResumeProcess(handle) >= 0;
+        }
+
+        /// <summary>Thaws a process whatever its suspend counts: resumes until no thread is left suspended (64 times at most).</summary>
+        public static bool ResumeFully(int pid)
+        {
+            if (pid <= 4 || pid == CurrentPid) return false;
+            using var handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
+            if (handle.IsInvalid) return false;
+            for (var i = 0; i < 64; i++)
+            {
+                if (SuspendCounts(pid) is not { } counts || !counts.Any(c => c > 0)) return true;
+                if (NtResumeProcess(handle) < 0) return false;
+            }
+            return SuspendCounts(pid) is not { } last || !last.Any(c => c > 0);
+        }
+
+        /// <summary>Whether every thread of the process is suspended.</summary>
+        public static bool IsFrozen(int pid) =>
+            SuspendCounts(pid) is { Count: > 0 } counts && counts.All(c => c > 0);
+
+        /// <summary>
+        /// Ends the process (exit code 1). Same last line of defence as <see cref="Suspend"/>: never Idle, System,
+        /// FABX itself, a critical process or the real desktop shell.
+        /// </summary>
+        public static bool Kill(int pid)
+        {
+            if (pid <= 4 || pid == CurrentPid) return false;
+            using var handle = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (handle.IsInvalid) return false;
+            if (IsProtectedFromFreezing(handle)) return false;
+            return TerminateProcess(handle, 1);
+        }
+
+        /// <summary>Whether FABX refuses to freeze or kill this process (critical, the real explorer, or unreadable). Only queries it.</summary>
+        internal static bool IsProtected(int pid)
+        {
+            using var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            return handle.IsInvalid || IsProtectedFromFreezing(handle);
+        }
+
+        /// <summary>The suspend count of every thread of the process; null when the threads cannot be listed. A thread that cannot be opened counts 0.</summary>
+        private static List<uint>? SuspendCounts(int pid)
+        {
+            var snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if (snapshot == InvalidHandleValue) return null;
+            try
+            {
+                var counts = new List<uint>();
+                var entry = new THREADENTRY32 { dwSize = (uint)Marshal.SizeOf<THREADENTRY32>() };
+                if (!Thread32First(snapshot, ref entry)) return null;
+                do
+                {
+                    if (entry.th32OwnerProcessID != (uint)pid) continue;
+                    var thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, entry.th32ThreadID);
+                    if (thread == IntPtr.Zero) { counts.Add(0); continue; }
+                    try { counts.Add(NtQueryInformationThread(thread, ThreadSuspendCount, out var count, sizeof(uint), out _) == 0 ? count : 0); }
+                    finally { CloseHandle(thread); }
+                    entry.dwSize = (uint)Marshal.SizeOf<THREADENTRY32>();
+                } while (Thread32Next(snapshot, ref entry));
+                return counts;
+            }
+            finally { CloseHandle(snapshot); }
         }
 
         private static bool IsProtectedFromFreezing(SafeProcessHandle handle)

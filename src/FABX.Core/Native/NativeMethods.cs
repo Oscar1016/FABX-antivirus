@@ -78,6 +78,51 @@ namespace Fabx.Core.Native
         [DllImport("ntdll.dll")]
         public static extern int NtResumeProcess(SafeProcessHandle process);
 
+        public const uint PROCESS_TERMINATE = 0x0001;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
+
+        // ---- Threads (suspend counts) ------------------------------------------------------
+
+        public const uint TH32CS_SNAPTHREAD = 0x00000004;
+        public const uint THREAD_QUERY_LIMITED_INFORMATION = 0x0800;
+        public const int ThreadSuspendCount = 35;
+        public static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct THREADENTRY32
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ThreadID;
+            public uint th32OwnerProcessID;
+            public int tpBasePri;
+            public int tpDeltaPri;
+            public uint dwFlags;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool Thread32First(IntPtr snapshot, ref THREADENTRY32 entry);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool Thread32Next(IntPtr snapshot, ref THREADENTRY32 entry);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenThread(uint desiredAccess, bool inheritHandle, uint threadId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtQueryInformationThread(IntPtr thread, int informationClass, out uint value, int length, out int returnLength);
+
         // ---- Token privileges ------------------------------------------------------------
 
         public const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;

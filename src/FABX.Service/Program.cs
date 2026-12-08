@@ -5,6 +5,7 @@ using System.ServiceProcess;
 using System.Threading;
 using Fabx.Core.Decoys;
 using Fabx.Core.Engine;
+using Fabx.Core.Native;
 using Fabx.Core.Network;
 using Fabx.Core.State;
 
@@ -23,21 +24,24 @@ namespace Fabx.Service
         /// No arguments: run as the Windows service. <c>--console [--config &lt;file&gt;] [--state &lt;folder&gt;]
         /// [--firewall-group FABX-Test-… [--only-descendants-of &lt;pid&gt;]]</c>: run in this window (as administrator,
         /// one at a time, never with the service running) until Enter or Ctrl+C; tests give their own firewall group so
-        /// they never touch FABX's rules, and their own process so FABX acts only on the programs the test starts. <c>--retire-decoys [--state &lt;folder&gt;]</c>:
-        /// remove every decoy FABX created (as administrator, with the service stopped).
+        /// they never touch FABX's rules, and their own process so FABX acts only on the programs the test starts.
+        /// <c>--retire-decoys [--state &lt;folder&gt;]</c>: remove every decoy FABX created (as administrator, with the
+        /// service stopped).
         /// </summary>
         private static int Main(string[] args)
         {
+            // Run as SYSTEM or as an administrator: never follow a folder link a standard user made.
+            var guarded = RedirectionGuard.Enable();
             if (args.Contains("--retire-decoys", StringComparer.OrdinalIgnoreCase)) return RetireDecoys(args);
             if (!args.Contains("--console", StringComparer.OrdinalIgnoreCase))
             {
                 ServiceBase.Run(new FabxService());
                 return 0;
             }
-            return RunConsole(args);
+            return RunConsole(args, guarded);
         }
 
-        private static int RunConsole(string[] args)
+        private static int RunConsole(string[] args, bool guarded)
         {
             var config = ArgValue(args, "--config") ?? EngineHost.DefaultConfigPath;
             var state = ArgValue(args, "--state") ?? ServiceDirectories.DefaultStateDirectory;
@@ -82,6 +86,7 @@ namespace Fabx.Service
             using (var stop = new ManualResetEventSlim())
             {
                 Console.WriteLine("FABX en marcha");   // tests wait for this exact line
+                if (!guarded) Console.WriteLine("Aviso: este Windows no ofrece la protección contra enlaces de carpeta (Redirection Guard)");
                 Console.WriteLine("Pulsa Enter o Ctrl+C para parar. Los procesos congelados seguirán congelados.");
                 Console.Out.Flush();
                 try { Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); }; }

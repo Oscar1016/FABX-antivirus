@@ -17,6 +17,18 @@ namespace Fabx.Core.Native
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern SafeProcessHandle OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
 
+        public const int ProcessRedirectionTrustPolicy = 16;
+        public const uint RedirectionTrustEnforce = 1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY
+        {
+            public uint Flags;   // bit 0: EnforceRedirectionTrust, bit 1: AuditRedirectionTrust
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetProcessMitigationPolicy(int policy, ref PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY buffer, int length);
+
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder exeName, ref int size);
 

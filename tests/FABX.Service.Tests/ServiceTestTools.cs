@@ -94,6 +94,22 @@ namespace Fabx.Service.Tests
 
         public static bool IsSuspended(Process p) => Suspension.IsFrozen(p);
 
+        /// <summary>Whether the process does not follow junctions made by standard users (ProcessRedirectionTrustPolicy).</summary>
+        public static bool RedirectionGuardEnforced(Process p)
+        {
+            using var handle = OpenProcess(ProcessQueryInformation, false, p.Id);
+            return !handle.IsInvalid && GetProcessMitigationPolicy(handle, ProcessRedirectionTrustPolicy, out var flags, sizeof(int)) && (flags & 1) != 0;
+        }
+
+        private const int ProcessQueryInformation = 0x0400;
+        private const int ProcessRedirectionTrustPolicy = 16;
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern Microsoft.Win32.SafeHandles.SafeProcessHandle OpenProcess(int access, bool inherit, int pid);
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessMitigationPolicy(Microsoft.Win32.SafeHandles.SafeProcessHandle process, int policy, out int flags, int size);
+
         /// <summary>
         /// Arguments for FABX in console mode in a test: its own firewall group, and only the programs this test host
         /// starts (FABX watches the whole machine, and must not touch the user's own programs).

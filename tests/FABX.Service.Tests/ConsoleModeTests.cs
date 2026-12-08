@@ -29,6 +29,8 @@ namespace Fabx.Service.Tests
                 var running = WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(30), seen);
                 Assert.True(running, "the service did not report it was running. Exited: " + service.HasExited
                     + (service.HasExited ? " (code " + service.ExitCode + ")" : "") + ". Output: " + string.Join(" | ", seen));
+                // Review M3: as SYSTEM it must not follow a folder link a standard user made.
+                Assert.True(RedirectionGuardEnforced(service), "Redirection Guard is not on");
                 var result = TempFiles.NewPath();
                 using var p = Fabx.Core.Tests.TestHelper.Start("open", decoy, result);
                 try

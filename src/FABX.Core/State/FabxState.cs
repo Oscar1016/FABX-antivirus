@@ -131,10 +131,16 @@ namespace Fabx.Core.State
     {
         /// <summary>The SHA-256, or the image path in capitals when there is no hash.</summary>
         [DataMember(Name = "id")] public string Id { get; set; } = "";
+        /// <summary>The latest path the program was seen at.</summary>
         [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
+        /// <summary>Every path the same program (hash) was seen at, the latest included. Older files lack it: then it is just <see cref="ImagePath"/>.</summary>
+        [DataMember(Name = "paths")] public List<string> Paths { get => _paths ??= new List<string>(); set => _paths = value; }
+        private List<string>? _paths;
         [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
         [DataMember(Name = "signer")] public string? Signer { get; set; }
         [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
+        /// <summary>The user chose "Mantener bloqueado": still listed, no new warning.</summary>
+        [DataMember(Name = "dismissed")] public bool Dismissed { get; set; }
         /// <summary>False when the rule exists but does not apply (the firewall is off): the program still has internet.</summary>
         [DataMember(Name = "enforced")] public bool Enforced { get; set; }
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";

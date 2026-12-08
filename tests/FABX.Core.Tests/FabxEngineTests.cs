@@ -1270,12 +1270,11 @@ namespace Fabx.Core.Tests
             Assert.False(other.Enforced);
         }
 
-        [Theory]
-        [InlineData(NetworkQuarantineResult.Unavailable)]
-        public void Without_a_network_quarantine_there_is_no_notice(NetworkQuarantineResult result)
+        [Fact]
+        public void Without_a_network_quarantine_there_is_no_notice()
         {
             var (engine, fake) = NewEngine();
-            fake.QuarantineResult = result;
+            fake.QuarantineResult = NetworkQuarantineResult.Unavailable;
             Started(engine, 987_300, @"C:\Users\ana\Downloads\x.exe", ShaA);
             Assert.Empty(engine.CurrentState.NetworkNotices);
         }
@@ -1378,19 +1377,236 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
-        public void KeepBlocked_keeps_the_rule()
+        public void KeepBlocked_keeps_the_rule_and_remembers_the_decision()
         {
             var (engine, fake) = NewEngine();
             Started(engine, 987_700, @"C:\Users\ana\Downloads\x.exe", ShaA);
             var before = engine.Status(null).Version;
             Assert.True(engine.KeepBlocked(ShaA));
-            Assert.Empty(engine.CurrentState.NetworkNotices);
+            var notice = Assert.Single(engine.CurrentState.NetworkNotices);
+            Assert.True(notice.Dismissed);
+            Assert.True(Assert.Single(engine.Status(null).WithoutInternet).Dismissed);
             Assert.Empty(fake.Unblocked);
             Assert.Single(fake.Blocked);
             Assert.Contains(ShaA, engine.CurrentState.QuarantinedNetwork);
             Assert.Empty(engine.CurrentState.Approvals);
             Assert.True(engine.Status(null).Version > before);
-            Assert.False(engine.KeepBlocked(ShaA));
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("bloqueado"));
+            Assert.False(engine.KeepBlocked(ShaA));   // nothing changed
+
+            // The program starts again: the notice is updated, not shown as new.
+            var seen = notice.TimeUtc;
+            Thread.Sleep(20);
+            Started(engine, 987_701, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            Assert.Same(notice, Assert.Single(engine.CurrentState.NetworkNotices));
+            Assert.True(notice.Dismissed);
+            Assert.True(notice.TimeUtc > seen);
+
+            // A dismissed notice can still be allowed.
+            Assert.True(engine.AllowNetwork(ShaA, false));
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+        }
+
+        [Fact]
+        public void A_program_seen_at_several_paths_is_one_notice_and_AllowNetwork_unblocks_every_path()
+        {
+            var (engine, fake) = NewEngine();
+            const string one = @"C:\Users\ana\Downloads\x.exe";
+            const string two = @"C:\Users\ana\Desktop\copy\x.exe";
+            Started(engine, 987_710, one, ShaA);
+            Started(engine, 987_711, two, ShaA);
+            var notice = Assert.Single(engine.CurrentState.NetworkNotices);
+            Assert.Equal(new[] { one, two }.OrderBy(x => x), notice.Paths.OrderBy(x => x));
+            Assert.Equal(two, notice.ImagePath);   // the latest
+            Assert.True(engine.AllowNetwork(ShaA, false));
+            Assert.Equal(new[] { one, two }.OrderBy(x => x), fake.Unblocked.OrderBy(x => x));
+            Assert.Empty(fake.Blocked);
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+        }
+
+        [Fact]
+        public void CloseProgram_ends_the_processes_started_from_any_path_of_the_notice()
+        {
+            var (engine, fake) = NewEngine();
+            var start1 = DateTime.UtcNow.AddMinutes(-5);
+            var start2 = DateTime.UtcNow.AddMinutes(-4);
+            Started(engine, 987_720, @"C:\Users\ana\Downloads\x.exe", ShaA, start1);
+            Started(engine, 987_721, @"C:\Users\ana\Desktop\x.exe", ShaA, start2);
+            Assert.True(engine.CloseProgram(ShaA));
+            Assert.Equal(new[] { (987_720, start1), (987_721, start2) }, fake.Killed.OrderBy(k => k.Pid).Select(k => (k.Pid, k.Start)));
+        }
+
+        [Fact]
+        public void The_notice_cap_drops_the_oldest_never_the_new_one()
+        {
+            var (engine, _) = NewEngine();
+            for (var i = 0; i < 500; i++)
+                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "old" + i, ImagePath = @"C:\x\old" + i + ".exe", TimeUtc = DateTime.UtcNow.AddHours(-1).AddSeconds(i) });
+            Started(engine, 987_730, @"C:\Users\ana\Downloads\new.exe", ShaA);
+            Assert.Equal(500, engine.CurrentState.NetworkNotices.Count);
+            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == ShaA);
+            Assert.DoesNotContain(engine.CurrentState.NetworkNotices, n => n.Id == "old0");
+            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == "old1");
+        }
+
+        [Fact]
+        public void CloseProgram_does_not_follow_a_tree_node_of_another_process_with_the_same_pid()
+        {
+            var (engine, fake) = NewEngine();
+            var start = DateTime.UtcNow.AddMinutes(-5);
+            Started(engine, 987_740, @"C:\Users\ana\Downloads\x.exe", ShaA, start);
+            engine.Tree.Started(987_740, 1, start.AddMinutes(3));          // the PID now belongs to a newer process
+            engine.Tree.Started(987_741, 987_740, start.AddMinutes(4));    // whose child is not ours
+            Assert.True(engine.CloseProgram(ShaA));
+            Assert.Equal(new[] { 987_740 }, fake.Killed.Select(k => k.Pid));   // the action itself checks the start of the root
+        }
+
+        [Fact]
+        public void CloseProgram_finds_running_processes_by_path_after_a_restart()
+        {
+            var (engine, fake) = NewEngine();
+            var folder = TempFiles.NewDir("app");
+            var copy = Path.Combine(folder, "restarted.exe");
+            File.Copy(TestHelper.Path, copy);
+            foreach (var extra in Directory.GetFiles(Path.GetDirectoryName(TestHelper.Path)!, "FABX.TestHelper.exe.config")) File.Copy(extra, Path.Combine(folder, "restarted.exe.config"));
+            Process? copied = null;
+            using var bystander = TestHelper.Start("wait");   // the original helper: a different path, never touched
+            try
+            {
+                copied = Process.Start(new ProcessStartInfo(copy, "wait") { UseShellExecute = false, CreateNoWindow = true })!;
+                Thread.Sleep(300);
+                var start = ProcessIdentity.StartTimeOf(copied.Id)!.Value;
+                // As after a restart: the notice is saved, but this engine never saw the program start.
+                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = copy, Sha256 = ShaA });
+                Assert.True(engine.CloseProgram(ShaA));
+                var killed = Assert.Single(fake.Killed);
+                Assert.Equal(copied.Id, killed.Pid);
+                Assert.Equal(start, killed.Start);
+                Assert.DoesNotContain(fake.Killed, k => k.Pid == bystander.Id);
+                Assert.DoesNotContain(fake.Alerts, a => a.Reason.Contains("ningún proceso"));
+            }
+            finally
+            {
+                try { copied?.Kill(); } catch (InvalidOperationException) { }
+                try { bystander.Kill(); } catch (InvalidOperationException) { }
+                copied?.Dispose();
+            }
+        }
+
+        [Fact]
+        public void CloseProgram_says_so_when_nothing_was_running_and_writes_the_history()
+        {
+            var (engine, fake) = NewEngine();
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaB, ImagePath = @"C:\Users\ana\Downloads\y.exe", Sha256 = ShaB });   // as after a restart
+            Assert.True(engine.CloseProgram(ShaB));
+            Assert.Empty(fake.Killed);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("ningún proceso"));
+        }
+
+        [Fact]
+        public void A_process_closed_through_its_notice_leaves_its_frozen_group()
+        {
+            var (engine, fake) = NewEngine();
+            var start = DateTime.UtcNow.AddMinutes(-5);
+            Started(engine, 987_750, @"C:\Users\ana\Downloads\x.exe", ShaA, start);
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_750, StartTimeUtc = start, ImagePath = @"C:\Users\ana\Downloads\x.exe", Group = "g-adm", Kind = FreezeKind.AdminRun, Role = MemberRole.Culprit });
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_751, StartTimeUtc = start, ImagePath = @"C:\Users\ana\Downloads\y.exe", Group = "g-other", Kind = FreezeKind.Decoy, Role = MemberRole.Culprit });
+            Assert.True(engine.CloseProgram(ShaA));
+            Assert.Equal("g-other", Assert.Single(engine.Status(null).Frozen).Group);
+            fake.KillResult = false;
+            Started(engine, 987_752, @"C:\Users\ana\Downloads\z.exe", ShaB, start);
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_752, StartTimeUtc = start, ImagePath = @"C:\Users\ana\Downloads\z.exe", Group = "g-z", Kind = FreezeKind.AdminRun, Role = MemberRole.Culprit });
+            Assert.True(engine.CloseProgram(ShaB));
+            Assert.Contains(engine.Status(null).Frozen, f => f.Group == "g-z");   // it could not be killed: still frozen
+        }
+
+        [Fact]
+        public void The_self_check_alerts_reach_the_recent_alerts_and_the_notices_follow_the_firewall()
+        {
+            var (engine, fake) = NewEngine();
+            Started(engine, 987_760, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            fake.QuarantineResult = NetworkQuarantineResult.Failed;
+            Started(engine, 987_761, @"C:\Users\ana\Downloads\no-rule.exe", ShaB);   // no rule at all
+            Assert.True(engine.CurrentState.NetworkNotices.Single(n => n.Id == ShaA).Enforced);
+            var before = engine.Status(null).Version;
+
+            fake.NextSelfCheck = new SelfCheckResult(false, new[] { new EngineAlert(Verdict.AlertOnly, "el firewall de prueba está apagado", null, null, DateTime.UtcNow) });
+            engine.SelfCheck();
+            var status = engine.Status(null);
+            Assert.Contains(status.RecentAlerts, a => a.Reason.Contains("firewall de prueba"));
+            Assert.True(status.Version > before);
+            Assert.All(engine.CurrentState.NetworkNotices, n => Assert.False(n.Enforced));
+
+            fake.NextSelfCheck = new SelfCheckResult(true, Array.Empty<EngineAlert>());
+            engine.SelfCheck();
+            Assert.True(engine.CurrentState.NetworkNotices.Single(n => n.Id == ShaA).Enforced);
+            Assert.False(engine.CurrentState.NetworkNotices.Single(n => n.Id == ShaB).Enforced);   // a rule that was never created does not start to apply
+        }
+
+        [Fact]
+        public void ProgramApprovable_is_false_without_a_hash_or_a_valid_signer()
+        {
+            var (engine, fake) = NewEngine();
+            Started(engine, 987_770, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            Started(engine, 987_771, @"C:\Users\ana\Downloads\nohash.exe", "");
+            var views = engine.Status(null).WithoutInternet;
+            Assert.True(views.Single(v => v.ImagePath.EndsWith("x.exe")).ProgramApprovable);
+            Assert.False(views.Single(v => v.ImagePath.EndsWith("nohash.exe")).ProgramApprovable);
+        }
+
+        [Fact]
+        public void WaitForChange_clamps_its_timeout()
+        {
+            var (engine, _) = NewEngine();
+            var version = engine.Status(null).Version;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.False(engine.WaitForChange(version, TimeSpan.FromMilliseconds(-5)));   // negative: no wait
+            Assert.True(watch.ElapsedMilliseconds < 500);
+
+            bool? woke = null;
+            var waiter = new Thread(() => woke = engine.WaitForChange(version, Timeout.InfiniteTimeSpan));   // an infinite wait is a day, not a bug
+            waiter.Start();
+            Thread.Sleep(200);
+            Assert.Null(woke);
+            engine.EnableFreezing();   // freezing is already on in this engine: no change
+            engine.CurrentState.FreezingEnabled = false;
+            engine.EnableFreezing();
+            Assert.True(waiter.Join(TimeSpan.FromSeconds(10)));
+            Assert.True(woke);
+        }
+
+        [Fact]
+        public void Disposing_the_engine_wakes_WaitForChange()
+        {
+            var (engine, _) = NewEngine();
+            var version = engine.Status(null).Version;
+            bool? woke = null;
+            var waiter = new Thread(() => woke = engine.WaitForChange(version, TimeSpan.FromSeconds(30)));
+            waiter.Start();
+            Thread.Sleep(200);
+            engine.Dispose();
+            Assert.True(waiter.Join(TimeSpan.FromSeconds(10)));
+            Assert.False(woke);
+        }
+
+        [Fact]
+        public void Recent_alerts_belong_to_a_session_like_the_groups()
+        {
+            var (engine, _) = NewEngine(learning: true, configError: "roto");
+            engine.ReportStartupProblems();   // a machine alert: no process
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(p.Id));
+                var own = engine.Status(null).RecentAlerts.Single(a => a.ImagePath is not null);
+                Assert.True(own.SessionId >= 0);
+                var machine = engine.Status(null).RecentAlerts.Single(a => a.ImagePath is null);
+                Assert.Equal(-1, machine.SessionId);
+                Assert.Equal(2, engine.Status(own.SessionId).RecentAlerts.Count);
+                var other = engine.Status(own.SessionId + 100).RecentAlerts;
+                Assert.Equal(machine.Seq, Assert.Single(other).Seq);
+            }
+            finally { p.Kill(); }
         }
 
         [Fact]
@@ -1658,10 +1874,13 @@ namespace Fabx.Core.Tests
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); }
         public int SelfChecks;
         public IReadOnlyCollection<string> LastRunningQuarantined { get; private set; } = Array.Empty<string>();
-        public void SelfCheck(IReadOnlyCollection<string> runningQuarantined)
+        /// <summary>What the next self-check reports (firewall state and alerts).</summary>
+        public SelfCheckResult NextSelfCheck { get; set; } = new SelfCheckResult(null, Array.Empty<EngineAlert>());
+        public SelfCheckResult SelfCheck(IReadOnlyCollection<string> runningQuarantined)
         {
             LastRunningQuarantined = runningQuarantined;
             Interlocked.Increment(ref SelfChecks);
+            return NextSelfCheck;
         }
     }
 
@@ -1698,7 +1917,7 @@ namespace Fabx.Core.Tests
         public FileQuarantineOutcome QuarantineFile(string path, string sha256) => _inner.QuarantineFile(path, sha256);
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }
-        public void SelfCheck(IReadOnlyCollection<string> runningQuarantined) => _inner.SelfCheck(runningQuarantined);
+        public SelfCheckResult SelfCheck(IReadOnlyCollection<string> runningQuarantined) => _inner.SelfCheck(runningQuarantined);
     }
 
     public class FabxEngineIntegrationTests

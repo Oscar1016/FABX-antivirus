@@ -22,7 +22,7 @@ namespace Fabx.Core.State
                 && (resource is null || Same(a.Resource, resource))
                 && ((signed && Same(a.Signer, who.Signature.Signer) && Same(a.ExeName, exe))
                     || (!signed && Same(a.Sha256, who.Sha256))
-                    || (kind == ApprovalKind.Network && IsInside(who.ImagePath, a.Folder))));
+                    || (kind == ApprovalKind.Network && (a.Folder is { Length: > 0 } folder && PathRules.IsInsideFolder(who.ImagePath, folder)))));
         }
 
         /// <summary>The approval that matches this program from now on, chosen by its signature.</summary>
@@ -53,16 +53,5 @@ namespace Fabx.Core.State
         // Empty never matches: an unreadable file has an empty hash, and that must not match anything.
         private static bool Same(string? a, string? b) =>
             !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-
-        private static bool IsInside(string imagePath, string? folder)
-        {
-            if (string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(imagePath)) return false;
-            try
-            {
-                var root = Path.GetFullPath(folder).TrimEnd('\\') + @"\";
-                return Path.GetFullPath(imagePath).StartsWith(root, StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
-        }
     }
 }

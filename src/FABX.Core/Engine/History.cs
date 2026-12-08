@@ -67,16 +67,19 @@ namespace Fabx.Core.Engine
         /// </summary>
         public IReadOnlyList<HistoryEntry> ReadLastEntries(int n)
         {
+            // Only the reading of the files is under the lock; parsing is not.
+            var files = new List<IReadOnlyList<string>>();
             lock (_gate)
+                for (var i = 0; i < KeptFiles; i++) files.Add(ReadLines(FilePath(i)).ToList());
+            var entries = new List<HistoryEntry>();
+            foreach (var lines in files)   // newest file first, each from its end
             {
-                var entries = new List<HistoryEntry>();
-                for (var i = 0; i < KeptFiles && entries.Count < n; i++)
-                {
-                    var parsed = ReadLines(FilePath(i)).Select(ParseEntry).Where(e => e is not null).Select(e => e!).ToList();
-                    entries.InsertRange(0, parsed);
-                }
-                return entries.Skip(Math.Max(0, entries.Count - n)).ToList();
+                for (var k = lines.Count - 1; k >= 0 && entries.Count < n; k--)
+                    if (ParseEntry(lines[k]) is { } entry) entries.Add(entry);
+                if (entries.Count >= n) break;
             }
+            entries.Reverse();
+            return entries;
         }
 
         private static HistoryEntry? ParseEntry(string line)

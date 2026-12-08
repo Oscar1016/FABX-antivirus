@@ -345,7 +345,7 @@ namespace Fabx.Core.Engine
                     UpdateRealGuards();
                 }
 
-                try { _actions.SelfCheck(RunningQuarantinedImages()); }
+                try { ApplySelfCheck(_actions.SelfCheck(RunningQuarantinedImages())); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
                 lock (_gate) Save();
             }
@@ -906,27 +906,34 @@ namespace Fabx.Core.Engine
 
         // ---- programs without internet (the tray's "Permitir internet", "Mantener bloqueado" and "Cerrar") ------
 
+        private const int MaxNoticePaths = 32;
+
+        private static readonly TimeSpan MaxWait = TimeSpan.FromDays(1);
+
         private static string NoticeIdOf(ProcessIdentity who) => who.Sha256.Length > 0 ? who.Sha256 : who.ImagePath.ToUpperInvariant();
 
         private static bool SamePath(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
         private NetworkNotice? FindNotice(string id) => _state.NetworkNotices.FirstOrDefault(n => SamePath(n.Id, id));
 
-        /// <summary>One notice per program: a program that starts ten times updates its notice.</summary>
+        /// <summary>Every path a notice's program was seen at (older notices only have the latest).</summary>
+        private static List<string> PathsOf(NetworkNotice n) =>
+            n.Paths.Concat(new[] { n.ImagePath }).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        /// <summary>One notice per program: a program that starts ten times updates its notice, and keeps every path it ran from.</summary>
         private void RecordNotice(ProcessIdentity who, bool enforced, string reason)
         {
             var id = NoticeIdOf(who);
-            var session = Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)who.Pid, out var s) ? (int)s : -1;
+            var session = SessionOf(who.Pid);
             lock (_gate)
             {
                 var notice = FindNotice(id);
-                if (notice is null)
-                {
-                    notice = new NetworkNotice { Id = id };
-                    _state.NetworkNotices.Add(notice);
-                    if (_state.NetworkNotices.Count > MaxNotices)
-                        _state.NetworkNotices.Remove(_state.NetworkNotices.OrderBy(n => n.TimeUtc).First());
-                }
+                var isNew = notice is null;
+                notice ??= new NetworkNotice { Id = id };
+                var paths = PathsOf(notice);
+                if (who.ImagePath.Length > 0 && !paths.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) paths.Add(who.ImagePath);
+                if (paths.Count > MaxNoticePaths) paths.RemoveRange(0, paths.Count - MaxNoticePaths);
+                notice.Paths = paths;
                 notice.ImagePath = who.ImagePath;
                 notice.Sha256 = who.Sha256;
                 notice.Signer = who.Signature.Signer;
@@ -935,10 +942,19 @@ namespace Fabx.Core.Engine
                 notice.Reason = reason;
                 notice.TimeUtc = DateTime.UtcNow;
                 notice.SessionId = session;
+                if (isNew)
+                {
+                    // Added only now, with its time set: the oldest other notice makes room, never this one.
+                    _state.NetworkNotices.Add(notice);
+                    if (_state.NetworkNotices.Count > MaxNotices)
+                        _state.NetworkNotices.Remove(_state.NetworkNotices.Where(n => !ReferenceEquals(n, notice)).OrderBy(n => n.TimeUtc).First());
+                }
                 Save();
             }
             Bump();
         }
+
+        private static int SessionOf(int pid) => Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)pid, out var session) ? (int)session : -1;
 
         private static string FolderOf(string imagePath)
         {
@@ -965,28 +981,33 @@ namespace Fabx.Core.Engine
 
         /// <summary>
         /// "Permitir internet": approves the program (by hash, or signer and exe name when validly signed) or, with
-        /// <paramref name="wholeFolder"/>, every program in its folder (refused for a folder that is too general), then takes
-        /// the firewall rule off. False when there is no such notice, the approval was refused, or a rule could not be removed
-        /// (the notice stays, so the user can try again).
+        /// <paramref name="wholeFolder"/>, every program in its folder (only an application folder inside AppData, see
+        /// <see cref="PathRules.IsFolderApprovable"/>), then takes the firewall rules off, for every path the program was seen at.
+        /// False when there is no such notice, the approval was refused, or a rule could not be removed (the notice stays, so the
+        /// user can try again).
         /// </summary>
         public bool AllowNetwork(string noticeId, bool wholeFolder)
         {
-            NetworkNotice notice;
+            string imagePath;
+            List<string> paths;
+            ProcessIdentity identity;
             string? folder = null;
             lock (_gate)
             {
-                if (FindNotice(noticeId) is not { } found) return false;
-                notice = found;
+                if (FindNotice(noticeId) is not { } notice) return false;
+                // Everything needed is copied here: the notice may change once the lock is released.
+                imagePath = notice.ImagePath;
+                paths = PathsOf(notice);
+                identity = IdentityOf(notice);
                 if (wholeFolder)
                 {
-                    folder = FolderOf(notice.ImagePath);
-                    if (folder.Length == 0 || PathRules.IsTooBroadToApprove(folder, _options.Profiles)) return false;
+                    folder = FolderOf(imagePath);
+                    if (folder.Length == 0 || !PathRules.IsFolderApprovable(folder, _options.Profiles)) return false;
                     if (!_state.Approvals.Any(a => a.Kind == ApprovalKind.Network && SamePath(a.Folder, folder)))
                         _state.Approvals.Add(new Approval { Id = Approvals.NewId(), Kind = ApprovalKind.Network, Folder = folder, CreatedUtc = DateTime.UtcNow });
                 }
                 else
                 {
-                    var identity = IdentityOf(notice);
                     if (!Approvals.CanApprove(identity)) return false;
                     if (!Approvals.IsApproved(_state, ApprovalKind.Network, identity, null))
                         _state.Approvals.Add(Approvals.For(ApprovalKind.Network, identity, null));
@@ -996,19 +1017,38 @@ namespace Fabx.Core.Engine
             Bump();
 
             // The rules come off after the approval is saved, so a program that starts at once is not cut off again.
-            var targets = new List<string> { notice.ImagePath };
-            if (folder is not null) targets.AddRange(BlockedPathsNow().Where(p => PathRules.IsInsideFolder(p, folder)));
-            foreach (var path in targets.Distinct(StringComparer.OrdinalIgnoreCase)) SafeUnblock(path);
+            var targets = new List<string>();
+            if (folder is null) targets.AddRange(paths);
+            else
+            {
+                targets.Add(imagePath);
+                targets.AddRange(BlockedPathsNow().Where(p => PathRules.IsInsideFolder(p, folder)));
+            }
+            targets = targets.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var path in targets) SafeUnblock(path);
             var stillBlocked = BlockedPathsNow();
+            bool Cleared(string path) => !stillBlocked.Contains(path, StringComparer.OrdinalIgnoreCase);
+            bool InScope(string path) => folder is null ? paths.Contains(path, StringComparer.OrdinalIgnoreCase) : PathRules.IsInsideFolder(path, folder);
 
             lock (_gate)
             {
-                bool Cleared(string path) => !stillBlocked.Contains(path, StringComparer.OrdinalIgnoreCase);
-                bool InScope(string path) => SamePath(path, notice.ImagePath) || (folder is not null && PathRules.IsInsideFolder(path, folder));
-                foreach (var n in _state.NetworkNotices.Where(n => InScope(n.ImagePath) && Cleared(n.ImagePath)).ToList())
+                foreach (var n in _state.NetworkNotices.ToList())
                 {
-                    _state.NetworkNotices.Remove(n);
-                    if (n.Sha256.Length > 0) _state.QuarantinedNetwork.RemoveAll(h => SamePath(h, n.Sha256));
+                    if (folder is null && !SamePath(n.Id, noticeId)) continue;
+                    var all = PathsOf(n);
+                    var gone = all.Where(p => InScope(p) && Cleared(p)).ToList();
+                    if (gone.Count == 0) continue;
+                    var left = all.Where(p => !gone.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+                    if (left.Count == 0)
+                    {
+                        _state.NetworkNotices.Remove(n);
+                        if (n.Sha256.Length > 0) _state.QuarantinedNetwork.RemoveAll(h => SamePath(h, n.Sha256));
+                    }
+                    else
+                    {
+                        n.Paths = left;
+                        if (!left.Contains(n.ImagePath, StringComparer.OrdinalIgnoreCase)) n.ImagePath = left[left.Count - 1];
+                    }
                 }
                 foreach (var key in _quarantinedImages.Where(q => InScope(q.Value) && Cleared(q.Value)).Select(q => q.Key).ToList())
                 {
@@ -1018,49 +1058,107 @@ namespace Fabx.Core.Engine
                 Save();
             }
             Bump();
-            var done = !stillBlocked.Contains(notice.ImagePath, StringComparer.OrdinalIgnoreCase)
-                && (folder is null || !stillBlocked.Any(p => PathRules.IsInsideFolder(p, folder)));
+            var done = targets.All(Cleared);
             SafeAlert(new EngineAlert(Verdict.LogOnly,
-                $"el usuario dio internet a {Path.GetFileName(notice.ImagePath)}" + (folder is null ? "" : $" y a todo lo que hay en {folder}") + (done ? "" : "; no se pudo quitar alguna regla del firewall"),
-                IdentityOf(notice), null, DateTime.UtcNow));
+                $"el usuario dio internet a {Path.GetFileName(imagePath)}" + (folder is null ? "" : $" y a todo lo que hay en {folder}") + (done ? "" : "; no se pudo quitar alguna regla del firewall"),
+                identity, null, DateTime.UtcNow));
             return done;
         }
 
-        /// <summary>"Mantener bloqueado": the notice goes away; the rule stays.</summary>
+        /// <summary>"Mantener bloqueado": the rule stays and the notice is remembered as decided (listed, no new warning). False when it already was.</summary>
         public bool KeepBlocked(string noticeId)
         {
+            ProcessIdentity identity;
             lock (_gate)
             {
-                if (FindNotice(noticeId) is not { } notice) return false;
-                _state.NetworkNotices.Remove(notice);
+                if (FindNotice(noticeId) is not { } notice || notice.Dismissed) return false;
+                notice.Dismissed = true;
+                identity = IdentityOf(notice);
                 Save();
             }
             Bump();
+            SafeAlert(new EngineAlert(Verdict.LogOnly, $"el usuario mantiene bloqueado {Path.GetFileName(identity.ImagePath)}", identity, null, DateTime.UtcNow));
             return true;
         }
 
+        private static bool SameStart(DateTime a, DateTime b) => (a - b).Duration() <= SameStartTolerance;
+
         /// <summary>
-        /// "Cerrar": ends every quarantined process FABX knows for that program and its descendants, each only if it is still the
-        /// same process, and removes the notice. The file stays and so does the rule.
+        /// "Cerrar": ends every quarantined process FABX knows for that program (from any path it was seen at) and its
+        /// descendants, each only if it is still the same process, and removes the notice. The file stays and so does the rule.
+        /// A process that was frozen too leaves its group.
         /// </summary>
         public bool CloseProgram(string noticeId)
         {
-            var targets = new List<(int Pid, DateTime Start)>();
+            var roots = new List<(int Pid, DateTime Start)>();
+            ProcessIdentity identity;
+            List<string> paths;
             lock (_gate)
             {
                 if (FindNotice(noticeId) is not { } notice) return false;
-                foreach (var root in _quarantinedImages.Where(q => SamePath(q.Value, notice.ImagePath)).Select(q => q.Key).ToList())
-                {
-                    targets.Add(root);
-                    foreach (var pid in Tree.Descendants(root.Pid))
-                        if (Tree.TryGetStart(pid, out var start)) targets.Add((pid, start));
-                }
+                identity = IdentityOf(notice);
+                paths = PathsOf(notice);
+                roots.AddRange(_quarantinedImages.Where(q => paths.Contains(q.Value, StringComparer.OrdinalIgnoreCase)).Select(q => q.Key));
                 _state.NetworkNotices.Remove(notice);
                 Save();
             }
             Bump();
-            foreach (var target in targets.Distinct()) SafeKill(target.Pid, target.Start);
+            // After a restart the engine remembers no process: the running ones started from those paths are found now.
+            // (Enumerating and reading image paths is slow, so it is outside the lock; nothing is hashed.)
+            foreach (var live in RunningFrom(paths))
+                if (!roots.Any(r => r.Pid == live.Pid && SameStart(r.Start, live.Start))) roots.Add(live);
+            var targets = new List<(int Pid, DateTime Start)>();
+            foreach (var root in roots)
+            {
+                targets.Add(root);
+                // Its children only while the PID is still that process: a reused PID has other children.
+                var same = Tree.TryGetStart(root.Pid, out var nodeStart) ? SameStart(nodeStart, root.Start)
+                    : ProcessIdentity.StartTimeOf(root.Pid) is { } now && SameStart(now, root.Start);
+                if (!same) continue;
+                foreach (var pid in Tree.Descendants(root.Pid))
+                    if (Tree.TryGetStart(pid, out var start)) targets.Add((pid, start));
+            }
+            targets = targets.Distinct().ToList();
+            var ended = targets.Where(t => SafeKill(t.Pid, t.Start)).ToList();
+            if (ended.Count > 0)
+            {
+                lock (_gate)
+                {
+                    var removed = _state.Pending.RemoveAll(p => !_deciding.Contains(p.GroupKey) && ended.Any(t => t.Pid == p.Pid && SameStart(t.Start, p.StartTimeUtc)));
+                    if (removed > 0) Save();
+                }
+                Bump();
+            }
+            SafeAlert(new EngineAlert(Verdict.LogOnly,
+                targets.Count == 0
+                    ? $"el usuario cerró {Path.GetFileName(identity.ImagePath)}: no había ningún proceso en marcha que FABX conozca (¿se reinició?)"
+                    : $"el usuario cerró {Path.GetFileName(identity.ImagePath)}: {ended.Count} de {targets.Count} procesos terminados",
+                identity, null, DateTime.UtcNow));
             return true;
+        }
+
+        /// <summary>The running processes (never FABX itself) whose image is one of <paramref name="paths"/>, each with its own start time.</summary>
+        private static List<(int Pid, DateTime Start)> RunningFrom(IReadOnlyCollection<string> paths)
+        {
+            var found = new List<(int Pid, DateTime Start)>();
+            if (paths.Count == 0) return found;
+            Process[] all;
+            try { all = Process.GetProcesses(); }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return found; }
+            foreach (var process in all)
+            {
+                try
+                {
+                    var pid = process.Id;
+                    if (pid == OwnPid || pid <= 4) continue;
+                    if (ProcessIdentity.ImagePathOf(pid) is { Length: > 0 } image && paths.Contains(image, StringComparer.OrdinalIgnoreCase)
+                        && ProcessIdentity.StartTimeOf(pid) is { } start)
+                        found.Add((pid, start));
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                finally { process.Dispose(); }
+            }
+            return found;
         }
 
         // ---- learning, approvals and the status snapshot -------------------------------------
@@ -1105,11 +1203,38 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>
-        /// Waits until the version is past <paramref name="afterVersion"/> (true) or the time runs out (false). Never holds the
-        /// engine's lock while waiting; ends early, with false, when the engine is disposed.
+        /// The self-check's report from the actions: its alerts go through the engine like any other (history, tray), and the
+        /// notices say whether their rule really applies now (the rule exists and the firewall enforces it).
+        /// </summary>
+        private void ApplySelfCheck(SelfCheckResult result)
+        {
+            foreach (var alert in result.Alerts) SafeAlert(alert);
+            if (result.Enforcing is not { } enforcing) return;
+            var blocked = BlockedPathsNow();
+            var changed = false;
+            lock (_gate)
+            {
+                foreach (var n in _state.NetworkNotices)
+                {
+                    var applies = enforcing && PathsOf(n).Any(p => blocked.Contains(p, StringComparer.OrdinalIgnoreCase));
+                    if (n.Enforced == applies) continue;
+                    n.Enforced = applies;
+                    changed = true;
+                }
+                if (changed) Save();
+            }
+            if (changed) Bump();
+        }
+
+        /// <summary>
+        /// Waits until the version is past <paramref name="afterVersion"/> (true) or the time runs out (false). A negative time
+        /// is no wait; an infinite or longer than a day one is a day. Never holds the engine's lock while waiting; ends early,
+        /// with false, when the engine is disposed.
         /// </summary>
         public bool WaitForChange(long afterVersion, TimeSpan timeout)
         {
+            if (timeout == Timeout.InfiniteTimeSpan || timeout > MaxWait) timeout = MaxWait;
+            else if (timeout < TimeSpan.Zero) timeout = TimeSpan.Zero;
             var watch = Stopwatch.StartNew();
             lock (_changed)
             {
@@ -1124,8 +1249,9 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>
-        /// A copy of what the tray shows. With a <paramref name="sessionId"/> only the frozen groups and notices of that
-        /// Windows session (or whose session is unknown, -1); with null, everything.
+        /// A copy of what the tray shows. With a <paramref name="sessionId"/> only the frozen groups, notices and alerts of that
+        /// Windows session (or whose session is unknown, -1); with null, everything. The tray-level actions use the same
+        /// visibility: an id that is not in <c>Status(session)</c> is not the client's to decide.
         /// </summary>
         public EngineStatus Status(int? sessionId)
         {
@@ -1135,6 +1261,7 @@ namespace Fabx.Core.Engine
             var now = DateTime.UtcNow;
             var status = new EngineStatus { Version = version };
             bool Visible(int session) => sessionId is not { } wanted || session == wanted || session == -1;
+            var folders = new List<(NetworkNoticeView View, string Path)>();
             lock (_gate)
             {
                 status.Learning = DecisionEngine.InLearning(_state, _config, now);
@@ -1163,18 +1290,27 @@ namespace Fabx.Core.Engine
                 }
                 status.Frozen.Sort((a, b) => a.FrozenUtc.CompareTo(b.FrozenUtc));
                 foreach (var n in _state.NetworkNotices.Where(n => Visible(n.SessionId)).OrderBy(n => n.TimeUtc))
-                    status.WithoutInternet.Add(new NetworkNoticeView
+                {
+                    var view = new NetworkNoticeView
                     {
                         Id = n.Id, ImagePath = n.ImagePath, Signer = n.Signer, Enforced = n.Enforced, Reason = n.Reason, TimeUtc = n.TimeUtc, SessionId = n.SessionId,
-                        FolderApprovable = FolderOf(n.ImagePath) is { Length: > 0 } folder && !PathRules.IsTooBroadToApprove(folder, _options.Profiles),
-                    });
+                        Dismissed = n.Dismissed, ProgramApprovable = Approvals.CanApprove(IdentityOf(n)),
+                    };
+                    status.WithoutInternet.Add(view);
+                    folders.Add((view, n.ImagePath));
+                }
                 foreach (var a in _state.Approvals)
                     status.Approvals.Add(new ApprovalView
                     {
                         Id = a.Id ?? "", Kind = a.Kind, Signer = a.Signer, ExeName = a.ExeName, Sha256 = a.Sha256, Folder = a.Folder, Resource = a.Resource, CreatedUtc = a.CreatedUtc,
                     });
             }
-            lock (_recentGate) status.RecentAlerts = _recent.Select(a => new AlertView { Seq = a.Seq, TimeUtc = a.TimeUtc, Reason = a.Reason, ImagePath = a.ImagePath, Resource = a.Resource }).ToList();
+            // Path work outside the lock.
+            foreach (var (view, path) in folders)
+                view.FolderApprovable = FolderOf(path) is { Length: > 0 } folder && PathRules.IsFolderApprovable(folder, _options.Profiles);
+            lock (_recentGate)
+                status.RecentAlerts = _recent.Where(a => Visible(a.SessionId))
+                    .Select(a => new AlertView { Seq = a.Seq, TimeUtc = a.TimeUtc, Reason = a.Reason, ImagePath = a.ImagePath, Resource = a.Resource, SessionId = a.SessionId }).ToList();
             return status;
         }
 
@@ -1682,9 +1818,10 @@ namespace Fabx.Core.Engine
         {
             if (alert.Verdict == Verdict.AlertOnly)
             {
+                var session = alert.Who is { } who ? SessionOf(who.Pid) : -1;
                 lock (_recentGate)
                 {
-                    _recent.Add(new AlertView { Seq = ++_alertSeq, TimeUtc = alert.TimeUtc, Reason = alert.Reason, ImagePath = alert.Who?.ImagePath, Resource = alert.Resource });
+                    _recent.Add(new AlertView { Seq = ++_alertSeq, TimeUtc = alert.TimeUtc, Reason = alert.Reason, ImagePath = alert.Who?.ImagePath, Resource = alert.Resource, SessionId = session });
                     if (_recent.Count > MaxRecentAlerts) _recent.RemoveRange(0, _recent.Count - MaxRecentAlerts);
                 }
                 Bump();

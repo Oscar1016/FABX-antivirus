@@ -71,6 +71,10 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
         /// <summary>Whether "Permitir siempre esta carpeta" is offered (the folder is not too general).</summary>
         [DataMember(Name = "folderApprovable")] public bool FolderApprovable { get; set; }
+        /// <summary>Whether "Permitir internet" can be remembered for this program (it has a hash or a valid signer).</summary>
+        [DataMember(Name = "programApprovable")] public bool ProgramApprovable { get; set; }
+        /// <summary>The user kept it blocked: listed, but no new warning.</summary>
+        [DataMember(Name = "dismissed")] public bool Dismissed { get; set; }
     }
 
     [DataContract]
@@ -96,5 +100,7 @@ namespace Fabx.Core.Engine
         /// <summary>Who did it; null for FABX's own problems.</summary>
         [DataMember(Name = "imagePath", EmitDefaultValue = false)] public string? ImagePath { get; set; }
         [DataMember(Name = "resource", EmitDefaultValue = false)] public string? Resource { get; set; }
+        /// <summary>Windows session of the process that did it; -1 for FABX's own problems or when unknown.</summary>
+        [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
     }
 }

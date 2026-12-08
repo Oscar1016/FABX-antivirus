@@ -26,6 +26,10 @@ namespace Fabx.Core.Engine
         Unavailable,
     }
 
+    /// <summary>What the actions' part of the self-check found: the engine writes the alerts itself, so they reach the tray too.</summary>
+    /// <param name="Enforcing">Whether the firewall rules really apply now; null without a network quarantine.</param>
+    public sealed record SelfCheckResult(bool? Enforcing, IReadOnlyList<EngineAlert> Alerts);
+
     /// <summary>What the engine does to the outside world. Tests replace it; implementations must not throw.</summary>
     public interface IEngineActions
     {
@@ -56,9 +60,9 @@ namespace Fabx.Core.Engine
         /// <summary>Every decision except Ignore, and FABX's own problems.</summary>
         void Alert(EngineAlert alert);
 
-        /// <summary>The actions' part of the periodic self-check (orphan firewall rules, firewall state).</summary>
+        /// <summary>The actions' part of the periodic self-check (orphan firewall rules, firewall state). It reports; it does not write alerts.</summary>
         /// <param name="runningQuarantined">Image paths of quarantined programs still running: their rules stay.</param>
-        void SelfCheck(IReadOnlyCollection<string> runningQuarantined);
+        SelfCheckResult SelfCheck(IReadOnlyCollection<string> runningQuarantined);
     }
 
     /// <summary>Freezes with <see cref="ProcessFreezer"/>, quarantines with the firewall, and writes everything to the history.</summary>
@@ -113,27 +117,29 @@ namespace Fabx.Core.Engine
             return result;
         }
 
-        public void SelfCheck(IReadOnlyCollection<string> runningQuarantined)
+        public SelfCheckResult SelfCheck(IReadOnlyCollection<string> runningQuarantined)
         {
-            if (_network is null) return;
+            if (_network is null) return new SelfCheckResult(null, Array.Empty<EngineAlert>());
+            var alerts = new List<EngineAlert>();
             var inUse = new HashSet<string>(runningQuarantined, StringComparer.OrdinalIgnoreCase);
             var removed = _network.RemoveOrphans(inUse.Contains);
             if (removed > 0)
-                Alert(new EngineAlert(Verdict.LogOnly, $"quitadas {removed} reglas del firewall de programas que ya no existen", null, null, DateTime.UtcNow));
-            ReportEnforcementChange();
+                alerts.Add(new EngineAlert(Verdict.LogOnly, $"quitadas {removed} reglas del firewall de programas que ya no existen", null, null, DateTime.UtcNow));
+            var enforcing = _network.IsEnforcing();
+            ReportEnforcementChange(enforcing, alerts);
+            return new SelfCheckResult(enforcing, alerts);
         }
 
         // A firewall turned off (or taken over) after the rules were made is said once, and so is its return.
-        private void ReportEnforcementChange()
+        private void ReportEnforcementChange(bool enforcing, List<EngineAlert> alerts)
         {
             var quarantined = _network!.BlockedPaths().Count;
             if (quarantined == 0) return;
-            var enforcing = _network.IsEnforcing();
             if (_lastEnforcing == enforcing) return;
             if (!enforcing)
-                Alert(new EngineAlert(Verdict.AlertOnly, $"el firewall de Windows está apagado o lo controla otro programa: los {quarantined} programas en cuarentena tienen internet", null, null, DateTime.UtcNow));
+                alerts.Add(new EngineAlert(Verdict.AlertOnly, $"el firewall de Windows está apagado o lo controla otro programa: los {quarantined} programas en cuarentena tienen internet", null, null, DateTime.UtcNow));
             else if (_lastEnforcing == false)
-                Alert(new EngineAlert(Verdict.LogOnly, "el firewall de Windows vuelve a aplicar las reglas de FABX", null, null, DateTime.UtcNow));
+                alerts.Add(new EngineAlert(Verdict.LogOnly, "el firewall de Windows vuelve a aplicar las reglas de FABX", null, null, DateTime.UtcNow));
             _lastEnforcing = enforcing;
         }
 

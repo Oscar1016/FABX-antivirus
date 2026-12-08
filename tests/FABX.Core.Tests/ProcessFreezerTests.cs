@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Fabx.Core.Freezing;
+using Fabx.Core.Identity;
 using Xunit;
 
 namespace Fabx.Core.Tests
@@ -87,11 +88,11 @@ namespace Fabx.Core.Tests
                 Assert.True(ProcessFreezer.IsFrozen(p.Id));
                 Assert.True(ProcessFreezer.Resume(p.Id));
                 Assert.True(ProcessFreezer.IsFrozen(p.Id));   // one resume is not enough
-                Assert.True(ProcessFreezer.ResumeFully(p.Id));
+                Assert.True(ProcessFreezer.ResumeFully(p.Id, StartOf(p)));
                 Assert.False(ProcessFreezer.IsFrozen(p.Id));
                 Assert.False(Suspension.IsFrozen(p));
             }
-            finally { ProcessFreezer.ResumeFully(p.Id); p.Kill(); }
+            finally { ProcessFreezer.ResumeFully(p.Id, StartOf(p)); p.Kill(); }
         }
 
         [Fact] // an exited process has nothing left to thaw; one that was never there is not "thawed"
@@ -102,12 +103,13 @@ namespace Fabx.Core.Tests
             held.Start();
             try
             {
+                var start = StartOf(held);
                 var handle = held.SafeHandle;   // keeps the PID valid after exit
                 Assert.True(ProcessFreezer.Suspend(held.Id));
                 held.Kill(); held.WaitForExit();
-                Assert.True(ProcessFreezer.ResumeFully(held.Id));
+                Assert.True(ProcessFreezer.ResumeFully(held.Id, start));
                 Assert.False(ProcessFreezer.IsFrozen(held.Id));
-                Assert.False(ProcessFreezer.ResumeFully(FindUnusedPid()));
+                Assert.False(ProcessFreezer.ResumeFully(FindUnusedPid(), start));
                 GC.KeepAlive(handle);
             }
             finally { p.Kill(); }
@@ -121,7 +123,7 @@ namespace Fabx.Core.Tests
             {
                 Thread.Sleep(150);
                 Assert.True(ProcessFreezer.Suspend(p.Id));
-                Assert.True(ProcessFreezer.Kill(p.Id));
+                Assert.True(ProcessFreezer.Kill(p.Id, StartOf(p)));
                 Assert.True(p.HasExited);   // Kill waits for the process to be gone: its exe can then be moved
                 Assert.True(p.WaitForExit(5000));
                 Assert.Equal(1, p.ExitCode);
@@ -132,13 +134,32 @@ namespace Fabx.Core.Tests
         [Fact] // never calls Kill on the real explorer: a failing test must not take the desktop down
         public void Kill_never_touches_explorer_or_fabx()
         {
-            Assert.False(ProcessFreezer.Kill(4));
-            Assert.False(ProcessFreezer.Kill(Process.GetCurrentProcess().Id));
+            Assert.False(ProcessFreezer.Kill(4, DateTime.UtcNow));
+            Assert.False(ProcessFreezer.Kill(Process.GetCurrentProcess().Id, DateTime.UtcNow));
             var explorer = Process.GetProcessesByName("explorer").FirstOrDefault();
             if (explorer is not null) Assert.True(ProcessFreezer.IsProtected(explorer.Id));   // the check Kill and Suspend share
             using var p = TestHelper.Start("wait");
             try { Assert.False(ProcessFreezer.IsProtected(p.Id)); }
             finally { p.Kill(); }
+        }
+
+        private static DateTime StartOf(Process p) => ProcessIdentity.StartTimeOf(p.Id)!.Value;
+
+        [Fact] // a reused PID: the start time is checked on the handle that acts
+        public void ResumeFully_and_Kill_refuse_a_process_that_started_at_another_time()
+        {
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(150);
+                Assert.True(ProcessFreezer.Suspend(p.Id));
+                var other = StartOf(p).AddMinutes(-5);
+                Assert.False(ProcessFreezer.ResumeFully(p.Id, other));
+                Assert.False(ProcessFreezer.Kill(p.Id, other));
+                Assert.True(ProcessFreezer.IsFrozen(p.Id));
+                Assert.False(p.HasExited);
+            }
+            finally { ProcessFreezer.ResumeFully(p.Id, StartOf(p)); p.Kill(); }
         }
 
         private static int FindUnusedPid()

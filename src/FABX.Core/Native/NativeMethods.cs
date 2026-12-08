@@ -241,6 +241,14 @@ namespace Fabx.Core.Native
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref byte deleteFile, int size);
 
+        /// <summary>FileDispositionInfoEx (information class 21): <paramref name="flags"/> are FILE_DISPOSITION_FLAG_* values.</summary>
+        public const int FileDispositionInfoEx = 21;
+        public const uint FILE_DISPOSITION_FLAG_DELETE = 0x1;
+        public const uint FILE_DISPOSITION_FLAG_POSIX_SEMANTICS = 0x2;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref uint flags, int size);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool WriteFile(SafeFileHandle file, byte[] buffer, int bytesToWrite, out int bytesWritten, IntPtr overlapped);
 

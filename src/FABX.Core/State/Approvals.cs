@@ -16,7 +16,7 @@ namespace Fabx.Core.State
         public static bool IsApproved(FabxState state, ApprovalKind kind, ProcessIdentity who, string? resource)
         {
             var exe = ProcessRules.ExeName(who);
-            var signed = who.Signature.State == SignatureState.Valid && !string.IsNullOrEmpty(who.Signature.Signer);
+            var signed = IsSigned(who);
             return state.Approvals.Any(a =>
                 a.Kind == kind
                 && (resource is null || Same(a.Resource, resource))
@@ -29,7 +29,7 @@ namespace Fabx.Core.State
         public static Approval For(ApprovalKind kind, ProcessIdentity who, string? resource)
         {
             var approval = new Approval { Kind = kind, Resource = resource, CreatedUtc = DateTime.UtcNow };
-            if (who.Signature.State == SignatureState.Valid && !string.IsNullOrEmpty(who.Signature.Signer))
+            if (IsSigned(who))
             {
                 approval.Signer = who.Signature.Signer;
                 approval.ExeName = ProcessRules.ExeName(who);
@@ -37,6 +37,16 @@ namespace Fabx.Core.State
             else approval.Sha256 = who.Sha256;
             return approval;
         }
+
+        private static bool IsSigned(ProcessIdentity who) =>
+            who.Signature.State == SignatureState.Valid && !string.IsNullOrEmpty(who.Signature.Signer);
+
+        /// <summary>
+        /// Whether <see cref="For"/> yields an approval that can ever match this program: signer + exe name when validly
+        /// signed, its hash otherwise. Without either, an approval would be stored and never used.
+        /// </summary>
+        public static bool CanApprove(ProcessIdentity who) =>
+            IsSigned(who) ? ProcessRules.ExeName(who).Length > 0 : who.Sha256.Length > 0;
 
         // Empty never matches: an unreadable file has an empty hash, and that must not match anything.
         private static bool Same(string? a, string? b) =>

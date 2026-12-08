@@ -43,12 +43,14 @@ namespace Fabx.Core.Freezing
         /// <summary>
         /// Thaws a process whatever its suspend counts: resumes until no thread is left suspended (64 times at most).
         /// True also when the process has already exited; false when it cannot be told that every thread is running.
+        /// Only if the process is the one that started at <paramref name="startUtc"/> (within a second), checked on the very
+        /// handle that resumes it: a reused PID is never touched (false).
         /// </summary>
-        public static bool ResumeFully(int pid)
+        public static bool ResumeFully(int pid, DateTime startUtc)
         {
             if (pid <= 4 || pid == CurrentPid) return false;
             using var handle = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-            if (handle.IsInvalid) return false;
+            if (handle.IsInvalid || !StartedAt(handle, startUtc)) return false;
             for (var i = 0; i < 64; i++)
             {
                 if (NtResumeProcess(handle) < 0) return HasExited(handle);
@@ -62,19 +64,25 @@ namespace Fabx.Core.Freezing
         public static bool IsFrozen(int pid) =>
             SuspendCounts(pid) is { Count: > 0 } counts && counts.All(c => c is > 0 and < uint.MaxValue);
 
+        /// <summary>Whether the process behind the handle started at that time (within a second).</summary>
+        private static bool StartedAt(SafeProcessHandle handle, DateTime startUtc) =>
+            GetProcessTimes(handle, out var creation, out _, out _, out _)
+            && (DateTime.FromFileTimeUtc(creation) - startUtc).Duration() <= TimeSpan.FromSeconds(1);
+
         private static bool HasExited(SafeProcessHandle handle) =>
             GetExitCodeProcess(handle, out var code) && code != STILL_ACTIVE;
 
         /// <summary>
         /// Ends the process (exit code 1) and waits up to 5 seconds for it to be gone: its exe cannot be moved while the
-        /// process holds it. True only when it has ended. Same last line of defence as <see cref="Suspend"/>: never Idle,
+        /// process holds it. True only when it has ended. Only if it is the process that started at <paramref name="startUtc"/>
+        /// (within a second), checked on the very handle that kills it. Same last line of defence as <see cref="Suspend"/>: never Idle,
         /// System, FABX itself, a critical process or the real desktop shell.
         /// </summary>
-        public static bool Kill(int pid)
+        public static bool Kill(int pid, DateTime startUtc)
         {
             if (pid <= 4 || pid == CurrentPid) return false;
             using var handle = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, false, pid);
-            if (handle.IsInvalid) return false;
+            if (handle.IsInvalid || !StartedAt(handle, startUtc)) return false;
             if (IsProtectedFromFreezing(handle)) return false;
             if (!TerminateProcess(handle, 1)) return false;
             return WaitForSingleObject(handle, 5000) == 0;

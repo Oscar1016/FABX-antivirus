@@ -23,6 +23,51 @@ namespace Fabx.Service.Tests
             Assert.True(new DirectoryInfo(dir).GetAccessControl().AreAccessRulesProtected);
         }
 
+        [Fact] // design 5.6: only administrators, and nothing can be run from the quarantine
+        public void Quarantine_permissions_are_admin_only_and_without_execute()
+        {
+            var security = ServiceDirectories.QuarantineSecurity();
+            Assert.True(security.AreAccessRulesProtected);
+            var rules = security.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToList();
+            Assert.Equal(new[] { "S-1-5-18", "S-1-5-32-544" }, rules.Select(r => r.IdentityReference.Value).OrderBy(x => x));
+            Assert.All(rules, r =>
+            {
+                Assert.Equal(AccessControlType.Allow, r.AccessControlType);
+                Assert.Equal(FileSystemRights.FullControl & ~FileSystemRights.ExecuteFile, r.FileSystemRights);
+                Assert.Equal(InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, r.InheritanceFlags);
+            });
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void State_directory_gets_a_protected_quarantine_folder_without_execute()
+        {
+            Elevation.RequireAdmin();
+            var dir = ServiceDirectories.EnsureStateDirectory(TempFiles.NewPath("FABX"));
+            var quarantine = Path.Combine(dir, "quarantine");
+            Assert.True(Directory.Exists(quarantine));
+            var security = new DirectoryInfo(quarantine).GetAccessControl();
+            Assert.True(security.AreAccessRulesProtected);
+            var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToList();
+            Assert.All(rules, r => Assert.True(r.IdentityReference.Value is "S-1-5-18" or "S-1-5-32-544"));
+            Assert.All(rules, r => Assert.Equal(FileSystemRights.FullControl & ~FileSystemRights.ExecuteFile, r.FileSystemRights));
+            ServiceDirectories.EnsureStateDirectory(dir);   // a second start accepts its own quarantine folder
+            Assert.True(Directory.Exists(quarantine));
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")] // FABX writes into it as SYSTEM: a planted link or a foreign owner moves the whole folder aside
+        public void A_quarantine_that_is_a_link_or_owned_by_someone_else_moves_the_state_folder_aside()
+        {
+            Elevation.RequireAdmin();
+            var dir = ServiceDirectories.EnsureStateDirectory(TempFiles.NewPath("FABX"));
+            Directory.Delete(Path.Combine(dir, "quarantine"));
+            var elsewhere = TempFiles.NewDir("otro");
+            Junction.Create(Path.Combine(dir, "quarantine"), elsewhere);
+            var again = ServiceDirectories.EnsureStateDirectory(dir);
+            Assert.False(new DirectoryInfo(Path.Combine(again, "quarantine")).Attributes.HasFlag(FileAttributes.ReparsePoint));
+            Assert.Empty(Directory.GetFiles(elsewhere));
+            Assert.True(Directory.GetDirectories(Path.GetDirectoryName(dir)!, "FABX.untrusted-*").Length == 1);
+        }
+
         [Fact] // a wrong --state must never lock the user out of a folder with their own files
         public void Refuses_a_folder_with_files_that_are_not_fabx()
         {

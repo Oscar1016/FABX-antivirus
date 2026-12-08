@@ -691,24 +691,40 @@ namespace Fabx.Core.Engine
 
         private readonly HashSet<string> _deciding = new();   // groups being decided now, under _gate
 
+        /// <summary>The file "Cerrar" would move (null: none), and why not when there is none.</summary>
+        internal sealed record FileChoice(PendingFreeze? File, string WhyNot);
+
         /// <summary>
         /// The file "Cerrar" moves to the quarantine: the culprit's program for a decoy or a guarded file, the launcher
-        /// for a browser driven through debugging. Never a program run as administrator, a script host's child or
-        /// anything under Windows or Program Files, and none whose hash FABX does not have. The status view uses it too,
-        /// so the button never promises a move that Close refuses.
+        /// for a browser driven through debugging. Never a program run as administrator, a script host's child, an
+        /// interpreter (the threat is the script, not python.exe), anything outside the user's folders, nor one whose hash
+        /// FABX does not have. The status view uses it too, so the button never promises a move that Close refuses.
         /// </summary>
-        internal static PendingFreeze? FileToQuarantine(IReadOnlyList<PendingFreeze> group)
+        internal static FileChoice ChooseFile(FabxConfig config, IReadOnlyList<PendingFreeze> group)
         {
-            if (group.Count == 0) return null;
-            var role = group[0].Kind switch
+            if (group.Count == 0) return new FileChoice(null, "el grupo está vacío");
+            var kind = group[0].Kind;
+            MemberRole role;
+            switch (kind)
             {
-                FreezeKind.Decoy or FreezeKind.GuardedFile => MemberRole.Culprit,
-                FreezeKind.BrowserDebug => MemberRole.Launcher,
-                _ => (MemberRole?)null,
-            };
-            var member = role is null ? null : group.FirstOrDefault(p => p.Role == role);
-            return member is not null && member.ImagePath.Length > 0 && member.Sha256.Length > 0 && PathRules.IsUserWritable(member.ImagePath) ? member : null;
+                case FreezeKind.Decoy:
+                case FreezeKind.GuardedFile: role = MemberRole.Culprit; break;
+                case FreezeKind.BrowserDebug: role = MemberRole.Launcher; break;
+                default: return new FileChoice(null, "FABX no mueve archivos de este tipo de aviso");
+            }
+            var member = group.FirstOrDefault(p => p.Role == role);
+            if (member is null)
+                return new FileChoice(null, role == MemberRole.Launcher ? "no se encontró el programa que lanzó el navegador" : "no se encontró el programa que causó el aviso");
+            if (member.ImagePath.Length == 0) return new FileChoice(null, "se desconoce la ruta del programa");
+            if (!PathRules.IsUserWritable(member.ImagePath)) return new FileChoice(null, "el programa no está en una carpeta del usuario");
+            if (ProcessRules.IsScriptHost(config, IdentityOf(member))) return new FileChoice(null, "es un intérprete de scripts: el peligro es el script, no el intérprete");
+            if (!IsHex64(member.Sha256)) return new FileChoice(null, "no se conoce la huella (SHA-256) del programa");
+            return new FileChoice(member, "");
         }
+
+        internal static PendingFreeze? FileToQuarantine(FabxConfig config, IReadOnlyList<PendingFreeze> group) => ChooseFile(config, group).File;
+
+        private static bool IsHex64(string text) => text.Length == 64 && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
         /// <summary>Whether the pending's PID is still the process FABX froze (same start time, within a second).</summary>
         private static bool IsSameProcess(PendingFreeze p) =>
@@ -772,6 +788,7 @@ namespace Fabx.Core.Engine
                     case FreezeKind.BrowserDebug:
                         if (members.FirstOrDefault(p => p.Role == MemberRole.Launcher) is { } launcher)
                             Approve(launcher, ApprovalKind.Resource, DecisionEngine.BrowserDebuggingResource);
+                        else notes.Add("no había programa que lanzó el navegador: no se aprobó nada");
                         break;
                     case FreezeKind.AdminRun:
                         Approve(culprit, ApprovalKind.AdminRun, null);   // only that: it keeps its network quarantine
@@ -781,8 +798,16 @@ namespace Fabx.Core.Engine
                 var failed = 0;
                 foreach (var p in members)
                 {
-                    if (!IsSameProcess(p) || SafeResumeFully(p.Pid)) done.Add(p);   // a different or gone process is nothing to thaw
-                    else failed++;
+                    if (!IsSameProcess(p)) { done.Add(p); continue; }   // a different or gone process is nothing to thaw
+                    // Out of _frozen first: a child that starts from the thawed program must not join this group.
+                    lock (_gate) _frozen.Remove((p.Pid, p.StartTimeUtc));
+                    if (SafeResumeFully(p)) done.Add(p);
+                    else if (!IsSameProcess(p)) done.Add(p);   // it ended meanwhile
+                    else
+                    {
+                        lock (_gate) _frozen.Add((p.Pid, p.StartTimeUtc));
+                        failed++;
+                    }
                 }
                 SafeAlert(new EngineAlert(Verdict.LogOnly,
                     $"el usuario dice que es suyo: {NameOf(culprit)} reanudado ({members.Count - failed} de {members.Count} procesos)" + (notes.Count > 0 ? "; " + string.Join("; ", notes) : "")
@@ -792,10 +817,9 @@ namespace Fabx.Core.Engine
                 void Approve(PendingFreeze who, ApprovalKind kind, string? resource)
                 {
                     var identity = IdentityOf(who);
-                    // An unsigned program without a readable hash cannot be recognised later: nothing useful to remember.
-                    if (identity.Signature.State != SignatureState.Valid && identity.Sha256.Length == 0)
+                    if (!Approvals.CanApprove(identity))
                     {
-                        notes.Add($"no se pudo recordar la aprobación de {NameOf(who)} (sin hash)");
+                        notes.Add($"no se pudo recordar la aprobación de {NameOf(who)} (sin firma válida ni huella)");
                         return;
                     }
                     lock (_gate)
@@ -808,7 +832,7 @@ namespace Fabx.Core.Engine
 
         /// <summary>
         /// "Cerrar y poner en cuarentena": ends every member that is still the same process (the culprit first), then moves
-        /// the file chosen by <see cref="FileToQuarantine"/>, and writes the outcome to the history. A member that cannot be
+        /// the file chosen by <see cref="ChooseFile"/>, and writes the outcome to the history. A member that cannot be
         /// ended stays pending.
         /// </summary>
         public GroupOutcome Close(string group)
@@ -819,30 +843,33 @@ namespace Fabx.Core.Engine
             try
             {
                 var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit) ?? members[0];
-                var file = FileToQuarantine(members);
-                var killed = new HashSet<PendingFreeze>();
+                var choice = ChooseFile(_config, members);
+                var file = choice.File;
+                var ended = new HashSet<PendingFreeze>();
+                var alreadyGone = false;
                 foreach (var p in members)
                 {
-                    if (!IsSameProcess(p) || SafeKill(p.Pid)) { done.Add(p); killed.Add(p); }
+                    if (!IsSameProcess(p)) { done.Add(p); ended.Add(p); alreadyGone |= p == file; }
+                    else if (SafeKill(p) || !IsSameProcess(p)) { done.Add(p); ended.Add(p); }
                 }
                 string outcome;
-                if (file is null) outcome = "el archivo no se movió (no es un programa que FABX mueva)";
-                else if (!killed.Contains(file)) outcome = "el archivo no se movió: no se pudo cerrar el programa";
+                if (file is null) outcome = "el archivo no se movió: " + choice.WhyNot;
+                else if (!ended.Contains(file)) outcome = "el archivo no se movió: no se pudo cerrar el programa";
                 else
                 {
-                    var result = SafeQuarantineFile(file.ImagePath, file.Sha256);
-                    outcome = result switch
+                    var moved = SafeQuarantineFile(file.ImagePath, file.Sha256);
+                    outcome = moved.Result switch
                     {
-                        QuarantineFileResult.Moved => "movido a la cuarentena",
-                        QuarantineFileResult.NotUserWritable => "no se movió: está en una carpeta de Windows",
-                        QuarantineFileResult.Changed => "no se movió: el archivo ya no es el que se vio",
-                        QuarantineFileResult.NotARegularFile => "no se movió: no es un archivo normal (enlace o carpeta)",
-                        QuarantineFileResult.Missing => "no se movió: el archivo ya no está",
-                        _ => "no se pudo mover el archivo",
+                        QuarantineFileResult.Moved => "movido a la cuarentena" + (alreadyGone ? " (el programa ya había terminado)" : ""),
+                        QuarantineFileResult.NotUserWritable => "el archivo no se movió: no está en una carpeta del usuario",
+                        QuarantineFileResult.Changed => "el archivo no se movió: ya no es el que se vio (cambió)",
+                        QuarantineFileResult.NotARegularFile => "el archivo no se movió: no es un archivo normal (enlace o carpeta)",
+                        QuarantineFileResult.Missing => "el archivo no se movió: ya no existe",
+                        _ => "el archivo no se movió: no se pudo (sin acceso, en uso o cuarentena no disponible)",
                     };
-                    if (result == QuarantineFileResult.Moved)
+                    if (moved.Result == QuarantineFileResult.Moved)
                         lock (_gate)
-                            _state.QuarantinedFiles.Add(new QuarantinedFile { OriginalPath = file.ImagePath, Sha256 = file.Sha256, StoredAs = file.Sha256.ToUpperInvariant() + ".bin", TimeUtc = DateTime.UtcNow });
+                            _state.QuarantinedFiles.Add(new QuarantinedFile { OriginalPath = file.ImagePath, Sha256 = file.Sha256, StoredAs = moved.StoredAs ?? "", TimeUtc = DateTime.UtcNow });
                 }
                 var left = members.Count - done.Count;
                 SafeAlert(new EngineAlert(Verdict.LogOnly,
@@ -853,22 +880,22 @@ namespace Fabx.Core.Engine
             return GroupOutcome.Done;
         }
 
-        private bool SafeResumeFully(int pid)
+        private bool SafeResumeFully(PendingFreeze p)
         {
-            try { return _actions.ResumeFully(pid); }
+            try { return _actions.ResumeFully(p.Pid, p.StartTimeUtc); }
             catch (Exception e) when (e is not OutOfMemoryException) { return false; }
         }
 
-        private bool SafeKill(int pid)
+        private bool SafeKill(PendingFreeze p)
         {
-            try { return _actions.Kill(pid); }
+            try { return _actions.Kill(p.Pid, p.StartTimeUtc); }
             catch (Exception e) when (e is not OutOfMemoryException) { return false; }
         }
 
-        private QuarantineFileResult SafeQuarantineFile(string path, string sha256)
+        private FileQuarantineOutcome SafeQuarantineFile(string path, string sha256)
         {
             try { return _actions.QuarantineFile(path, sha256); }
-            catch (Exception e) when (e is not OutOfMemoryException) { return QuarantineFileResult.Failed; }
+            catch (Exception e) when (e is not OutOfMemoryException) { return new FileQuarantineOutcome(QuarantineFileResult.Failed); }
         }
 
         /// <summary>Tells the user when the configuration or the saved state could not be used.</summary>

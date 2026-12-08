@@ -14,6 +14,9 @@ namespace Fabx.Service
         private static readonly Regex FabxFile = new Regex(@"^(state\.json(\.tmp)?|state\.corrupt-[0-9-]+\.json|history(\.[0-9])?\.jsonl|quarantine)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        /// <summary>The program-file quarantine inside the state folder.</summary>
+        public const string QuarantineFolderName = "quarantine";
+
         private static readonly SecurityIdentifier SystemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         private static readonly SecurityIdentifier AdministratorsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
 
@@ -63,7 +66,33 @@ namespace Fabx.Service
                 fileSecurity.SetAccessRuleProtection(isProtected: false, preserveInheritance: false);
                 File.SetAccessControl(file, fileSecurity);
             }
+            EnsureQuarantineDirectory(full);   // only now: never before the state folder itself is protected
             return full;
+        }
+
+        /// <summary>
+        /// The quarantine folder's permissions (design 5.6: only administrators, nothing can be run from it): protected,
+        /// SYSTEM and Administrators with everything except running files, inherited by what is stored in it. Nobody else.
+        /// </summary>
+        internal static DirectorySecurity QuarantineSecurity()
+        {
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+            foreach (var sid in new[] { SystemSid, AdministratorsSid })
+                security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl & ~FileSystemRights.ExecuteFile, inherit, PropagationFlags.None, AccessControlType.Allow));
+            return security;
+        }
+
+        /// <summary>Creates <c>quarantine</c> inside the (already protected) state folder with <see cref="QuarantineSecurity"/>, or puts those permissions on the one that is there.</summary>
+        internal static string EnsureQuarantineDirectory(string stateDirectory)
+        {
+            var path = Path.Combine(stateDirectory, QuarantineFolderName);
+            if (File.Exists(path) || (Directory.Exists(path) && new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint)))
+                throw new InvalidOperationException($"{path} no es una carpeta normal; FABX no la usa.");
+            if (Directory.Exists(path)) Directory.SetAccessControl(path, QuarantineSecurity());
+            else Directory.CreateDirectory(path, QuarantineSecurity());
+            return path;
         }
 
         private static bool IsTrusted(string folder)
@@ -76,12 +105,31 @@ namespace Fabx.Service
                     if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) return false;
                     if (!IsTrustedOwner(File.GetAccessControl(file, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier)))) return false;
                 }
-                return true;
+                return IsTrustedQuarantine(Path.Combine(folder, QuarantineFolderName));
             }
             catch (Exception e) when (e is UnauthorizedAccessException or IOException or InvalidOperationException or IdentityNotMappedException)
             {
                 return false;   // cannot even read who owns it: not ours
             }
+        }
+
+        // The quarantine, if there is one, must be a real folder owned by SYSTEM or Administrators with files owned by them:
+        // FABX writes into it as SYSTEM, so a planted link or folder would redirect what it writes.
+        private static bool IsTrustedQuarantine(string path)
+        {
+            if (File.Exists(path)) return false;
+            if (!Directory.Exists(path)) return true;
+            if (new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+            if (!IsTrustedOwner(Directory.GetAccessControl(path, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier)))) return false;
+            foreach (var file in Directory.GetFileSystemEntries(path))
+            {
+                if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) return false;
+                var owner = Directory.Exists(file)
+                    ? Directory.GetAccessControl(file, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier))
+                    : File.GetAccessControl(file, AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
+                if (!IsTrustedOwner(owner)) return false;
+            }
+            return true;
         }
 
         private static bool IsTrustedOwner(IdentityReference? owner) => owner is not null && (owner.Equals(SystemSid) || owner.Equals(AdministratorsSid));

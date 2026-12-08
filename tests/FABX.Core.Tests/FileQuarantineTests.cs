@@ -22,11 +22,11 @@ namespace Fabx.Core.Tests
             var file = TempFiles.NewFile("virus.exe", "contenido del programa");
             var sha = ShaOf(file);
             var dir = TempFiles.NewDir("cuarentena");
-            var result = FileQuarantine.Move(file, sha, dir, out var storedAs);
-            Assert.Equal(QuarantineFileResult.Moved, result);
+            var outcome = FileQuarantine.Move(file, sha, dir);
+            Assert.Equal(QuarantineFileResult.Moved, outcome.Result);
             Assert.False(File.Exists(file));
-            Assert.Equal(sha + ".bin", storedAs);
-            Assert.Equal("contenido del programa", File.ReadAllText(Path.Combine(dir, storedAs!)));
+            Assert.Equal(sha + ".bin", outcome.StoredAs);
+            Assert.Equal("contenido del programa", File.ReadAllText(Path.Combine(dir, outcome.StoredAs!)));
             Assert.Single(Directory.GetFiles(dir));   // no temporary left over
         }
 
@@ -36,8 +36,8 @@ namespace Fabx.Core.Tests
             var first = TempFiles.NewFile("a.exe", "mismo");
             var second = TempFiles.NewFile("b.exe", "mismo");
             var dir = TempFiles.NewDir("cuarentena");
-            Assert.Equal(QuarantineFileResult.Moved, FileQuarantine.Move(first, ShaOf(first), dir, out _));
-            Assert.Equal(QuarantineFileResult.Moved, FileQuarantine.Move(second, ShaOf(second), dir, out _));
+            Assert.Equal(QuarantineFileResult.Moved, FileQuarantine.Move(first, ShaOf(first), dir).Result);
+            Assert.Equal(QuarantineFileResult.Moved, FileQuarantine.Move(second, ShaOf(second), dir).Result);
             Assert.False(File.Exists(second));
             Assert.Single(Directory.GetFiles(dir));
         }
@@ -47,9 +47,9 @@ namespace Fabx.Core.Tests
         {
             var file = TempFiles.NewFile("virus.exe", "otro contenido");
             var dir = TempFiles.NewDir("cuarentena");
-            var result = FileQuarantine.Move(file, new string('A', 64), dir, out var storedAs);
-            Assert.Equal(QuarantineFileResult.Changed, result);
-            Assert.Null(storedAs);
+            var outcome = FileQuarantine.Move(file, new string('A', 64), dir);
+            Assert.Equal(QuarantineFileResult.Changed, outcome.Result);
+            Assert.Null(outcome.StoredAs);
             Assert.True(File.Exists(file));
             Assert.Empty(Directory.GetFiles(dir));
         }
@@ -58,7 +58,7 @@ namespace Fabx.Core.Tests
         public void Refuses_a_missing_file()
         {
             var dir = TempFiles.NewDir("cuarentena");
-            Assert.Equal(QuarantineFileResult.Missing, FileQuarantine.Move(TempFiles.NewPath("nada.exe"), new string('A', 64), dir, out _));
+            Assert.Equal(QuarantineFileResult.Missing, FileQuarantine.Move(TempFiles.NewPath("nada.exe"), new string('A', 64), dir).Result);
         }
 
         [Fact]
@@ -71,17 +71,74 @@ namespace Fabx.Core.Tests
             Junction.Create(link, real);
             var dir = TempFiles.NewDir("cuarentena");
             // The junction itself, and a file reached through it: neither is followed.
-            Assert.Equal(QuarantineFileResult.NotARegularFile, FileQuarantine.Move(link, ShaOf(inside), dir, out _));
-            Assert.Equal(QuarantineFileResult.NotARegularFile, FileQuarantine.Move(Path.Combine(link, "virus.exe"), ShaOf(inside), dir, out _));
+            Assert.Equal(QuarantineFileResult.NotARegularFile, FileQuarantine.Move(link, ShaOf(inside), dir).Result);
+            Assert.Equal(QuarantineFileResult.NotARegularFile, FileQuarantine.Move(Path.Combine(link, "virus.exe"), ShaOf(inside), dir).Result);
             Assert.True(File.Exists(inside));
             Assert.Empty(Directory.GetFiles(dir));
+        }
+
+        [Theory] // the hash becomes a file name: only 64 hex characters get that far
+        [InlineData("")]
+        [InlineData("ABC")]
+        [InlineData(@"..\..\evil")]
+        [InlineData("GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG")]
+        public void Refuses_a_hash_that_is_not_64_hex_characters(string hash)
+        {
+            var file = TempFiles.NewFile("virus.exe");
+            var dir = TempFiles.NewDir("cuarentena");
+            Assert.Equal(QuarantineFileResult.Failed, FileQuarantine.Move(file, hash, dir).Result);
+            Assert.True(File.Exists(file));
+            Assert.Empty(Directory.GetFiles(dir));
+        }
+
+        [Fact] // it never creates the folder: the service does, protected
+        public void Refuses_a_quarantine_folder_that_does_not_exist()
+        {
+            var file = TempFiles.NewFile("virus.exe");
+            var missing = Path.Combine(TempFiles.NewDir("x"), "cuarentena");
+            Assert.Equal(QuarantineFileResult.Failed, FileQuarantine.Move(file, ShaOf(file), missing).Result);
+            Assert.False(Directory.Exists(missing));
+            Assert.True(File.Exists(file));
+        }
+
+        [Fact] // FABX writes there as SYSTEM: a link would send the copy anywhere
+        public void Refuses_a_quarantine_folder_that_is_a_junction()
+        {
+            var file = TempFiles.NewFile("virus.exe");
+            var elsewhere = TempFiles.NewDir("otro-sitio");
+            var link = Path.Combine(TempFiles.NewDir("enlaces"), "cuarentena");
+            Junction.Create(link, elsewhere);
+            Assert.Equal(QuarantineFileResult.Failed, FileQuarantine.Move(file, ShaOf(file), link).Result);
+            Assert.Empty(Directory.GetFiles(elsewhere));
+            Assert.True(File.Exists(file));
+        }
+
+        [Fact] // the copy FABX made is removed when the original cannot be deleted: no duplicate is left behind
+        public void Removes_its_own_copy_when_the_original_cannot_be_deleted()
+        {
+            var folder = TempFiles.NewDir("programa");
+            var exe = Path.Combine(folder, "FABX.TestHelper.exe");
+            File.Copy(TestHelper.Path, exe);
+            var dir = TempFiles.NewDir("cuarentena");
+            var psi = new System.Diagnostics.ProcessStartInfo(exe, "wait") { UseShellExecute = false, CreateNoWindow = true };
+            using var running = System.Diagnostics.Process.Start(psi)!;   // its image is mapped: it cannot be deleted
+            try
+            {
+                System.Threading.Thread.Sleep(300);
+                var result = FileQuarantine.Move(exe, ShaOf(exe), dir);
+                Assert.Equal(QuarantineFileResult.Failed, result.Result);
+                Assert.Null(result.StoredAs);
+                Assert.True(File.Exists(exe));
+                Assert.Empty(Directory.GetFiles(dir));
+            }
+            finally { running.Kill(); running.WaitForExit(); }
         }
 
         [Fact]
         public void Refuses_a_folder()
         {
             var folder = TempFiles.NewDir("carpeta");
-            Assert.Equal(QuarantineFileResult.NotARegularFile, FileQuarantine.Move(folder, new string('A', 64), TempFiles.NewDir("cuarentena"), out _));
+            Assert.Equal(QuarantineFileResult.NotARegularFile, FileQuarantine.Move(folder, new string('A', 64), TempFiles.NewDir("cuarentena")).Result);
         }
 
         [Fact] // never opens a Windows file, not even to read it: the path alone decides
@@ -89,8 +146,9 @@ namespace Fabx.Core.Tests
         {
             var dir = TempFiles.NewDir("cuarentena");
             var notepad = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\notepad.exe");
-            Assert.Equal(QuarantineFileResult.NotUserWritable, FileQuarantine.Move(notepad, new string('A', 64), dir, out var storedAs));
-            Assert.Null(storedAs);
+            var outcome = FileQuarantine.Move(notepad, new string('A', 64), dir);
+            Assert.Equal(QuarantineFileResult.NotUserWritable, outcome.Result);
+            Assert.Null(outcome.StoredAs);
             Assert.Empty(Directory.GetFiles(dir));
         }
 
@@ -103,7 +161,7 @@ namespace Fabx.Core.Tests
             var aclBefore = new FileInfo(other).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access);
             var dir = TempFiles.NewDir("cuarentena");
 
-            Assert.Equal(QuarantineFileResult.Moved, FileQuarantine.Move(file, ShaOf(file), dir, out _));
+            Assert.Equal(QuarantineFileResult.Moved, FileQuarantine.Move(file, ShaOf(file), dir).Result);
 
             Assert.False(File.Exists(file));
             Assert.Equal("contenido", File.ReadAllText(other));

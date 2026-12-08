@@ -35,14 +35,14 @@ namespace Fabx.Core.Engine
         /// <summary>Thaws a process frozen while it was being identified, when the decision says it may go on.</summary>
         bool Resume(int pid);
 
-        /// <summary>Thaws a process whatever its suspend counts (a decision to let it go on).</summary>
-        bool ResumeFully(int pid);
+        /// <summary>Thaws a process whatever its suspend counts (a decision to let it go on), only if it started at <paramref name="startUtc"/>.</summary>
+        bool ResumeFully(int pid, DateTime startUtc);
 
-        /// <summary>Ends a process (a decision to close it). Never a protected process.</summary>
-        bool Kill(int pid);
+        /// <summary>Ends a process (a decision to close it), only if it started at <paramref name="startUtc"/>. Never a protected process.</summary>
+        bool Kill(int pid, DateTime startUtc);
 
         /// <summary>Moves a program file (the SHA-256 noted when it was seen) to the file quarantine.</summary>
-        QuarantineFileResult QuarantineFile(string path, string sha256);
+        FileQuarantineOutcome QuarantineFile(string path, string sha256);
 
         /// <summary>Takes the program off the internet and says whether it worked; the engine words the alert from that.</summary>
         NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who);
@@ -83,12 +83,12 @@ namespace Fabx.Core.Engine
 
         public bool Resume(int pid) => ProcessFreezer.Resume(pid);
 
-        public bool ResumeFully(int pid) => ProcessFreezer.ResumeFully(pid);
+        public bool ResumeFully(int pid, DateTime startUtc) => ProcessFreezer.ResumeFully(pid, startUtc);
 
-        public bool Kill(int pid) => ProcessFreezer.Kill(pid);
+        public bool Kill(int pid, DateTime startUtc) => ProcessFreezer.Kill(pid, startUtc);
 
-        public QuarantineFileResult QuarantineFile(string path, string sha256) =>
-            _quarantineDirectory is null ? QuarantineFileResult.Failed : FileQuarantine.Move(path, sha256, _quarantineDirectory, out _);
+        public FileQuarantineOutcome QuarantineFile(string path, string sha256) =>
+            _quarantineDirectory is null ? new FileQuarantineOutcome(QuarantineFileResult.Failed) : FileQuarantine.Move(path, sha256, _quarantineDirectory);
 
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {

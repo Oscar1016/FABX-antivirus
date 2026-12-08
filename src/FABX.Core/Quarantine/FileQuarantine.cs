@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using Fabx.Core.Decoys;
 using Fabx.Core.Rules;
@@ -21,6 +22,9 @@ namespace Fabx.Core.Quarantine
         Failed,
     }
 
+    /// <summary>What a move did, and the name the file has in the quarantine folder when it was moved.</summary>
+    public sealed record FileQuarantineOutcome(QuarantineFileResult Result, string? StoredAs = null);
+
     /// <summary>
     /// Moves a program file into FABX's quarantine folder. The file is opened once, without following links, and
     /// everything (hash, copy, delete) goes through that one handle. Never changes a permission.
@@ -30,9 +34,18 @@ namespace Fabx.Core.Quarantine
         private const int ErrorPathNotFound = 3;
 
         /// <param name="expectedSha256">The hash FABX noted when it saw the program (hex, any case).</param>
-        /// <param name="quarantineDirectory">Created when missing; it inherits the permissions of its parent (the admin-only state folder).</param>
-        /// <param name="storedAs">The file name inside the quarantine folder (<c>&lt;sha256&gt;.bin</c>) when moved.</param>
-        public static QuarantineFileResult Move(string path, string expectedSha256, string quarantineDirectory, out string? storedAs)
+        /// <param name="quarantineDirectory">
+        /// Must already exist and be a real folder (the service creates it, protected, with the state folder): a missing one
+        /// or a link is <see cref="QuarantineFileResult.Failed"/>. Nothing here ever creates it or changes a permission.
+        /// </param>
+        /// <returns>The result; <see cref="FileQuarantineOutcome.StoredAs"/> (<c>&lt;SHA256&gt;.bin</c>) when moved.</returns>
+        public static FileQuarantineOutcome Move(string path, string expectedSha256, string quarantineDirectory) =>
+            new(MoveCore(path, expectedSha256, quarantineDirectory, out var storedAs), storedAs);
+
+        private static bool IsHash(string? text) =>
+            text is { Length: 64 } && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
+
+        private static QuarantineFileResult MoveCore(string path, string expectedSha256, string quarantineDirectory, out string? storedAs)
         {
             storedAs = null;
             // Before opening anything: a Windows file is never touched, not even to look at it.
@@ -41,6 +54,14 @@ namespace Fabx.Core.Quarantine
             try { full = Path.GetFullPath(path); }
             catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return QuarantineFileResult.Failed; }
             if (!PathRules.IsUserWritable(full)) return QuarantineFileResult.NotUserWritable;
+            // The hash becomes part of a file name: nothing but 64 hex characters may reach a path.
+            if (!IsHash(expectedSha256)) return QuarantineFileResult.Failed;
+            try
+            {
+                if (!Directory.Exists(quarantineDirectory) || new DirectoryInfo(quarantineDirectory).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    return QuarantineFileResult.Failed;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return QuarantineFileResult.Failed; }
 
             try
             {
@@ -58,7 +79,6 @@ namespace Fabx.Core.Quarantine
                 var expected = expectedSha256.ToUpperInvariant();
                 var final = Path.Combine(quarantineDirectory, expected + ".bin");
                 var temp = Path.Combine(quarantineDirectory, expected + "." + Guid.NewGuid().ToString("N") + ".tmp");
-                Directory.CreateDirectory(quarantineDirectory);
 
                 // One pass: the hash is of exactly the bytes that were copied.
                 string actual;
@@ -101,7 +121,7 @@ namespace Fabx.Core.Quarantine
                 }
 
                 // The original goes through the same handle: a link swapped in its place meanwhile cannot redirect this.
-                if (!DecoyPlanter.MarkForDeletion(handle))
+                if (!DeleteByHandle(handle))
                 {
                     if (createdNow) TryDelete(final);
                     return QuarantineFileResult.Failed;
@@ -114,6 +134,22 @@ namespace Fabx.Core.Quarantine
                 return QuarantineFileResult.Failed;
             }
         }
+
+        /// <summary>
+        /// The name goes at once (POSIX delete semantics, even if something still has the file open). A file system that
+        /// does not know it gets the classic delete-on-close.
+        /// </summary>
+        private static bool DeleteByHandle(SafeFileHandle handle)
+        {
+            var flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS;
+            if (SetFileInformationByHandle(handle, FileDispositionInfoEx, ref flags, sizeof(uint))) return true;
+            var error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            return error is ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction && DecoyPlanter.MarkForDeletion(handle);
+        }
+
+        private const int ErrorInvalidFunction = 1;
+        private const int ErrorNotSupported = 50;
+        private const int ErrorInvalidParameter = 87;
 
         private static void TryDelete(string path)
         {

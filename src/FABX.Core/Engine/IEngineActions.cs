@@ -5,6 +5,7 @@ using System.Linq;
 using Fabx.Core.Freezing;
 using Fabx.Core.Identity;
 using Fabx.Core.Network;
+using Fabx.Core.Quarantine;
 
 namespace Fabx.Core.Engine
 {
@@ -40,6 +41,9 @@ namespace Fabx.Core.Engine
         /// <summary>Ends a process (a decision to close it). Never a protected process.</summary>
         bool Kill(int pid);
 
+        /// <summary>Moves a program file (the SHA-256 noted when it was seen) to the file quarantine.</summary>
+        QuarantineFileResult QuarantineFile(string path, string sha256);
+
         /// <summary>Takes the program off the internet and says whether it worked; the engine words the alert from that.</summary>
         NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who);
 
@@ -56,13 +60,16 @@ namespace Fabx.Core.Engine
     {
         private readonly History _history;
         private readonly INetworkQuarantine? _network;
+        private readonly string? _quarantineDirectory;
         private bool? _lastEnforcing;
 
         /// <param name="network">Null: the network quarantine is not available (it is only recorded).</param>
-        public DefaultEngineActions(History history, INetworkQuarantine? network = null)
+        /// <param name="quarantineDirectory">Where program files are moved; null: the file quarantine is not available.</param>
+        public DefaultEngineActions(History history, INetworkQuarantine? network = null, string? quarantineDirectory = null)
         {
             _history = history;
             _network = network;
+            _quarantineDirectory = quarantineDirectory;
         }
 
         public bool Freeze(IReadOnlyList<int> pids)
@@ -79,6 +86,9 @@ namespace Fabx.Core.Engine
         public bool ResumeFully(int pid) => ProcessFreezer.ResumeFully(pid);
 
         public bool Kill(int pid) => ProcessFreezer.Kill(pid);
+
+        public QuarantineFileResult QuarantineFile(string path, string sha256) =>
+            _quarantineDirectory is null ? QuarantineFileResult.Failed : FileQuarantine.Move(path, sha256, _quarantineDirectory, out _);
 
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {

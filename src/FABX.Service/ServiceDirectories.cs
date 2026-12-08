@@ -11,7 +11,7 @@ namespace Fabx.Service
     public static class ServiceDirectories
     {
         // What FABX keeps in its folder: anything else means the folder is someone's, not ours.
-        private static readonly Regex FabxFile = new Regex(@"^(state\.json(\.tmp)?|state\.corrupt-[0-9-]+\.json|history(\.[0-9])?\.jsonl)$",
+        private static readonly Regex FabxFile = new Regex(@"^(state\.json(\.tmp)?|state\.corrupt-[0-9-]+\.json|history(\.[0-9])?\.jsonl|quarantine)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private static readonly SecurityIdentifier SystemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);

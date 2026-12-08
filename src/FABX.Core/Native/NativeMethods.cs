@@ -83,6 +83,10 @@ namespace Fabx.Core.Native
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
 
+        /// <summary>Returns 0 (WAIT_OBJECT_0) when the process has ended.</summary>
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern uint WaitForSingleObject(SafeProcessHandle handle, uint milliseconds);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
 
@@ -212,6 +216,7 @@ namespace Fabx.Core.Native
         public const uint DELETE = 0x00010000;
         public const uint FILE_READ_ATTRIBUTES = 0x0080;
         public const uint FILE_ATTRIBUTE_HIDDEN = 0x2;
+        public const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
         public const uint FILE_ATTRIBUTE_NORMAL = 0x80;
         public const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
         public const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;

@@ -122,6 +122,7 @@ namespace Fabx.Core.Tests
                 Thread.Sleep(150);
                 Assert.True(ProcessFreezer.Suspend(p.Id));
                 Assert.True(ProcessFreezer.Kill(p.Id));
+                Assert.True(p.HasExited);   // Kill waits for the process to be gone: its exe can then be moved
                 Assert.True(p.WaitForExit(5000));
                 Assert.Equal(1, p.ExitCode);
             }

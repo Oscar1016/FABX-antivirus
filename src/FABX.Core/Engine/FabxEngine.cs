@@ -11,6 +11,7 @@ using Fabx.Core.Decoys;
 using Fabx.Core.Identity;
 using Fabx.Core.Oplocks;
 using Fabx.Core.Processes;
+using Fabx.Core.Quarantine;
 using Fabx.Core.Rules;
 using Fabx.Core.State;
 using Fabx.Core.Watching;
@@ -27,6 +28,14 @@ namespace Fabx.Core.Engine
     /// </param>
     public sealed record EngineOptions(string FileSessionName, string ProcessSessionName, IReadOnlyList<UserProfile> Profiles, string? ConfigError = null,
         int? OnlyDescendantsOf = null);
+
+    /// <summary>What became of a decision on a group of frozen programs.</summary>
+    public enum GroupOutcome
+    {
+        Done,
+        /// <summary>No such group (already decided, or never there).</summary>
+        NotFound,
+    }
 
     /// <summary>
     /// Joins everything: watchers report, <see cref="DecisionEngine"/> decides, <see cref="IEngineActions"/>
@@ -653,7 +662,7 @@ namespace Fabx.Core.Engine
         /// The real application appeared: stop treating the decoy as one, then delete it and FABX's folders
         /// above it (only what is still FABX's; see <see cref="DecoyPlanter.Retire"/>).
         /// </summary>
-        private void RetireDecoyAt(string path)
+        private void RetireDecoyAt(string path, string? reason = null)
         {
             PlantedDecoy? planted;
             lock (_gate)
@@ -675,7 +684,191 @@ namespace Fabx.Core.Engine
                 Save();
             }
             _files?.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
-            SafeAlert(new EngineAlert(Verdict.LogOnly, $"apareció la aplicación real de {planted.Spec.Label}: cebo retirado", null, path, DateTime.UtcNow));
+            SafeAlert(new EngineAlert(Verdict.LogOnly, reason ?? $"apareció la aplicación real de {planted.Spec.Label}: cebo retirado", null, path, DateTime.UtcNow));
+        }
+
+        // ---- decisions on a frozen group (the tray's "Es mío" and "Cerrar y poner en cuarentena") --------
+
+        private readonly HashSet<string> _deciding = new();   // groups being decided now, under _gate
+
+        /// <summary>
+        /// The file "Cerrar" moves to the quarantine: the culprit's program for a decoy or a guarded file, the launcher
+        /// for a browser driven through debugging. Never a program run as administrator, a script host's child or
+        /// anything under Windows or Program Files, and none whose hash FABX does not have. The status view uses it too,
+        /// so the button never promises a move that Close refuses.
+        /// </summary>
+        internal static PendingFreeze? FileToQuarantine(IReadOnlyList<PendingFreeze> group)
+        {
+            if (group.Count == 0) return null;
+            var role = group[0].Kind switch
+            {
+                FreezeKind.Decoy or FreezeKind.GuardedFile => MemberRole.Culprit,
+                FreezeKind.BrowserDebug => MemberRole.Launcher,
+                _ => (MemberRole?)null,
+            };
+            var member = role is null ? null : group.FirstOrDefault(p => p.Role == role);
+            return member is not null && member.ImagePath.Length > 0 && member.Sha256.Length > 0 && PathRules.IsUserWritable(member.ImagePath) ? member : null;
+        }
+
+        /// <summary>Whether the pending's PID is still the process FABX froze (same start time, within a second).</summary>
+        private static bool IsSameProcess(PendingFreeze p) =>
+            ProcessIdentity.StartTimeOf(p.Pid) is { } live && (live - p.StartTimeUtc).Duration() <= SameStartTolerance;
+
+        /// <summary>Claims the group for one decision; null when there is none or another decision is running on it.</summary>
+        private List<PendingFreeze>? ClaimGroup(string group)
+        {
+            lock (_gate)
+            {
+                var members = _state.Pending.Where(p => p.GroupKey == group).OrderBy(p => p.Role).ToList();
+                if (members.Count == 0 || !_deciding.Add(group)) return null;
+                return members;
+            }
+        }
+
+        /// <summary>Removes the members that were dealt with and lets the group be decided again.</summary>
+        private void FinishGroup(string group, IReadOnlyCollection<PendingFreeze> done)
+        {
+            lock (_gate)
+            {
+                foreach (var p in done)
+                {
+                    _state.Pending.Remove(p);
+                    _frozen.Remove((p.Pid, p.StartTimeUtc));
+                    _acted.Remove((p.Pid, p.StartTimeUtc));
+                }
+                _deciding.Remove(group);
+                Save();
+            }
+        }
+
+        private static string NameOf(PendingFreeze p) => Path.GetFileName(p.ImagePath) is { Length: > 0 } name ? name : $"proceso {p.Pid}";
+
+        private static ProcessIdentity IdentityOf(PendingFreeze p) =>
+            new(p.Pid, 0, p.ImagePath, p.Sha256,
+                new SignatureInfo(Enum.TryParse<SignatureState>(p.SignatureState, out var state) ? state : SignatureState.Unsigned, p.Signer),
+                p.StartTimeUtc);
+
+        /// <summary>
+        /// "Es mío": approves what the group did, thaws every member that is still the same process, and drops the group.
+        /// A member that cannot be thawed stays pending (still frozen).
+        /// </summary>
+        public GroupOutcome Release(string group)
+        {
+            var members = ClaimGroup(group);
+            if (members is null) return GroupOutcome.NotFound;
+            var done = new List<PendingFreeze>();
+            try
+            {
+                var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit) ?? members[0];
+                var notes = new List<string>();
+                switch (culprit.Kind)
+                {
+                    case FreezeKind.Decoy:
+                        if (culprit.Resource is { } decoy) RetireDecoyAt(decoy, $"el usuario dice que es suyo ({NameOf(culprit)}): cebo retirado");
+                        break;
+                    case FreezeKind.GuardedFile:
+                        Approve(culprit, ApprovalKind.Resource, culprit.Resource);
+                        break;
+                    case FreezeKind.BrowserDebug:
+                        if (members.FirstOrDefault(p => p.Role == MemberRole.Launcher) is { } launcher)
+                            Approve(launcher, ApprovalKind.Resource, DecisionEngine.BrowserDebuggingResource);
+                        break;
+                    case FreezeKind.AdminRun:
+                        Approve(culprit, ApprovalKind.AdminRun, null);   // only that: it keeps its network quarantine
+                        break;
+                }
+
+                var failed = 0;
+                foreach (var p in members)
+                {
+                    if (!IsSameProcess(p) || SafeResumeFully(p.Pid)) done.Add(p);   // a different or gone process is nothing to thaw
+                    else failed++;
+                }
+                SafeAlert(new EngineAlert(Verdict.LogOnly,
+                    $"el usuario dice que es suyo: {NameOf(culprit)} reanudado ({members.Count - failed} de {members.Count} procesos)" + (notes.Count > 0 ? "; " + string.Join("; ", notes) : "")
+                    + (failed > 0 ? $"; {failed} no se pudieron reanudar y siguen congelados" : ""),
+                    IdentityOf(culprit), culprit.Resource, DateTime.UtcNow));
+
+                void Approve(PendingFreeze who, ApprovalKind kind, string? resource)
+                {
+                    var identity = IdentityOf(who);
+                    // An unsigned program without a readable hash cannot be recognised later: nothing useful to remember.
+                    if (identity.Signature.State != SignatureState.Valid && identity.Sha256.Length == 0)
+                    {
+                        notes.Add($"no se pudo recordar la aprobación de {NameOf(who)} (sin hash)");
+                        return;
+                    }
+                    lock (_gate)
+                        if (!Approvals.IsApproved(_state, kind, identity, resource)) _state.Approvals.Add(Approvals.For(kind, identity, resource));
+                }
+            }
+            finally { FinishGroup(group, done); }
+            return GroupOutcome.Done;
+        }
+
+        /// <summary>
+        /// "Cerrar y poner en cuarentena": ends every member that is still the same process (the culprit first), then moves
+        /// the file chosen by <see cref="FileToQuarantine"/>, and writes the outcome to the history. A member that cannot be
+        /// ended stays pending.
+        /// </summary>
+        public GroupOutcome Close(string group)
+        {
+            var members = ClaimGroup(group);
+            if (members is null) return GroupOutcome.NotFound;
+            var done = new List<PendingFreeze>();
+            try
+            {
+                var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit) ?? members[0];
+                var file = FileToQuarantine(members);
+                var killed = new HashSet<PendingFreeze>();
+                foreach (var p in members)
+                {
+                    if (!IsSameProcess(p) || SafeKill(p.Pid)) { done.Add(p); killed.Add(p); }
+                }
+                string outcome;
+                if (file is null) outcome = "el archivo no se movió (no es un programa que FABX mueva)";
+                else if (!killed.Contains(file)) outcome = "el archivo no se movió: no se pudo cerrar el programa";
+                else
+                {
+                    var result = SafeQuarantineFile(file.ImagePath, file.Sha256);
+                    outcome = result switch
+                    {
+                        QuarantineFileResult.Moved => "movido a la cuarentena",
+                        QuarantineFileResult.NotUserWritable => "no se movió: está en una carpeta de Windows",
+                        QuarantineFileResult.Changed => "no se movió: el archivo ya no es el que se vio",
+                        QuarantineFileResult.NotARegularFile => "no se movió: no es un archivo normal (enlace o carpeta)",
+                        QuarantineFileResult.Missing => "no se movió: el archivo ya no está",
+                        _ => "no se pudo mover el archivo",
+                    };
+                    if (result == QuarantineFileResult.Moved)
+                        lock (_gate)
+                            _state.QuarantinedFiles.Add(new QuarantinedFile { OriginalPath = file.ImagePath, Sha256 = file.Sha256, StoredAs = file.Sha256.ToUpperInvariant() + ".bin", TimeUtc = DateTime.UtcNow });
+                }
+                var left = members.Count - done.Count;
+                SafeAlert(new EngineAlert(Verdict.LogOnly,
+                    $"el usuario cerró {NameOf(culprit)} y su grupo ({done.Count} de {members.Count} procesos): {outcome}" + (left > 0 ? $"; {left} no se pudieron cerrar y siguen congelados" : ""),
+                    IdentityOf(culprit), culprit.Resource, DateTime.UtcNow));
+            }
+            finally { FinishGroup(group, done); }
+            return GroupOutcome.Done;
+        }
+
+        private bool SafeResumeFully(int pid)
+        {
+            try { return _actions.ResumeFully(pid); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return false; }
+        }
+
+        private bool SafeKill(int pid)
+        {
+            try { return _actions.Kill(pid); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return false; }
+        }
+
+        private QuarantineFileResult SafeQuarantineFile(string path, string sha256)
+        {
+            try { return _actions.QuarantineFile(path, sha256); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return QuarantineFileResult.Failed; }
         }
 
         /// <summary>Tells the user when the configuration or the saved state could not be used.</summary>

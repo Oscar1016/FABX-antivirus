@@ -109,6 +109,20 @@ namespace Fabx.Core.State
         [DataMember(Name = "kind")] public CreatedKind Kind { get; set; }
     }
 
+    /// <summary>A program file FABX moved to its quarantine folder.</summary>
+    [DataContract]
+    public sealed class QuarantinedFile
+    {
+        [DataMember(Name = "originalPath")] public string OriginalPath { get; set; } = "";
+        [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
+        /// <summary>The file's name inside the quarantine folder.</summary>
+        [DataMember(Name = "storedAs")] public string StoredAs { get; set; } = "";
+        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get; set; }
+
+        [OnDeserializing]
+        private void SetDefaults(StreamingContext _) => OriginalPath = Sha256 = StoredAs = "";
+    }
+
     // Lists are created on first read: the serializer does not run constructors or initializers.
     [DataContract]
     public sealed class FabxState
@@ -117,6 +131,7 @@ namespace Fabx.Core.State
         private List<PendingFreeze>? _pending;
         private List<CreatedItem>? _inventory;
         private List<string>? _quarantinedNetwork;
+        private List<QuarantinedFile>? _quarantinedFiles;
 
         [DataMember(Name = "installedUtc")] public DateTime InstalledUtc { get; set; }
         /// <summary>
@@ -129,5 +144,7 @@ namespace Fabx.Core.State
         [DataMember(Name = "inventory")] public List<CreatedItem> Inventory { get => _inventory ??= new List<CreatedItem>(); set => _inventory = value; }
         /// <summary>SHA-256 of programs in network quarantine (their script-host children get frozen).</summary>
         [DataMember(Name = "quarantinedNetwork")] public List<string> QuarantinedNetwork { get => _quarantinedNetwork ??= new List<string>(); set => _quarantinedNetwork = value; }
+        /// <summary>Program files moved to the file quarantine.</summary>
+        [DataMember(Name = "quarantinedFiles")] public List<QuarantinedFile> QuarantinedFiles { get => _quarantinedFiles ??= new List<QuarantinedFile>(); set => _quarantinedFiles = value; }
     }
 }

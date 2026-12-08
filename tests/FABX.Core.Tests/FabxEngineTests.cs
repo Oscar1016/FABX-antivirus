@@ -8,6 +8,7 @@ using Fabx.Core.Config;
 using Fabx.Core.Engine;
 using Fabx.Core.Freezing;
 using Fabx.Core.Identity;
+using Fabx.Core.Quarantine;
 using Fabx.Core.State;
 using Xunit;
 
@@ -889,6 +890,243 @@ namespace Fabx.Core.Tests
             finally { ProcessFreezer.ResumeFully(p.Id); p.Kill(); }
         }
 
+        // ---- deciding on a group (Release = "Es mío", Close = "Cerrar y poner en cuarentena") ------------
+
+        private static PendingFreeze Member(Process p, FreezeKind kind, MemberRole role, string group, string imagePath,
+            string sha = "AABB", string? resource = null, string signer = "", DateTime? start = null) =>
+            new()
+            {
+                Pid = p.Id, StartTimeUtc = start ?? ProcessIdentity.StartTimeOf(p.Id)!.Value, ImagePath = imagePath, Reason = "prueba", FrozenUtc = DateTime.UtcNow,
+                Group = group, Kind = kind, Role = role, Resource = resource, Sha256 = sha,
+                Signer = signer.Length > 0 ? signer : null, SignatureState = signer.Length > 0 ? "Valid" : "Unsigned",
+            };
+
+        [Fact]
+        public void Release_of_a_decoy_group_retires_the_decoy_and_thaws_every_member()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(TestDecoys.Exodus), profile: profile);
+            engine.PrepareDecoys();
+            var decoy = Assert.Single(engine.DecoyPaths);
+            using var culprit = TestHelper.Start("wait");
+            using var child = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(culprit, FreezeKind.Decoy, MemberRole.Culprit, "g1", @"C:\Users\ana\Downloads\x.exe", resource: decoy));
+                engine.CurrentState.Pending.Add(Member(child, FreezeKind.Decoy, MemberRole.Child, "g1", @"C:\Users\ana\Downloads\y.exe"));
+                Assert.Equal(GroupOutcome.Done, engine.Release("g1"));
+                Assert.Equal(new[] { $"resumefully {culprit.Id}", $"resumefully {child.Id}" }, fake.Calls.Where(c => c.StartsWith("resumefully")));
+                Assert.Empty(engine.CurrentState.Pending);
+                Assert.Empty(engine.DecoyPaths);
+                Assert.False(File.Exists(decoy));
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("es suyo") && a.Reason.Contains("x.exe"));
+                Assert.Equal(GroupOutcome.NotFound, engine.Release("g1"));   // already decided
+            }
+            finally { culprit.Kill(); child.Kill(); }
+        }
+
+        [Fact]
+        public void Release_of_a_browser_debug_group_approves_the_launcher()
+        {
+            var (engine, fake) = NewEngine();
+            using var browser = TestHelper.Start("wait");
+            using var launcher = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(browser, FreezeKind.BrowserDebug, MemberRole.Culprit, "g2", @"C:\Program Files\Google\Chrome\Application\chrome.exe", signer: "Google LLC"));
+                engine.CurrentState.Pending.Add(Member(launcher, FreezeKind.BrowserDebug, MemberRole.Launcher, "g2", @"C:\Users\ana\Downloads\Launcher.exe", sha: "CCDD"));
+                Assert.Equal(GroupOutcome.Done, engine.Release("g2"));
+                var approval = Assert.Single(engine.CurrentState.Approvals);
+                Assert.Equal(ApprovalKind.Resource, approval.Kind);
+                Assert.Equal(DecisionEngine.BrowserDebuggingResource, approval.Resource);
+                Assert.Equal("CCDD", approval.Sha256);   // the launcher (unsigned: by hash), not the browser
+                Assert.Equal(2, fake.Calls.Count(c => c.StartsWith("resumefully")));
+            }
+            finally { browser.Kill(); launcher.Kill(); }
+        }
+
+        [Fact]
+        public void Release_of_a_guarded_file_group_approves_that_file_for_the_culprit()
+        {
+            var (engine, _) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(p, FreezeKind.GuardedFile, MemberRole.Culprit, "g3", @"C:\Users\ana\Downloads\x.exe", sha: "EEFF", resource: @"C:\Users\ana\Login Data"));
+                Assert.Equal(GroupOutcome.Done, engine.Release("g3"));
+                var approval = Assert.Single(engine.CurrentState.Approvals);
+                Assert.Equal(ApprovalKind.Resource, approval.Kind);
+                Assert.Equal(@"C:\Users\ana\Login Data", approval.Resource);
+                Assert.Equal("EEFF", approval.Sha256);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void Release_of_an_admin_group_approves_AdminRun_and_the_program_stays_without_internet()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                var who = UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe") with { IsElevated = true };
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), who);
+                Assert.Equal(FreezeKind.AdminRun, Assert.Single(engine.CurrentState.Pending).Kind);
+                var group = engine.CurrentState.Pending[0].GroupKey;
+                Assert.Equal(GroupOutcome.Done, engine.Release(group));
+                var approval = Assert.Single(engine.CurrentState.Approvals);
+                Assert.Equal(ApprovalKind.AdminRun, approval.Kind);
+                Assert.Equal(who.Sha256, approval.Sha256);
+                Assert.DoesNotContain(engine.CurrentState.Approvals, a => a.Kind == ApprovalKind.Network);
+                Assert.Single(fake.Calls, c => c == "quarantine " + p.Id);   // the network quarantine from the freeze was not undone
+                Assert.Contains($"resumefully {p.Id}", fake.Calls);
+                engine.SelfCheck();
+                Assert.Contains(who.ImagePath, fake.LastRunningQuarantined);   // still in quarantine: its rule stays
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void Close_kills_every_member_and_quarantines_only_the_culprit_file()
+        {
+            var (engine, fake) = NewEngine();
+            var file = TempFiles.NewFile("virus.exe");
+            using var culprit = TestHelper.Start("wait");
+            using var child = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(child, FreezeKind.Decoy, MemberRole.Child, "g4", @"C:\Users\ana\Downloads\hijo.exe", sha: "1111"));
+                engine.CurrentState.Pending.Add(Member(culprit, FreezeKind.Decoy, MemberRole.Culprit, "g4", file, sha: "ABCD"));
+                Assert.Equal(GroupOutcome.Done, engine.Close("g4"));
+                Assert.Equal(new[] { $"kill {culprit.Id}", $"kill {child.Id}", $"quarantinefile {file} ABCD" }, fake.Calls);   // the culprit first
+                Assert.Empty(engine.CurrentState.Pending);
+                var stored = Assert.Single(engine.CurrentState.QuarantinedFiles);
+                Assert.Equal(file, stored.OriginalPath);
+                Assert.Equal("ABCD.bin", stored.StoredAs);
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("movido a la cuarentena"));
+                Assert.Equal(GroupOutcome.NotFound, engine.Close("g4"));
+            }
+            finally { culprit.Kill(); child.Kill(); }
+        }
+
+        [Fact]
+        public void Close_of_a_browser_debug_group_quarantines_the_launcher_not_the_browser()
+        {
+            var (engine, fake) = NewEngine();
+            var launcherFile = TempFiles.NewFile("Launcher.exe");
+            using var browser = TestHelper.Start("wait");
+            using var launcher = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(browser, FreezeKind.BrowserDebug, MemberRole.Culprit, "g5", @"C:\Users\ana\AppData\Local\Chrome\chrome.exe", sha: "BBBB", signer: "Google LLC"));
+                engine.CurrentState.Pending.Add(Member(launcher, FreezeKind.BrowserDebug, MemberRole.Launcher, "g5", launcherFile, sha: "CCCC"));
+                Assert.Equal(GroupOutcome.Done, engine.Close("g5"));
+                Assert.Equal(new[] { $"kill {browser.Id}", $"kill {launcher.Id}", $"quarantinefile {launcherFile} CCCC" }, fake.Calls);
+            }
+            finally { browser.Kill(); launcher.Kill(); }
+        }
+
+        [Fact]
+        public void Close_never_quarantines_a_windows_program()
+        {
+            var (engine, fake) = NewEngine();
+            var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\WindowsPowerShell\v1.0\powershell.exe");
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(p, FreezeKind.QuarantinedChild, MemberRole.Culprit, "g6", powershell, sha: "AAAA", signer: "Microsoft Windows"));
+                Assert.Equal(GroupOutcome.Done, engine.Close("g6"));
+                Assert.Equal(new[] { $"kill {p.Id}" }, fake.Calls);
+                Assert.Empty(engine.CurrentState.QuarantinedFiles);
+                Assert.Contains(fake.Alerts, a => a.Reason.Contains("no se movió"));
+            }
+            finally { p.Kill(); }
+        }
+
+        [Theory]
+        [InlineData(FreezeKind.AdminRun)]
+        [InlineData(FreezeKind.Other)]
+        public void Close_does_not_move_the_file_of_an_admin_run_or_an_unknown_group(FreezeKind kind)
+        {
+            var (engine, fake) = NewEngine();
+            var file = TempFiles.NewFile("instalador.exe");
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(p, kind, MemberRole.Culprit, "g7", file, sha: "AAAA"));
+                Assert.Equal(GroupOutcome.Done, engine.Close("g7"));
+                Assert.DoesNotContain(fake.Calls, c => c.StartsWith("quarantinefile"));
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void A_file_the_quarantine_refuses_is_said_in_the_history()
+        {
+            var (engine, fake) = NewEngine();
+            fake.FileResult = QuarantineFileResult.Changed;
+            var file = TempFiles.NewFile("virus.exe");
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(p, FreezeKind.Decoy, MemberRole.Culprit, "g8", file, sha: "ABCD"));
+                Assert.Equal(GroupOutcome.Done, engine.Close("g8"));
+                Assert.Empty(engine.CurrentState.QuarantinedFiles);
+                Assert.Contains(fake.Alerts, a => a.Reason.Contains("ya no es el que se vio"));
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void A_member_whose_pid_was_reused_is_neither_thawed_nor_killed()
+        {
+            var (engine, fake) = NewEngine();
+            using var own = TestHelper.Start("wait");
+            using var reused = TestHelper.Start("wait");
+            try
+            {
+                var old = ProcessIdentity.StartTimeOf(reused.Id)!.Value.AddMinutes(-5);   // the frozen process was another one
+                engine.CurrentState.Pending.Add(Member(own, FreezeKind.AdminRun, MemberRole.Culprit, "g9", @"C:\Users\ana\Downloads\x.exe"));
+                engine.CurrentState.Pending.Add(Member(reused, FreezeKind.AdminRun, MemberRole.Child, "g9", @"C:\Users\ana\Downloads\y.exe", start: old));
+                Assert.Equal(GroupOutcome.Done, engine.Release("g9"));
+                Assert.Equal(new[] { $"resumefully {own.Id}" }, fake.Calls);
+                Assert.Empty(engine.CurrentState.Pending);   // the reused one is dropped, not acted on
+
+                engine.CurrentState.Pending.Add(Member(own, FreezeKind.AdminRun, MemberRole.Culprit, "g10", @"C:\Users\ana\Downloads\x.exe"));
+                engine.CurrentState.Pending.Add(Member(reused, FreezeKind.AdminRun, MemberRole.Child, "g10", @"C:\Users\ana\Downloads\y.exe", start: old));
+                fake.Calls.Clear();
+                Assert.Equal(GroupOutcome.Done, engine.Close("g10"));
+                Assert.Equal(new[] { $"kill {own.Id}" }, fake.Calls);
+                Assert.Empty(engine.CurrentState.Pending);
+            }
+            finally { own.Kill(); reused.Kill(); }
+        }
+
+        [Fact]
+        public void Unknown_group_is_NotFound()
+        {
+            var (engine, fake) = NewEngine();
+            Assert.Equal(GroupOutcome.NotFound, engine.Release("no-existe"));
+            Assert.Equal(GroupOutcome.NotFound, engine.Close("no-existe"));
+            Assert.Empty(fake.Calls);
+        }
+
+        [Fact]
+        public void FileToQuarantine_chooses_what_Close_moves()
+        {
+            PendingFreeze M(FreezeKind kind, MemberRole role, string image = @"C:\Users\ana\Downloads\x.exe", string sha = "AA") =>
+                new() { Kind = kind, Role = role, ImagePath = image, Sha256 = sha };
+            Assert.Equal(MemberRole.Culprit, FabxEngine.FileToQuarantine(new[] { M(FreezeKind.Decoy, MemberRole.Culprit), M(FreezeKind.Decoy, MemberRole.Child) })!.Role);
+            Assert.Equal(MemberRole.Launcher, FabxEngine.FileToQuarantine(new[] { M(FreezeKind.BrowserDebug, MemberRole.Culprit), M(FreezeKind.BrowserDebug, MemberRole.Launcher) })!.Role);
+            Assert.Null(FabxEngine.FileToQuarantine(new[] { M(FreezeKind.AdminRun, MemberRole.Culprit) }));
+            Assert.Null(FabxEngine.FileToQuarantine(new[] { M(FreezeKind.QuarantinedChild, MemberRole.Culprit) }));
+            Assert.Null(FabxEngine.FileToQuarantine(new[] { M(FreezeKind.Other, MemberRole.Culprit) }));
+            Assert.Null(FabxEngine.FileToQuarantine(new[] { M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Windows\System32\notepad.exe") }));
+            Assert.Null(FabxEngine.FileToQuarantine(new[] { M(FreezeKind.Decoy, MemberRole.Culprit, sha: "") }));
+            Assert.Null(FabxEngine.FileToQuarantine(new[] { M(FreezeKind.BrowserDebug, MemberRole.Culprit) }));   // no launcher
+            Assert.Null(FabxEngine.FileToQuarantine(Array.Empty<PendingFreeze>()));
+        }
+
         // ---- helpers -----------------------------------------------------------------------
 
         /// <summary>The live test helper, presented with another path and a valid signature.</summary>
@@ -942,6 +1180,9 @@ namespace Fabx.Core.Tests
         public bool Resume(int pid) { lock (Frozen) { Resumed.Add(pid); Calls.Add("resume " + pid); } return true; }
         public bool ResumeFully(int pid) { lock (Frozen) Calls.Add("resumefully " + pid); return true; }
         public bool Kill(int pid) { lock (Frozen) Calls.Add("kill " + pid); return true; }
+        /// <summary>What the next file quarantines report.</summary>
+        public QuarantineFileResult FileResult { get; set; } = QuarantineFileResult.Moved;
+        public QuarantineFileResult QuarantineFile(string path, string sha256) { lock (Frozen) Calls.Add($"quarantinefile {path} {sha256}"); return FileResult; }
         /// <summary>What the next quarantines report.</summary>
         public NetworkQuarantineResult QuarantineResult { get; set; } = NetworkQuarantineResult.Blocked;
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) { lock (Frozen) { Quarantined.Add(who); Calls.Add("quarantine " + who.Pid); } return QuarantineResult; }
@@ -983,6 +1224,7 @@ namespace Fabx.Core.Tests
         public bool Resume(int pid) => _inner.Resume(pid);
         public bool ResumeFully(int pid) => _inner.ResumeFully(pid);
         public bool Kill(int pid) => _inner.Kill(pid);
+        public QuarantineFileResult QuarantineFile(string path, string sha256) => _inner.QuarantineFile(path, sha256);
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }
         public void SelfCheck(IReadOnlyCollection<string> runningQuarantined) => _inner.SelfCheck(runningQuarantined);

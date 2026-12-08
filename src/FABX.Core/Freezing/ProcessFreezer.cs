@@ -66,16 +66,18 @@ namespace Fabx.Core.Freezing
             GetExitCodeProcess(handle, out var code) && code != STILL_ACTIVE;
 
         /// <summary>
-        /// Ends the process (exit code 1). Same last line of defence as <see cref="Suspend"/>: never Idle, System,
-        /// FABX itself, a critical process or the real desktop shell.
+        /// Ends the process (exit code 1) and waits up to 5 seconds for it to be gone: its exe cannot be moved while the
+        /// process holds it. True only when it has ended. Same last line of defence as <see cref="Suspend"/>: never Idle,
+        /// System, FABX itself, a critical process or the real desktop shell.
         /// </summary>
         public static bool Kill(int pid)
         {
             if (pid <= 4 || pid == CurrentPid) return false;
-            using var handle = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            using var handle = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, false, pid);
             if (handle.IsInvalid) return false;
             if (IsProtectedFromFreezing(handle)) return false;
-            return TerminateProcess(handle, 1);
+            if (!TerminateProcess(handle, 1)) return false;
+            return WaitForSingleObject(handle, 5000) == 0;
         }
 
         /// <summary>Whether FABX refuses to freeze or kill this process (critical, the real explorer, or unreadable). Only queries it.</summary>

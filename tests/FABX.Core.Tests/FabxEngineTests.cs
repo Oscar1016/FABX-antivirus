@@ -507,6 +507,29 @@ namespace Fabx.Core.Tests
             finally { browser.Kill(); }
         }
 
+        [Fact] // review I1: a decoy left only because it was in use, in a folder the real app took over
+        public void A_decoy_in_use_in_the_real_app_folder_is_not_watched_again_and_goes_later()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, _) = NewEngine(config: TestDecoys.Config(TestDecoys.Exodus), profile: profile);
+            engine.PrepareDecoys();
+            var root = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus");
+            var decoy = Path.Combine(root, @"exodus.wallet\seed.seco");
+            var real = Path.Combine(root, "exodus.conf.json");
+            File.WriteAllText(real, "{}");
+            using (new FileStream(decoy, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                engine.SelfCheck();
+                Assert.True(File.Exists(decoy));
+                Assert.Empty(engine.DecoyPaths);   // the real app's folder: never a decoy again
+            }
+            engine.SelfCheck();
+            Assert.False(File.Exists(decoy));
+            Assert.True(File.Exists(real));
+            Assert.Empty(engine.DecoyPaths);
+            Assert.Empty(engine.CurrentState.Inventory);
+        }
+
         [Fact]
         public void Self_check_lets_the_actions_clean_up()
         {

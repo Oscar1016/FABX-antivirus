@@ -270,6 +270,26 @@ namespace Fabx.Core.Decoys
             return result;
         }
 
+        /// <summary>
+        /// Inventory items under a decoy root that is no longer FABX's (the real application took the folder
+        /// over, but an item could not be deleted, e.g. it was in use). They are never decoys again, and
+        /// retiring them is tried again later.
+        /// </summary>
+        public static HashSet<string> OrphanItems(FabxConfig config, IReadOnlyList<UserProfile> profiles, FabxState state)
+        {
+            var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var items = state.Inventory.Where(i => i is not null).ToList();
+            foreach (var spec in config.Decoys.Where(d => d.Root.Length > 0 && !HasStar(d.Root)))
+                foreach (var profile in profiles)
+                    foreach (var root in PathPattern.Expand(spec.Root, profile))
+                    {
+                        if (Find(state, root, CreatedKind.Folder) is not null) continue;
+                        foreach (var item in items)
+                            if (!string.Equals(item.Path, root, StringComparison.OrdinalIgnoreCase) && IsSameOrUnder(item.Path, root)) result.Add(item.Path);
+                    }
+            return result;
+        }
+
         private static Deletion TryDeleteFile(string path, string sha256)
         {
             using var handle = CreateFile(path, GENERIC_READ | DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, IntPtr.Zero, OPEN_EXISTING,

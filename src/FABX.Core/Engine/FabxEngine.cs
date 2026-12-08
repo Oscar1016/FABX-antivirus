@@ -278,14 +278,20 @@ namespace Fabx.Core.Engine
         private void RetireRealAppRoots()
         {
             IReadOnlyList<string> roots;
-            lock (_gate) roots = DecoyPlanter.RealAppRoots(_config, _options.Profiles, _state);
-            if (roots.Count == 0) return;
-            foreach (var planted in _decoys.Values.Where(d => d.Root is not null && roots.Contains(d.Root, StringComparer.OrdinalIgnoreCase)).ToList())
-                RetireDecoyAt(planted.Path);
-            // What is left there (a decoy deleted by hand, one that was in use) leaves the inventory too.
+            HashSet<string> orphans;
             lock (_gate)
             {
-                DecoyPlanter.Retire(_state, i => roots.Any(r => DecoyPlanter.IsSameOrUnderFolder(i.Path, r)));
+                roots = DecoyPlanter.RealAppRoots(_config, _options.Profiles, _state);
+                orphans = DecoyPlanter.OrphanItems(_config, _options.Profiles, _state);
+            }
+            if (roots.Count == 0 && orphans.Count == 0) return;
+            foreach (var planted in _decoys.Values.Where(d => d.Root is not null && roots.Contains(d.Root, StringComparer.OrdinalIgnoreCase)).ToList())
+                RetireDecoyAt(planted.Path);
+            // What is left there (a decoy deleted by hand, one that was in use) leaves the inventory too,
+            // and what was left before because it was in use is tried again.
+            lock (_gate)
+            {
+                DecoyPlanter.Retire(_state, i => orphans.Contains(i.Path) || roots.Any(r => DecoyPlanter.IsSameOrUnderFolder(i.Path, r)));
                 Save();
             }
         }
@@ -467,11 +473,13 @@ namespace Fabx.Core.Engine
         {
             var decoys = new Dictionary<string, DecoySpec>(StringComparer.OrdinalIgnoreCase);
             var realFiles = new List<string>();
+            // Left over in a folder the real application took over: being retired, never a decoy again.
+            var orphans = DecoyPlanter.OrphanItems(config, profiles, state);
             foreach (var decoy in config.Decoys)
             {
                 foreach (var path in PathPattern.ExpandForAll(decoy.Path, profiles))
                 {
-                    if (decoys.ContainsKey(path) || !File.Exists(path)) continue;
+                    if (decoys.ContainsKey(path) || orphans.Contains(path) || !File.Exists(path)) continue;
                     if (DecoyPlanter.IsIntactDecoy(state, path)) decoys[path] = decoy;
                     else realFiles.Add(path);
                 }
@@ -509,8 +517,13 @@ namespace Fabx.Core.Engine
         /// <summary>Resolves the intact decoys and where their real application would live; returns the real files found at decoy paths.</summary>
         private List<string> LoadDecoys()
         {
-            (Dictionary<string, DecoySpec> Decoys, List<string> RealFiles) resolved;
-            lock (_gate) resolved = ResolveDecoys(_config, _options.Profiles, _state);
+            // All under the lock, published too: a decoy retired meanwhile must not come back from a stale map.
+            lock (_gate) return LoadDecoysLocked();
+        }
+
+        private List<string> LoadDecoysLocked()
+        {
+            var resolved = ResolveDecoys(_config, _options.Profiles, _state);
             var planted = new Dictionary<string, PlantedDecoy>(StringComparer.OrdinalIgnoreCase);
             // Per profile: Ana's Exodus starting retires Ana's decoy, not Bea's.
             foreach (var profile in _options.Profiles)
@@ -582,14 +595,12 @@ namespace Fabx.Core.Engine
                     guard.Dispose();
                     _guards.Remove(path);
                 }
-            }
-            _files?.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
-            lock (_gate)
-            {
+                // In the same lock: a self-check resolving decoys meanwhile must find it gone from the inventory.
                 DecoyPlanter.Retire(_state, i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase)
                     || (i.Kind == CreatedKind.Folder && planted.Root is not null && DecoyPlanter.IsSameOrUnderFolder(i.Path, planted.Root)));
                 Save();
             }
+            _files?.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
             SafeAlert(new EngineAlert(Verdict.LogOnly, $"apareció la aplicación real de {planted.Spec.Label}: cebo retirado", null, path, DateTime.UtcNow));
         }
 

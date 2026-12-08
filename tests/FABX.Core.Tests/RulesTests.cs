@@ -19,6 +19,12 @@ namespace Fabx.Core.Tests
         [InlineData("chrome.exe https://a.b/?q=--headless", false)]
         [InlineData("chrome.exe --headlessness", false)]
         [InlineData("chrome.exe https://example.com", false)]
+        [InlineData("chrome.exe -remote-debugging-port=9222", true)]   // review I4: Chromium takes - and / too
+        [InlineData("chrome.exe /headless", true)]
+        [InlineData("chrome.exe /Remote-Debugging-Pipe", true)]
+        [InlineData("chrome.exe --headless \"about:blank#--type=\"", true)]   // review I4: --type= hidden in a URL
+        [InlineData("chrome.exe --headless about:blank#--type=renderer", true)]
+        [InlineData("chrome.exe /type=renderer --headless", false)]
         [InlineData(null, false)]
         public void Browser_debug_launch(string? commandLine, bool expected) =>
             Assert.Equal(expected, ProcessRules.IsBrowserDebugLaunch(FabxConfig.SafeDefault(), commandLine));

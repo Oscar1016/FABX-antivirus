@@ -238,6 +238,15 @@ namespace Fabx.Core.Native
         [DllImport("ntdll.dll")]
         public static extern int RtlNtStatusToDosError(int status);
 
+        // ---- Command lines -----------------------------------------------------------------
+
+        /// <summary>Splits a command line the way Windows programs (and the browsers) do. Free the result with <see cref="LocalFree"/>.</summary>
+        [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr LocalFree(IntPtr memory);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern unsafe bool DeviceIoControl(SafeFileHandle device, uint ioControlCode, void* inBuffer, int inBufferSize,
             void* outBuffer, int outBufferSize, IntPtr bytesReturned, System.Threading.NativeOverlapped* overlapped);

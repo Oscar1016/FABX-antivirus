@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Fabx.Core.Config;
@@ -29,25 +30,42 @@ namespace Fabx.Core.Rules
 
         /// <summary>
         /// The browser was opened to be driven by another program (remote debugging, headless, marionette):
-        /// the way stealers get cookies past Chrome's app-bound encryption. Each flag counts only as a whole
-        /// word: after the start, a space or a quote, and before the end, '=', a space or a quote. The
-        /// browser's own child processes (<c>--type=</c>) never count.
+        /// the way stealers get cookies past Chrome's app-bound encryption. The command line is split the way
+        /// Windows and the browsers do (<c>CommandLineToArgvW</c>), and a switch counts whatever its prefix
+        /// (<c>--</c>, <c>-</c> or <c>/</c>, which Chromium all accepts) and with or without <c>=value</c>.
+        /// The browser's own child processes carry a real <c>type</c> switch and never count; text inside an
+        /// argument (a URL with "--type=" in it) is not a switch.
         /// </summary>
         public static bool IsBrowserDebugLaunch(FabxConfig config, string? commandLine)
         {
-            if (string.IsNullOrEmpty(commandLine) || commandLine!.IndexOf("--type=", StringComparison.OrdinalIgnoreCase) >= 0) return false;
-            foreach (var flag in config.BrowserDebugFlags)
+            if (string.IsNullOrWhiteSpace(commandLine)) return false;
+            var flags = new HashSet<string>(config.BrowserDebugFlags.Select(SwitchName).Where(n => n.Length > 0), StringComparer.OrdinalIgnoreCase);
+            var switches = SplitCommandLine(commandLine!).Skip(1).Select(SwitchName).Where(n => n.Length > 0).ToList();
+            if (switches.Contains("type", StringComparer.OrdinalIgnoreCase)) return false;
+            return switches.Any(flags.Contains);
+        }
+
+        // "--name=value", "-name" or "/name" → "name"; anything else (a URL, a path) → "".
+        private static string SwitchName(string token)
+        {
+            var start = token.StartsWith("--", StringComparison.Ordinal) ? 2 : token.StartsWith("-", StringComparison.Ordinal) || token.StartsWith("/", StringComparison.Ordinal) ? 1 : 0;
+            if (start == 0) return "";
+            var end = token.IndexOf('=');
+            return (end < 0 ? token.Substring(start) : token.Substring(start, end - start)).Trim();
+        }
+
+        private static IReadOnlyList<string> SplitCommandLine(string commandLine)
+        {
+            var argv = Native.NativeMethods.CommandLineToArgvW(commandLine, out var count);
+            if (argv == IntPtr.Zero) return Array.Empty<string>();
+            try
             {
-                for (var at = commandLine.IndexOf(flag, StringComparison.OrdinalIgnoreCase); at >= 0;
-                     at = commandLine.IndexOf(flag, at + 1, StringComparison.OrdinalIgnoreCase))
-                {
-                    var end = at + flag.Length;
-                    var startsWord = at == 0 || commandLine[at - 1] is ' ' or '"';
-                    var endsWord = end == commandLine.Length || commandLine[end] is '=' or ' ' or '"';
-                    if (startsWord && endsWord) return true;
-                }
+                var result = new List<string>(count);
+                for (var i = 0; i < count; i++)
+                    result.Add(System.Runtime.InteropServices.Marshal.PtrToStringUni(System.Runtime.InteropServices.Marshal.ReadIntPtr(argv, i * IntPtr.Size)) ?? "");
+                return result;
             }
-            return false;
+            finally { Native.NativeMethods.LocalFree(argv); }
         }
 
         /// <summary>By exe name only: a renamed or unsigned copy of a script host is just as suspect.</summary>

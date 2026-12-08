@@ -21,7 +21,11 @@ Tests que necesitan administrador (`Category=RequiresAdmin`): se ejecutan en una
 dotnet test --arch x64 --filter "Category=RequiresAdmin"
 ```
 
-Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSBUILDDISABLENODEREUSE=1`): si no, la ventana elevada se queda esperando a los procesos de compilación. Los tests elevados aprueban `AdminRun` para el ayudante de pruebas: corren como administrador y, sin esa aprobación, la regla "sin firma y elevado" lo congela al arrancar.
+Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSBUILDDISABLENODEREUSE=1`): si no, la ventana elevada se queda esperando a los procesos de compilación.
+
+- **Un proyecto detrás de otro:** primero `tests/FABX.Core.Tests` y después `tests/FABX.Service.Tests`, nunca en paralelo. Si van en paralelo, el motor de un proyecto ve y congela los programas del otro.
+- **Aprobaciones del ayudante:** los tests elevados aprueban `AdminRun` y `Network` para el ayudante de pruebas. Corren como administrador: sin `AdminRun`, la regla "sin firma y elevado" lo congela al arrancar, y sin `Network` entra en cuarentena (congelado un instante). En los dos casos un test podría pasar por el motivo equivocado.
+- **Nada debe quedar:** cada test congela solo sus propios procesos o descongela lo que quedó en `Pending`. Cada test usa su propio grupo del firewall (`FABX-Test-<guid>`) y lo borra al final. Al acabar la ronda, comprueba que no quedan procesos suspendidos, sesiones ETW `FABX*` ni reglas de grupos `FABX-Test*` o `FABX`.
 
 ## Probar el servicio a mano (modo consola, ventana de administrador)
 
@@ -31,7 +35,18 @@ Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSB
 
 Escribe `FABX en marcha` cuando está listo y para con Enter o Ctrl+C (los procesos congelados siguen congelados). Usa sesiones ETW propias (`FABX-Console-*`), así que no le quita las suyas al servicio instalado, pero **no lo ejecutes con el servicio en marcha**: cada uno vería las aperturas de cebos del otro como de un proceso ajeno. **Nunca** apuntes `--state` a una carpeta con archivos tuyos (se niega, pero no lo intentes): le pone permisos solo para SYSTEM y Administradores. Solo vigila como cebo los archivos del inventario de `state.json` (los que crea FABX, Plan 3); un archivo real en la ruta de un cebo se deja en paz.
 
+En modo consola, FABX deja sin internet de verdad: crea reglas en el grupo del firewall `FABX`. Los tests pasan `--firewall-group FABX-Test-<guid>`; solo se admiten `FABX` o nombres que empiecen por `FABX-Test-`.
+
 Para quitar los cebos: `FABX.Service.exe --retire-decoys [--state <carpeta>]`, como administrador. Se niega (código 2) si el servicio FABX está en marcha. **No lo ejecutes con un FABX en modo consola en marcha** sobre el mismo `--state`: cada uno guardaría su propio inventario.
+
+## Ladrón falso
+
+`FABX.FakeStealer.exe [--config <fabx.json>] [--test-file <ruta>] [--wait-ms <n>]` hace lo que haría un ladrón, de forma inofensiva, y dice en español qué hizo cada capa:
+- intenta conectar con `192.0.2.1:443` (TEST-NET-1, que no lleva a ningún sitio);
+- lee su propio archivo de prueba (`{LocalAppData}\FABX-Prueba\archivo-vigilado.txt`, vigilado en el `fabx.json` que se distribuye);
+- abre, sin leerlo, el primer cebo que encuentre.
+
+Nunca lee un cebo ni un archivo real, y nunca envía nada. Aun así, **no lo apuntes con `--config` a una configuración cuyas rutas de cebo sean archivos reales tuyos**: solo debe abrir cebos y su archivo de prueba.
 
 ## Reglas
 

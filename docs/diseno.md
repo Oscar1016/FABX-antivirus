@@ -71,7 +71,22 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 - **Detección (actualizado tras `docs/viabilidad.md`):** ETW de archivos (eventos de apertura del núcleo, sesión ETW privada del servicio): dice qué proceso abrió cada cebo en ~35 ms (p95 67 ms), cuesta ~0,1 % de CPU y **no requiere cambiar la directiva de auditoría**. En el momento del evento se capturan ruta, hash y firma del proceso (el PID puede desaparecer o reutilizarse). La auditoría de Windows (SACL + 4656/4663) se descartó como detector principal: sus eventos tardan ~1 s en ser legibles y no se escriben hasta que la apertura termina.
 - **Retención con oplock (validada):** en cada cebo el servicio mantiene un oplock exclusivo. Cualquier apertura que pida leer datos lo rompe y queda en espera; en ese hueco ETW identifica al lector (~56 ms) y se le congela **antes de que lea**: 30 de 30 en las pruebas. Tiempo máximo de retención corto (≈1,5 s); pase lo que pase, se libera y se vuelve a armar (reintentando mientras haya otro handle abierto). Las aperturas que solo piden atributos no lo rompen.
 - **Cualquier** proceso que abra un cebo es sospechoso. Excepciones mínimas que solo se registran: el propio servicio, Defender (`MsMpEng.exe`) y el indexador de Windows.
-- **Solo es cebo lo que FABX creó** (añadido en el Plan 2): un archivo en la ruta de un cebo solo se vigila como cebo si está en el inventario del estado con el mismo hash. Si hay otro archivo (una cartera real, o el cebo fue sustituido) se deja en paz y se apunta en el historial: tratarlo como cebo congelaría a su propia aplicación. El Plan 3 debe apuntar en el inventario cada cebo que cree.
+- **Solo es cebo lo que FABX creó** (añadido en el Plan 2): un archivo en la ruta de un cebo solo se vigila como cebo si está en el inventario del estado con el mismo hash. Si hay otro archivo (una cartera real, o el cebo fue sustituido) se deja en paz y se apunta en el historial: tratarlo como cebo congelaría a su propia aplicación.
+- **Cómo se crean** (hecho en el Plan 3). Cada cebo del JSON tiene:
+  - una **raíz**: la carpeta más alta que crea FABX (por ejemplo `{AppData}\Exodus`); sin raíz, la carpeta del cebo ya tiene que existir y solo se crea el archivo;
+  - unas **marcas** de la aplicación real: rutas que, si existen, indican que está instalada (por ejemplo `{LocalAppData}\exodus`);
+  - los **dueños**, si se conoce el firmante de la aplicación real;
+  - el **contenido**: una base de datos SQLite vacía y válida, texto con una plantilla del JSON (`{rand}` son 12 letras o dígitos al azar) o bytes al azar. Cada archivo es distinto.
+
+  Se crea solo si no existen ni la raíz ni ninguna marca, nunca encima de un archivo y nunca a través de un junction o enlace. El servicio corre como SYSTEM en carpetas que controla el usuario, así que cada carpeta y el archivo se crean relativos al handle de su carpeta padre ya comprobada, y se verifica la ruta final de lo creado. Nunca se crean las carpetas del perfil (`AppData\Roaming`…). Todo lo creado va al inventario, el archivo con su SHA-256. Un perfil donde no se puede escribir se salta y se anota; los demás reciben sus cebos.
+- **Retirada automática** (hecho en el Plan 3). Cuando aparece la aplicación real, su cebo se retira:
+  - si arranca un programa desde una de sus marcas o desde la raíz, antes de decidir sobre ese programa;
+  - si el dueño (firmante + ejecutable) abre el cebo: se registra y se retira, sin congelar;
+  - en la autocomprobación, si en la raíz hay una marca o archivos que no creó FABX.
+
+  Solo se borra lo que sigue igual que en el inventario: el archivo con el mismo hash y las carpetas vacías, abriéndolos sin seguir enlaces y borrando por ese mismo handle. Los archivos de la aplicación real nunca se tocan. Un cebo que está abierto en ese momento se reintenta más tarde. `FABX.Service.exe --retire-decoys` los retira todos (con el servicio parado).
+- **Riesgo aceptado:** un ladrón que conozca FABX podría arrancar desde la carpeta de una aplicación para que se retire su cebo. Las capas 2 y 3 siguen ahí.
+- **Perfil falso dentro de `User Data`:** el mecanismo lo permite (la raíz sería la carpeta del perfil falso), pero no se distribuye hasta mirar una vez el selector de perfiles con el navegador visible, en la prueba en el PC del usuario.
 - **Congelar primero, identificar después** (añadido en el Plan 2): al abrir un cebo, el lector se congela antes de calcular su hash y su firma (con un programa de 1 GB eso tarda más que la retención del oplock) y se reanuda si la decisión lo permite. No se hace con los procesos protegidos de Windows de la lista que nunca se congela.
 
 ### 5.3 Capa 2 — Guardia de archivos reales
@@ -80,8 +95,17 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 - **Dueños legítimos** por **editor de la firma + nombre del ejecutable**, no por ruta (las apps cambian de carpeta en cada versión): p. ej. `chrome.exe` firmado por Google LLC, `msedge.exe` por Microsoft, `Discord.exe` por Discord Inc., el cliente de Roblox por Roblox Corporation. La tabla de dueños va en el JSON y se actualiza con cada versión del programa. Si lo abre otro proceso → se congela y se pregunta.
 - **Los programas de Microsoft no son dueños por defecto** (un ladrón puede usar `powershell`, `cmd`, `robocopy`, `rundll32`, `mshta`…): también se congelan. Lista corta de procesos del sistema que solo se registran (Defender, indexador…).
 - **Nunca se congela** un proceso crítico de Windows (`csrss`, `lsass`, `winlogon`, `services`, `System`…) ni `explorer.exe`: solo se avisa.
-- Navegador lanzado de forma rara (oculto, con `--remote-debugging-port`, técnica típica para robar cookies, o por un padre sin firmar): se congelan el navegador hijo y el padre.
-- **Limitación aceptada:** el aviso llega 35–70 ms después de abrir, así que el ladrón puede haber leído el archivo antes de quedar congelado. Por eso existe la capa 3. Mejora (viable según las pruebas): retener con oplock los archivos reales mientras su app dueña está cerrada (muchos ladrones cierran el navegador antes de robar), con tiempo máximo para no bloquear nunca al navegador legítimo.
+- **Navegador lanzado de forma rara** (hecho en el Plan 3). Es la técnica típica para robar cookies.
+  - Qué cuenta: abierto con depuración remota u oculto (`--remote-debugging-port`, `--remote-debugging-pipe`, `--headless`, `--marionette`), como palabra entera en su línea de órdenes. Los procesos hijos del propio navegador (`--type=`) nunca cuentan.
+  - Qué se hace: se congelan el navegador, el programa que lo lanzó y el árbol de ese programa. Nunca se congela `explorer.exe` real, FABX ni un proceso de la lista que nunca se congela.
+  - Excepciones: si el padre está aprobado para depurar navegadores, solo se registra. En el aprendizaje, o con el congelado sin activar, solo se avisa, salvo que el padre esté sin internet (eso es capa 3).
+  - Además, un navegador abierto con normalidad por un programa sin internet también se congela. (Cambio respecto al diseño inicial, que decía "padre sin firmar": así, cualquier programa sin firmar que abriera un enlace congelaría el navegador.)
+- **Limitación aceptada:** el aviso llega 35–70 ms después de abrir, así que el ladrón puede haber leído el archivo antes de quedar congelado. Por eso existe la capa 3.
+- **Retención de archivos reales** (hecho en el Plan 3). Muchos ladrones cierran el navegador antes de robar.
+  - Mientras ningún proceso con el ejecutable de su dueño está abierto, los archivos vigilados con ruta exacta se retienen con oplock, como los cebos, y el lector se congela antes de leer.
+  - Cuando arranca el dueño (se ve en ETW antes de identificarlo) o lo abre, se sueltan al momento. Cinco segundos después de cerrarse se vuelven a retener.
+  - Si varios usuarios tienen el mismo navegador, que esté abierto el de uno basta para no retener los archivos de ninguno: se protege menos, pero nunca se bloquea al navegador.
+  - Se puede desactivar con `holdRealFiles` en el JSON.
 
 ### 5.4 Capa 3 — Cuarentena de internet (la que impide el envío)
 
@@ -95,6 +119,10 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 - **Hijos de un programa en cuarentena** (`powershell`, `curl`, `cmd`, o ejecutables del sistema usados para camuflarse como `RegAsm`/`MSBuild`): se congelan y se pregunta, porque no se puede bloquear por ruta un programa de Windows sin afectar a todos.
 - Una regla nueva no corta conexiones ya abiertas: el servicio las corta activamente cuando puede (IPv4). Como el proceso se congela al nacer, casi nunca habrá conexiones previas.
 - Las reglas propias se limpian cuando el ejecutable ya no existe.
+- **Cómo quedó** (Plan 3):
+  - Una regla de salida por ruta en el grupo `FABX`, que bloquea todos los protocolos en todos los perfiles. FABX solo lee, crea o borra reglas de su grupo, y nunca enciende ni apaga el firewall.
+  - Congelar durante la regla: al nacer el árbol es solo él, así que se congela el programa, se crea la regla y se reanuda. Si ya estaba congelado (sin firmar y como administrador), sigue congelado.
+  - Si el firewall está apagado en algún perfil activo, o una directiva de grupo ignora las reglas locales, la regla se crea igual y se avisa en el historial de que ese programa no queda sin internet.
 - **Programa sin firmar que arranca con permisos de administrador:** se congela al nacer y aviso grande: *"Este programa sin firmar tiene permisos de administrador. Con ellos puede apagar cualquier protección, incluida esta. ¿Seguro que confías en él?"* **Cerrarlo** / **Confío** (con confirmación de Windows; sigue sin internet salvo que también se permita). Si el usuario confía, ese riesgo es suyo y se le dice.
 
 ### 5.5 Periodo de aprendizaje
@@ -124,7 +152,12 @@ Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) 
 ### 5.7 Instalar, mantenerse y desinstalar
 
 - MSI estándar; pide administrador. Comprueba Windows 11 22H2+ y Smart App Control.
-- **Autocomprobación** al arrancar y cada pocos minutos: si un cebo ha desaparecido o una sesión ETW se ha parado (actualización de Windows, limpieza, otro programa), se vuelve a poner y se anota.
+- **Autocomprobación** al arrancar y cada pocos minutos: si un cebo ha desaparecido o una sesión ETW se ha parado (actualización de Windows, limpieza, otro programa), se vuelve a poner y se anota. Hecha en el Plan 3, cada `selfCheckMinutes` (5 por defecto):
+  - retira los cebos de las aplicaciones reales que aparecieron;
+  - planta los que faltan;
+  - recoge archivos vigilados nuevos (un perfil nuevo de Chrome);
+  - rearma los oplocks y reinicia el vigilante cuya sesión ETW se paró;
+  - quita las reglas del firewall de programas que ya no existen.
 - **Desinstalar** (desde "Aplicaciones instaladas"): si hay procesos congelados pendientes, muestra la lista y pregunta. Quita solo los cebos que creó y siguen intactos (según su inventario con hashes); si en una carpeta de cebos hay archivos que no son suyos, los deja y lo dice. Quita sesiones ETW, reglas de firewall propias, servicio y bandeja. (Ya no hay directiva de auditoría que restaurar.)
 
 ## 6. Pruebas
@@ -173,3 +206,5 @@ Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) 
 - Programas sin firmar en `Program Files` no van a cuarentena.
 - Cebos de escritorio ocultos; perfil falso dentro de navegadores reales solo si se demuestra inofensivo.
 - Español e inglés. Licencia MIT.
+- (Plan 3) Firmantes de los dueños nuevos solo si se confirman en el propio PC, en la documentación del fabricante o en informes públicos de firma. Si no se confirman, no entran: Discord PTB/Canary y Atomic Wallet quedan fuera de la capa 2 por ahora.
+- (Plan 3) El ladrón falso (`FABX.FakeStealer.exe`) se distribuye para comprobar la instalación. Solo intenta conectar con `192.0.2.1` (no lleva a ningún sitio), lee su propio archivo de prueba y abre un cebo sin leerlo.

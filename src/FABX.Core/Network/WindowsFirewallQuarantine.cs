@@ -61,10 +61,11 @@ namespace Fabx.Core.Network
                 try
                 {
                     dynamic policy = NewPolicy();
-                    foreach (var rule in OwnRules((object)policy))
-                        if (SamePath((string)rule.ApplicationName, imagePath)) { rule.Enabled = true; return true; }
+                    var name = RuleName(imagePath);
+                    // Looked up by its name, not by reading every rule on the machine: the program waits frozen meanwhile.
+                    if (OwnRuleNamed((object)policy, name, imagePath) is { } existing) { existing.Enabled = true; return true; }
                     dynamic newRule = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule", true)!)!;
-                    newRule.Name = RuleName(imagePath);
+                    newRule.Name = name;
                     newRule.Description = $"{sha256} {imagePath}";
                     newRule.Grouping = _group;
                     newRule.ApplicationName = imagePath;
@@ -134,9 +135,19 @@ namespace Fabx.Core.Network
             var names = new List<string>();
             foreach (var rule in OwnRules((object)policy))
                 if (which(rule)) names.Add((string)rule.Name);
-            // Names are unique per program (see RuleName), and only names from our own group are removed.
+            // Names are unique per program and group (see RuleName), and only names from our own group are removed.
             foreach (var name in names) policy.Rules.Remove(name);
             return names.Count;
+        }
+
+        /// <summary>This group's rule with this name for this program, or null (Item fails with "not found" when no rule has the name).</summary>
+        private dynamic? OwnRuleNamed(object policyObject, string name, string imagePath)
+        {
+            dynamic policy = policyObject;
+            dynamic rule;
+            try { rule = policy.Rules.Item(name); }
+            catch (FileNotFoundException) { return null; }
+            return string.Equals((string)rule.Grouping, _group, StringComparison.Ordinal) && SamePath((string)rule.ApplicationName, imagePath) ? rule : null;
         }
 
         private List<dynamic> OwnRules(object policyObject)
@@ -149,13 +160,15 @@ namespace Fabx.Core.Network
         }
 
         /// <summary>
-        /// "FABX: sin internet - x.exe [1a2b3c4d]": rules are removed by name, so two programs with the
-        /// same file name in different folders need different names.
+        /// "FABX: sin internet - x.exe [1a2b3c4d]": rules are found and removed by name, so two programs with the
+        /// same file name in different folders, or the same program in two groups (a test's and FABX's), need
+        /// different names.
         /// </summary>
-        private static string RuleName(string imagePath)
+        internal string RuleName(string imagePath)
         {
             using var sha = SHA256.Create();
-            var id = string.Concat(sha.ComputeHash(Encoding.UTF8.GetBytes(imagePath.ToUpperInvariant())).Take(4).Select(b => b.ToString("x2")));
+            var key = _group == DefaultGroup ? imagePath.ToUpperInvariant() : _group + "|" + imagePath.ToUpperInvariant();
+            var id = string.Concat(sha.ComputeHash(Encoding.UTF8.GetBytes(key)).Take(4).Select(b => b.ToString("x2")));
             return $"FABX: sin internet - {Path.GetFileName(imagePath)} [{id}]";
         }
 

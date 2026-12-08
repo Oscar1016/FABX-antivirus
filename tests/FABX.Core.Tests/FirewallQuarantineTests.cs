@@ -63,6 +63,36 @@ namespace Fabx.Core.Tests
             finally { fw.RemoveAll(); }
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")] // rules are removed by name: a test group must never remove FABX's rule for the same program
+        public void Two_groups_blocking_the_same_program_never_touch_each_others_rules()
+        {
+            Elevation.RequireAdmin();
+            var a = new WindowsFirewallQuarantine(NewGroup());
+            var b = new WindowsFirewallQuarantine(NewGroup());
+            var exe = CopyHelper();
+            try
+            {
+                Assert.True(a.Block(exe, "AA"));
+                Assert.True(b.Block(exe, "AA"));
+                Assert.Equal(1, a.RemoveAll());
+                Assert.Equal(new[] { exe }, b.BlockedPaths());
+                Assert.True(b.Block(exe, "AA"));   // already there: found by its name, not added twice
+                Assert.Equal(1, b.RemoveAll());
+            }
+            finally { a.RemoveAll(); b.RemoveAll(); }
+        }
+
+        [Fact] // the name is how a rule is found and removed: two groups, or two folders, never share one
+        public void Rule_names_differ_between_groups_and_between_folders()
+        {
+            var a = new WindowsFirewallQuarantine(NewGroup());
+            var b = new WindowsFirewallQuarantine(NewGroup());
+            Assert.NotEqual(a.RuleName(@"C:\x\app.exe"), b.RuleName(@"C:\x\app.exe"));
+            Assert.NotEqual(a.RuleName(@"C:\x\app.exe"), a.RuleName(@"C:\y\app.exe"));
+            Assert.Equal(a.RuleName(@"C:\x\app.exe"), a.RuleName(@"C:\X\app.exe"));   // Windows paths ignore case
+            Assert.StartsWith("FABX: sin internet - app.exe [", a.RuleName(@"C:\x\app.exe"));
+        }
+
         [Fact, Trait("Category", "RequiresAdmin")]
         public void Rules_of_deleted_programs_are_removed()
         {

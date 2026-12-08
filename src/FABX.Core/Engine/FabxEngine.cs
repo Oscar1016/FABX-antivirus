@@ -1126,7 +1126,7 @@ namespace Fabx.Core.Engine
         private static FreezeKind KindOf(SecurityEvent e, Decision decision) =>
             decision.IncludeParent ? FreezeKind.BrowserDebug
             : decision.Verdict == Verdict.FreezeAndWarnAdmin ? FreezeKind.AdminRun
-            : decision.Reason is DecisionEngine.QuarantinedScriptHostReason or DecisionEngine.QuarantinedBrowserReason ? FreezeKind.QuarantinedChild
+            : decision.QuarantinedChild ? FreezeKind.QuarantinedChild
             : e is DecoyOpened ? FreezeKind.Decoy
             : e is GuardedFileOpened ? FreezeKind.GuardedFile
             : FreezeKind.Other;

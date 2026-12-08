@@ -237,8 +237,25 @@ namespace Fabx.Core.Tests
                     new SignatureInfo(SignatureState.Valid, "Microsoft Windows"), DateTime.UtcNow);
                 engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
                 Assert.Contains(fake.Frozen, pids => pids.Contains(shell.Pid));
+                Assert.Equal(FreezeKind.QuarantinedChild, Assert.Single(engine.CurrentState.Pending, x => x.Pid == shell.Pid).Kind);
             }
             finally { parent.Kill(); }
+        }
+
+        [Fact]
+        public void An_unsigned_program_run_as_administrator_is_frozen_as_an_admin_run()
+        {
+            var (engine, _) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                var who = ProcessIdentity.Capture(p.Id)! with { Signature = SignatureInfo.Unsigned, IsElevated = true };
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, who.ParentPid), who);
+                var pending = Assert.Single(engine.CurrentState.Pending, x => x.Pid == p.Id);
+                Assert.Equal(FreezeKind.AdminRun, pending.Kind);
+                Assert.Equal(MemberRole.Culprit, pending.Role);
+            }
+            finally { p.Kill(); }
         }
 
         [Fact] // a real wallet where a decoy would go must never be treated as a decoy (its own app would be frozen)

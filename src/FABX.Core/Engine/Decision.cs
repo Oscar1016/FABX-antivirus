@@ -17,5 +17,6 @@ namespace Fabx.Core.Engine
     /// <param name="Reason">Short Spanish text for the history and the alert.</param>
     /// <param name="IncludeParent">Freeze the parent (and its tree) too: it launched the culprit on purpose.</param>
     /// <param name="RetireDecoy">The real application opened its decoy: remove the decoy after acting.</param>
-    public sealed record Decision(Verdict Verdict, string Reason, bool IncludeParent = false, bool RetireDecoy = false);
+    /// <param name="QuarantinedChild">A program without internet launched this process (a script host or a browser).</param>
+    public sealed record Decision(Verdict Verdict, string Reason, bool IncludeParent = false, bool RetireDecoy = false, bool QuarantinedChild = false);
 }

@@ -1,6 +1,6 @@
 using System;
-using System.Diagnostics;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -40,23 +40,30 @@ namespace Fabx.Core.Freezing
             return NtResumeProcess(handle) >= 0;
         }
 
-        /// <summary>Thaws a process whatever its suspend counts: resumes until no thread is left suspended (64 times at most).</summary>
+        /// <summary>
+        /// Thaws a process whatever its suspend counts: resumes until no thread is left suspended (64 times at most).
+        /// True also when the process has already exited; false when it cannot be told that every thread is running.
+        /// </summary>
         public static bool ResumeFully(int pid)
         {
             if (pid <= 4 || pid == CurrentPid) return false;
-            using var handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
+            using var handle = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if (handle.IsInvalid) return false;
             for (var i = 0; i < 64; i++)
             {
-                if (SuspendCounts(pid) is not { } counts || !counts.Any(c => c > 0)) return true;
-                if (NtResumeProcess(handle) < 0) return false;
+                if (NtResumeProcess(handle) < 0) return HasExited(handle);
+                if (SuspendCounts(pid) is not { } counts) return HasExited(handle);
+                if (counts.All(c => c == 0)) return true;
             }
-            return SuspendCounts(pid) is not { } last || !last.Any(c => c > 0);
+            return false;
         }
 
-        /// <summary>Whether every thread of the process is suspended.</summary>
+        /// <summary>Whether every thread of the process is suspended (a thread whose count cannot be read does not count).</summary>
         public static bool IsFrozen(int pid) =>
-            SuspendCounts(pid) is { Count: > 0 } counts && counts.All(c => c > 0);
+            SuspendCounts(pid) is { Count: > 0 } counts && counts.All(c => c is > 0 and < uint.MaxValue);
+
+        private static bool HasExited(SafeProcessHandle handle) =>
+            GetExitCodeProcess(handle, out var code) && code != STILL_ACTIVE;
 
         /// <summary>
         /// Ends the process (exit code 1). Same last line of defence as <see cref="Suspend"/>: never Idle, System,
@@ -78,7 +85,7 @@ namespace Fabx.Core.Freezing
             return handle.IsInvalid || IsProtectedFromFreezing(handle);
         }
 
-        /// <summary>The suspend count of every thread of the process; null when the threads cannot be listed. A thread that cannot be opened counts 0.</summary>
+        /// <summary>The suspend count of every thread of the process; null when the threads cannot be listed. A thread whose count cannot be read is <see cref="uint.MaxValue"/> (unknown).</summary>
         private static List<uint>? SuspendCounts(int pid)
         {
             var snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -92,14 +99,19 @@ namespace Fabx.Core.Freezing
                 {
                     if (entry.th32OwnerProcessID != (uint)pid) continue;
                     var thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, entry.th32ThreadID);
-                    if (thread == IntPtr.Zero) { counts.Add(0); continue; }
-                    try { counts.Add(NtQueryInformationThread(thread, ThreadSuspendCount, out var count, sizeof(uint), out _) == 0 ? count : 0); }
+                    if (thread == IntPtr.Zero) { counts.Add(uint.MaxValue); continue; }
+                    try { counts.Add(NtQueryInformationThread(thread, ThreadSuspendCount, out var count, sizeof(uint), out _) == 0 ? count : uint.MaxValue); }
                     finally { CloseHandle(thread); }
-                    entry.dwSize = (uint)Marshal.SizeOf<THREADENTRY32>();
-                } while (Thread32Next(snapshot, ref entry));
+                } while (NextThread(snapshot, ref entry));
                 return counts;
             }
             finally { CloseHandle(snapshot); }
+        }
+
+        private static bool NextThread(IntPtr snapshot, ref THREADENTRY32 entry)
+        {
+            entry.dwSize = (uint)Marshal.SizeOf<THREADENTRY32>();
+            return Thread32Next(snapshot, ref entry);
         }
 
         private static bool IsProtectedFromFreezing(SafeProcessHandle handle)

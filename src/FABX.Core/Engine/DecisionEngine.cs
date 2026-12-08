@@ -79,10 +79,6 @@ namespace Fabx.Core.Engine
             }
         }
 
-        // The reasons of a freeze whose group is a QuarantinedChild (the engine tells them apart by these).
-        internal const string QuarantinedScriptHostReason = "un programa sin internet lanzó un intérprete de comandos";
-        internal const string QuarantinedBrowserReason = "un programa sin internet abrió el navegador";
-
         private Decision DecideStart(ProcessStarted start, ProcessIdentity who, FabxState state, DateTime nowUtc, bool parentQuarantined)
         {
             // Alive but without a readable path: Windows' minimal processes (Registry, MemCompression...).
@@ -101,9 +97,9 @@ namespace Fabx.Core.Engine
                 return new Decision(Verdict.Freeze, reason, IncludeParent: true);
             }
             if (parentQuarantined && ProcessRules.IsScriptHost(_config, who))
-                return new Decision(Verdict.Freeze, QuarantinedScriptHostReason);
+                return new Decision(Verdict.Freeze, "un programa sin internet lanzó un intérprete de comandos", QuarantinedChild: true);
             if (parentQuarantined && isBrowser)
-                return new Decision(Verdict.Freeze, QuarantinedBrowserReason);
+                return new Decision(Verdict.Freeze, "un programa sin internet abrió el navegador", QuarantinedChild: true);
             if (who.Signature.State == SignatureState.Valid) return new Decision(Verdict.Ignore, "programa firmado");
             if (who.IsElevated && !Approvals.IsApproved(state, ApprovalKind.AdminRun, who, null))
             {

@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -91,6 +92,25 @@ namespace Fabx.Core.Tests
                 Assert.False(Suspension.IsFrozen(p));
             }
             finally { ProcessFreezer.ResumeFully(p.Id); p.Kill(); }
+        }
+
+        [Fact] // an exited process has nothing left to thaw; one that was never there is not "thawed"
+        public void ResumeFully_of_an_exited_process_is_true_and_of_a_missing_pid_is_false()
+        {
+            using var p = TestHelper.Start("wait");
+            using var held = new System.Diagnostics.Process { StartInfo = { FileName = TestHelper.Path, Arguments = "wait", UseShellExecute = false, CreateNoWindow = true } };
+            held.Start();
+            try
+            {
+                var handle = held.SafeHandle;   // keeps the PID valid after exit
+                Assert.True(ProcessFreezer.Suspend(held.Id));
+                held.Kill(); held.WaitForExit();
+                Assert.True(ProcessFreezer.ResumeFully(held.Id));
+                Assert.False(ProcessFreezer.IsFrozen(held.Id));
+                Assert.False(ProcessFreezer.ResumeFully(FindUnusedPid()));
+                GC.KeepAlive(handle);
+            }
+            finally { p.Kill(); }
         }
 
         [Fact]

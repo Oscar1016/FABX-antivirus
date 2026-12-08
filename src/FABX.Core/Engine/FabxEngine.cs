@@ -363,6 +363,13 @@ namespace Fabx.Core.Engine
             if (e.Pid == OwnPid) return;
             if (e is DecoyOpened { Spec: null } opened && _decoys.TryGetValue(opened.Path, out var planted))
                 e = opened with { Spec = planted.Spec };
+            // The real application already put its own files in the decoy's folder (one whose signer FABX
+            // does not know, like a portable wallet): it is the one opening it, so the decoy goes, nobody freezes.
+            if (e is DecoyOpened opening && RealAppTookOver(opening.Path))
+            {
+                RetireDecoyAt(opening.Path);
+                return;
+            }
             var preFrozen = false;
             var gone = false;
             var identity = who;
@@ -564,6 +571,12 @@ namespace Fabx.Core.Engine
                 }
             }
             foreach (var guard in toArm) guard.Arm();
+        }
+
+        private bool RealAppTookOver(string decoyPath)
+        {
+            if (!_decoys.TryGetValue(decoyPath, out var planted) || planted.Root is null) return false;
+            lock (_gate) return DecoyPlanter.IsTakenOver(planted.Root, _state);
         }
 
         /// <summary>A process starting from inside a decoy's real-app folder retires that decoy first.</summary>

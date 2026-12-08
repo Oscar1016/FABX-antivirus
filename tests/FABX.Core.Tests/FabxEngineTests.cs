@@ -403,6 +403,28 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+        [Fact] // review I5: a real app with no known signer (portable Electrum) that already made its folder its own
+        public void Opening_a_decoy_in_a_folder_the_real_app_took_over_retires_it_instead_of_freezing()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, fake) = NewEngine(config: TestDecoys.Config(TestDecoys.Exodus), profile: profile);
+            engine.PrepareDecoys();
+            var root = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus");
+            var decoy = Path.Combine(root, @"exodus.wallet\seed.seco");
+            File.WriteAllText(Path.Combine(root, "config"), "{}");   // the real app wrote its own file first
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, decoy, "cartera Exodus"), UnsignedLive(p, @"C:\Users\ana\Downloads\electrum-4.5.8.exe"));
+                Assert.Empty(fake.Frozen);
+                Assert.False(File.Exists(decoy));
+                Assert.True(File.Exists(Path.Combine(root, "config")));
+                Assert.Empty(engine.DecoyPaths);
+                Assert.Contains(fake.Alerts, a => a.Reason == "apareció la aplicación real de cartera Exodus: cebo retirado");
+            }
+            finally { p.Kill(); }
+        }
+
         [Fact] // a stealer that only shares the real app's file name is still frozen
         public void Unsigned_program_named_like_the_owner_opening_a_decoy_is_frozen()
         {

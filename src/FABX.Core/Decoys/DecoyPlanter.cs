@@ -271,6 +271,20 @@ namespace Fabx.Core.Decoys
         }
 
         /// <summary>
+        /// The real application has made FABX's decoy folder its own: something FABX did not create is in it.
+        /// False if it cannot be read (nothing is retired on a guess).
+        /// </summary>
+        public static bool IsTakenOver(string root, FabxState state)
+        {
+            try
+            {
+                return Directory.Exists(root)
+                    && HasForeignEntries(root, new HashSet<string>(state.Inventory.Where(i => i is not null).Select(i => i.Path), StringComparer.OrdinalIgnoreCase));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+
+        /// <summary>
         /// Inventory items under a decoy root that is no longer FABX's (the real application took the folder
         /// over, but an item could not be deleted, e.g. it was in use). They are never decoys again, and
         /// retiring them is tried again later.

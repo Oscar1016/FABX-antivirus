@@ -385,7 +385,7 @@ namespace Fabx.Core.Engine
                 {
                     lock (_gate)
                         if (_acted.TryGetValue((live.Pid, live.StartTimeUtc), out var done) && done >= FreezeRank) return;
-                    if (e is DecoyOpened && ShouldFreezeBeforeIdentifying(live)) preFrozen = SafeFreeze(new[] { live.Pid });
+                    if (ShouldHoldWhileIdentifying(e, live)) preFrozen = SafeFreeze(new[] { live.Pid });
                     identity = Identify(live, e.TimeUtc);
                     if (identity is null && preFrozen) { SafeResume(live.Pid); preFrozen = false; }
                     snapshot = live;
@@ -415,16 +415,16 @@ namespace Fabx.Core.Engine
             var parentQuarantined = isStart && (isBrowser || ProcessRules.IsScriptHost(_config, identity)) && IsParentQuarantined(identity);
             var parentFrozen = isStart && IsParentFrozen(identity);
 
-            var (quarantine, retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen);
+            var (quarantine, quarantineHeld, retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen);
             // The owner itself is reading its file: it is open now, so its files are no longer held.
             if (disarm is not null) _realGuards?.Disarm(disarm);
             // Slow actions run outside the lock: creating a firewall rule takes a while, and decoy readers wait on it.
-            if (quarantine is not null) ApplyQuarantine(e, quarantine, identity);
+            if (quarantine is not null) ApplyQuarantine(e, quarantine, identity, quarantineHeld);
             if (retire is not null) RetireDecoyAt(retire);
         }
 
         /// <returns>A network quarantine to apply, a decoy path to retire, and real files to let go of, once the lock is released.</returns>
-        private (Decision? Quarantine, string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentQuarantined, bool parentFrozen)
+        private (Decision? Quarantine, bool QuarantineHeld, string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentQuarantined, bool parentFrozen)
         {
             lock (_gate)
             {
@@ -433,7 +433,7 @@ namespace Fabx.Core.Engine
                 if (done >= FreezeRank)
                 {
                     if (preFrozen) SafeResume(identity.Pid);   // frozen meanwhile by another event: undo our extra suspend
-                    return (null, null, null);
+                    return (null, false, null, null);
                 }
 
                 var decision = _decisions.Decide(e, identity, _state, DateTime.UtcNow, parentQuarantined);
@@ -447,12 +447,15 @@ namespace Fabx.Core.Engine
                 if (decision.Verdict == Verdict.Ignore)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    return (null, retire, disarm);
+                    if (e is ProcessStarted) RememberGood(identity.ImagePath);
+                    return (null, false, retire, disarm);
                 }
                 if (decision.Verdict == Verdict.QuarantineNetwork)
                 {
+                    // Held since it was seen: it stays held until its rule exists (ApplyQuarantine thaws it).
+                    if (MarkQuarantined(identity)) return (decision, preFrozen, retire, disarm);
                     if (preFrozen) SafeResume(identity.Pid);
-                    return (MarkQuarantined(identity) ? decision : null, retire, disarm);
+                    return (null, false, retire, disarm);
                 }
 
                 // One action and one alert per process and level: a burst of 50 decoy opens is one freeze.
@@ -460,15 +463,15 @@ namespace Fabx.Core.Engine
                 if (done >= rank)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    return (null, retire, disarm);
+                    return (null, false, retire, disarm);
                 }
                 if (_acted.Count > MaxRemembered) _acted.Clear();
                 _acted[key] = rank;
                 if (rank == FreezeRank)
-                    return (Freeze(e, decision, identity, preFrozen) ? new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes") : null, retire, disarm);
+                    return (Freeze(e, decision, identity, preFrozen) ? new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes") : null, false, retire, disarm);
                 if (preFrozen) SafeResume(identity.Pid);
                 SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, identity, ResourceOf(e), DateTime.UtcNow));
-                return (null, retire, disarm);
+                return (null, false, retire, disarm);
             }
         }
 
@@ -671,9 +674,9 @@ namespace Fabx.Core.Engine
             if (spec is null) return;
             if (_realGuards?.IsGuarded(e.Path) == true)
             {
-                // Held by its oplock while its application is closed: decided at once, like a decoy, but without
-                // freezing first (the oplock already holds the reader, and it may well be the owner starting).
-                try { Handle(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec), null, ProcessIdentity.Peek(e.Pid)); }
+                // Held by its oplock while its application is closed: decided at once, like a decoy, and frozen
+                // while it is identified unless it has the name of the file's own application (which must not wait).
+                try { Handle(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec, Held: true), null, ProcessIdentity.Peek(e.Pid)); }
                 finally { Signal(e.Path); }
                 return;
             }
@@ -835,6 +838,59 @@ namespace Fabx.Core.Engine
         // signature is checked: freezing a Windows service host for the time a check takes is not harmless.
         private bool ShouldFreezeBeforeIdentifying(ProcessSnapshot live) => !IsNeverFreezeImage(live.ImagePath);
 
+        /// <summary>
+        /// Frozen from the moment it is seen until the decision (thawed again if it may go on): identifying a
+        /// program means hashing and checking its file, which takes seconds for a padded 1 GB exe.
+        /// </summary>
+        private bool ShouldHoldWhileIdentifying(SecurityEvent e, ProcessSnapshot live)
+        {
+            if (!ShouldFreezeBeforeIdentifying(live)) return false;
+            return e switch
+            {
+                DecoyOpened => true,
+                // Held by a real file's oplock: unless it is (by name) the file's own application, which must not wait.
+                GuardedFileOpened { Held: true } g => !g.Spec.Owners.Any(o => string.Equals(o.ExeName, ExeNameOf(live.ImagePath), StringComparison.OrdinalIgnoreCase)),
+                // A new program from a folder the user can write to, unless it turned out fine before and is unchanged.
+                ProcessStarted => PathRules.IsUserWritable(live.ImagePath) && !IsKnownGood(live.ImagePath),
+                _ => false,
+            };
+        }
+
+        private static string ExeNameOf(string imagePath)
+        {
+            try { return Path.GetFileName(imagePath); }
+            catch (ArgumentException) { return ""; }
+        }
+
+        // Programs whose start was decided as fine (signed, approved...), by size and write time: they are not
+        // held again while unchanged. This only skips the hold; every start is still identified and decided.
+        private readonly Dictionary<string, (long Length, DateTime LastWriteUtc)> _knownGood = new(StringComparer.OrdinalIgnoreCase);
+
+        private bool IsKnownGood(string path)
+        {
+            var stamp = FileStamp(path);
+            if (stamp is null) return false;
+            lock (_gate) return _knownGood.TryGetValue(path, out var known) && known == stamp.Value;
+        }
+
+        private void RememberGood(string path)   // under _gate
+        {
+            if (FileStamp(path) is not { } stamp) return;
+            if (_knownGood.Count > MaxRemembered) _knownGood.Clear();
+            _knownGood[path] = stamp;
+        }
+
+        private static (long Length, DateTime LastWriteUtc)? FileStamp(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            try
+            {
+                var info = new FileInfo(path);
+                return info.Exists ? (info.Length, info.LastWriteTimeUtc) : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
+        }
+
         private bool IsNeverFreeze(ProcessIdentity who) =>
             _config.NeverFreeze.Any(m => ProcessRules.Matches(m, who)) || IsNeverFreezeImage(who.ImagePath);
 
@@ -937,11 +993,12 @@ namespace Fabx.Core.Engine
         /// Outside the lock. The program is frozen while its rule is created and thawed again (§5.4), so it
         /// cannot connect in its first milliseconds; one that was already frozen stays frozen.
         /// </summary>
-        private void ApplyQuarantine(SecurityEvent e, Decision decision, ProcessIdentity who)
+        /// <param name="heldAlready">FABX froze it when it was seen, to identify it: no second freeze, but thawed after the rule.</param>
+        private void ApplyQuarantine(SecurityEvent e, Decision decision, ProcessIdentity who, bool heldAlready)
         {
             bool alreadyFrozen;
             lock (_gate) alreadyFrozen = _frozen.Contains((who.Pid, who.StartTimeUtc));
-            var frozenHere = !alreadyFrozen && !IsNeverFreezeImage(who.ImagePath) && SafeFreeze(new[] { who.Pid });
+            var frozenHere = heldAlready || (!alreadyFrozen && !IsNeverFreezeImage(who.ImagePath) && SafeFreeze(new[] { who.Pid }));
             NetworkQuarantineResult result;
             try { result = _actions.QuarantineNetwork(who); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { result = NetworkQuarantineResult.Failed; }

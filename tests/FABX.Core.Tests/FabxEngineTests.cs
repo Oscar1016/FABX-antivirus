@@ -354,6 +354,75 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+        [Fact] // review I6: a new program from a user folder is held while it is identified (hashing a padded exe takes seconds)
+        public void A_new_program_from_a_user_folder_is_held_while_it_is_identified()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                var helper = ProcessIdentity.Capture(p.Id)!;
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, helper, null));   // it turns out fine
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.AdminRun, helper, null));
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, helper.ParentPid), null);
+                Assert.Equal(new[] { "freeze " + p.Id, "resume " + p.Id }, fake.Calls);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact] // a program that turned out fine is not held again while it is unchanged
+        public void A_program_known_to_be_fine_is_not_held_again()
+        {
+            var (engine, fake) = NewEngine();
+            using var first = TestHelper.Start("wait");
+            using var second = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                var helper = ProcessIdentity.Capture(first.Id)!;
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, helper, null));
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.AdminRun, helper, null));
+                engine.Handle(new ProcessStarted(first.Id, DateTime.UtcNow, helper.ParentPid), null);
+                fake.Calls.Clear();
+                engine.Handle(new ProcessStarted(second.Id, DateTime.UtcNow, helper.ParentPid), null);
+                Assert.Empty(fake.Calls);
+            }
+            finally { first.Kill(); second.Kill(); }
+        }
+
+        [Fact] // review I6 / Review Focus 4: held from the moment it is seen until its rule exists, frozen only once
+        public void A_new_unsigned_program_is_held_from_identification_until_its_rule_exists()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), null);
+                Assert.Equal(new[] { "freeze " + p.Id, "quarantine " + p.Id, "resume " + p.Id }, fake.Calls);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Theory] // review I6: a reader held by a real file's oplock is frozen while identified, unless it has the owner's name
+        [InlineData("chrome.exe", true)]
+        [InlineData("FABX.TestHelper.exe", false)]
+        public void A_reader_of_a_held_real_file_is_frozen_while_it_is_identified(string ownerExe, bool heldWhileIdentified)
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                var spec = new GuardedFileSpec { Path = @"C:\x\Login Data", Label = "contraseñas de prueba", Owners = { new OwnerSpec { ExeName = ownerExe, Signer = "Nadie" } } };
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Resource, ProcessIdentity.Capture(p.Id)!, spec.Path));   // it may read it
+                engine.Handle(new GuardedFileOpened(p.Id, DateTime.UtcNow, spec.Path, spec, Held: true), null);
+                Assert.Equal(heldWhileIdentified ? new[] { "freeze " + p.Id, "resume " + p.Id } : Array.Empty<string>(), fake.Calls);
+            }
+            finally { p.Kill(); }
+        }
+
         [Fact] // an elevated unsigned program is already frozen: the quarantine neither freezes nor thaws it
         public void Quarantine_of_a_frozen_program_leaves_it_frozen()
         {

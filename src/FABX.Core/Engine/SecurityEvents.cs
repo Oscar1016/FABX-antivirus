@@ -11,7 +11,8 @@ namespace Fabx.Core.Engine
     public sealed record DecoyOpened(int Pid, DateTime TimeUtc, string Path, string Label, DecoySpec? Spec = null) : SecurityEvent(Pid, TimeUtc);
 
     /// <summary>Layer 2: a process opened a real file with secrets.</summary>
-    public sealed record GuardedFileOpened(int Pid, DateTime TimeUtc, string Path, GuardedFileSpec Spec) : SecurityEvent(Pid, TimeUtc);
+    /// <param name="Held">The open is being held by FABX's oplock (the owner application is closed).</param>
+    public sealed record GuardedFileOpened(int Pid, DateTime TimeUtc, string Path, GuardedFileSpec Spec, bool Held = false) : SecurityEvent(Pid, TimeUtc);
 
     /// <summary>Layer 3: a new process started.</summary>
     /// <param name="CommandLine">Read by the engine for browsers (remote debugging, headless).</param>

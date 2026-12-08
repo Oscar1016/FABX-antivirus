@@ -81,7 +81,8 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
   Se crea solo si no existen ni la raíz ni ninguna marca, nunca encima de un archivo y nunca a través de un junction o enlace. El servicio corre como SYSTEM en carpetas que controla el usuario, así que cada carpeta y el archivo se crean relativos al handle de su carpeta padre ya comprobada, y se verifica la ruta final de lo creado. Nunca se crean las carpetas del perfil (`AppData\Roaming`…). Todo lo creado va al inventario, el archivo con su SHA-256. Un perfil donde no se puede escribir se salta y se anota; los demás reciben sus cebos.
 - **Retirada automática** (hecho en el Plan 3). Cuando aparece la aplicación real, su cebo se retira:
   - si arranca un programa desde una de sus marcas o desde la raíz, antes de decidir sobre ese programa;
-  - si el dueño (firmante + ejecutable) abre el cebo: se registra y se retira, sin congelar;
+  - si el dueño (firmante + ejecutable) abre el cebo: se registra y se retira; solo está congelado mientras se le identifica;
+  - si alguien abre el cebo cuando en su raíz ya hay archivos que no creó FABX: la aplicación real ya hizo suya la carpeta (por ejemplo, una cartera portátil cuyo firmante FABX no conoce), así que el cebo se retira y no se congela a nadie;
   - en la autocomprobación, si en la raíz hay una marca o archivos que no creó FABX.
 
   Solo se borra lo que sigue igual que en el inventario: el archivo con el mismo hash y las carpetas vacías, abriéndolos sin seguir enlaces y borrando por ese mismo handle. Los archivos de la aplicación real nunca se tocan. Un cebo que está abierto en ese momento se reintenta más tarde. `FABX.Service.exe --retire-decoys` los retira todos (con el servicio parado).
@@ -96,13 +97,13 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 - **Los programas de Microsoft no son dueños por defecto** (un ladrón puede usar `powershell`, `cmd`, `robocopy`, `rundll32`, `mshta`…): también se congelan. Lista corta de procesos del sistema que solo se registran (Defender, indexador…).
 - **Nunca se congela** un proceso crítico de Windows (`csrss`, `lsass`, `winlogon`, `services`, `System`…) ni `explorer.exe`: solo se avisa.
 - **Navegador lanzado de forma rara** (hecho en el Plan 3). Es la técnica típica para robar cookies.
-  - Qué cuenta: abierto con depuración remota u oculto (`--remote-debugging-port`, `--remote-debugging-pipe`, `--headless`, `--marionette`), como palabra entera en su línea de órdenes. Los procesos hijos del propio navegador (`--type=`) nunca cuentan.
+  - Qué cuenta: abierto con depuración remota u oculto (`--remote-debugging-port`, `--remote-debugging-pipe`, `--headless`, `--marionette`), como interruptor de verdad en su línea de órdenes: se separa como lo hace Windows, y vale cualquier prefijo que acepte Chromium (`--`, `-` o `/`). Los procesos hijos del propio navegador (con un interruptor `type`) nunca cuentan; un texto como "--type=" dentro de una dirección no es un interruptor.
   - Qué se hace: se congelan el navegador, el programa que lo lanzó y el árbol de ese programa. Nunca se congela `explorer.exe` real, FABX ni un proceso de la lista que nunca se congela.
   - Excepciones: si el padre está aprobado para depurar navegadores, solo se registra. En el aprendizaje, o con el congelado sin activar, solo se avisa, salvo que el padre esté sin internet (eso es capa 3).
   - Además, un navegador abierto con normalidad por un programa sin internet también se congela. (Cambio respecto al diseño inicial, que decía "padre sin firmar": así, cualquier programa sin firmar que abriera un enlace congelaría el navegador.)
 - **Limitación aceptada:** el aviso llega 35–70 ms después de abrir, así que el ladrón puede haber leído el archivo antes de quedar congelado. Por eso existe la capa 3.
 - **Retención de archivos reales** (hecho en el Plan 3). Muchos ladrones cierran el navegador antes de robar.
-  - Mientras ningún proceso con el ejecutable de su dueño está abierto, los archivos vigilados con ruta exacta se retienen con oplock, como los cebos, y el lector se congela antes de leer.
+  - Mientras ningún proceso con el ejecutable de su dueño está abierto, los archivos vigilados con ruta exacta se retienen con oplock, como los cebos, y el lector se congela antes de leer: queda congelado mientras se le identifica, salvo que tenga el nombre del ejecutable del dueño (el navegador no debe esperar).
   - Cuando arranca el dueño (se ve en ETW antes de identificarlo) o lo abre, se sueltan al momento. Cinco segundos después de cerrarse se vuelven a retener.
   - Si varios usuarios tienen el mismo navegador, que esté abierto el de uno basta para no retener los archivos de ninguno: se protege menos, pero nunca se bloquea al navegador.
   - Se puede desactivar con `holdRealFiles` en el JSON.
@@ -115,14 +116,14 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
   - Los programas instalados en `Program Files` (solo escribible por administradores) no entran en cuarentena aunque no estén firmados.
 - Aviso no bloqueante en la bandeja: *"‹programa› es nuevo y no está firmado. Lo he dejado sin internet."* Botones **Permitir internet** (con confirmación de Windows, §5.1), **Mantener bloqueado**, **Cerrar programa**.
 - Las aprobaciones se guardan por **hash**: si el archivo cambia, se vuelve a bloquear y a preguntar. Para programas sin firmar que se actualizan solos, opción avanzada "Permitir siempre esta carpeta".
-- Hay una ventana de milisegundos entre que el proceso nace y se congela (sin driver no se puede evitar). Se acepta: un ladrón necesita bastante más tiempo para reunir los datos antes de enviarlos.
+- Hay una ventana de milisegundos entre que el proceso nace y se congela (sin driver no se puede evitar). Se acepta: un ladrón necesita bastante más tiempo para reunir los datos antes de enviarlos. Para que sea de milisegundos y no de segundos, un programa nuevo de una carpeta escribible se congela en cuanto se ve, antes de calcular su hash y su firma (con un ejecutable inflado de 1 GB eso tarda segundos), y se reanuda si resulta firmado o aprobado. Uno que ya resultó bien no se vuelve a congelar mientras no cambie su tamaño ni su fecha de escritura; aun así, cada arranque se identifica y se decide.
 - **Hijos de un programa en cuarentena** (`powershell`, `curl`, `cmd`, o ejecutables del sistema usados para camuflarse como `RegAsm`/`MSBuild`): se congelan y se pregunta, porque no se puede bloquear por ruta un programa de Windows sin afectar a todos.
 - Una regla nueva no corta conexiones ya abiertas: el servicio las corta activamente cuando puede (IPv4). Como el proceso se congela al nacer, casi nunca habrá conexiones previas.
-- Las reglas propias se limpian cuando el ejecutable ya no existe.
+- Las reglas propias se limpian cuando el ejecutable ya no existe: si falta en dos autocomprobaciones seguidas y ningún proceso en cuarentena arrancado desde esa ruta sigue vivo (un programa puede renombrar o borrar su propio ejecutable para perder la regla).
 - **Cómo quedó** (Plan 3):
   - Una regla de salida por ruta en el grupo `FABX`, que bloquea todos los protocolos en todos los perfiles. FABX solo lee, crea o borra reglas de su grupo, y nunca enciende ni apaga el firewall.
   - Congelar durante la regla: al nacer el árbol es solo él, así que se congela el programa, se crea la regla y se reanuda. Si ya estaba congelado (sin firmar y como administrador), sigue congelado.
-  - Si el firewall está apagado en algún perfil activo, o una directiva de grupo ignora las reglas locales, la regla se crea igual y se avisa en el historial de que ese programa no queda sin internet.
+  - Si el firewall está apagado en algún perfil activo, o una directiva de grupo ignora las reglas locales, la regla se crea igual y el aviso dice que ese programa sigue con internet; lo mismo si la regla no se pudo crear. Solo una regla que se aplica se describe como "sin internet". Si el firewall deja de aplicar las reglas más tarde, la autocomprobación lo avisa una vez, y también cuando vuelve.
 - **Programa sin firmar que arranca con permisos de administrador:** se congela al nacer y aviso grande: *"Este programa sin firmar tiene permisos de administrador. Con ellos puede apagar cualquier protección, incluida esta. ¿Seguro que confías en él?"* **Cerrarlo** / **Confío** (con confirmación de Windows; sigue sin internet salvo que también se permita). Si el usuario confía, ese riesgo es suyo y se le dice.
 
 ### 5.5 Periodo de aprendizaje

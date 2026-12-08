@@ -18,12 +18,13 @@ dotnet test --arch x64 --filter "Category!=RequiresAdmin"
 Tests que necesitan administrador (`Category=RequiresAdmin`): se ejecutan en una ventana elevada, solo con permiso del usuario (el aviso de UAC lo acepta él):
 
 ```powershell
-dotnet test --arch x64 --filter "Category=RequiresAdmin"
+dotnet test --arch x64 --filter "Category=RequiresAdmin" --blame-hang-timeout 5m --blame-hang-dump-type none
 ```
 
-Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSBUILDDISABLENODEREUSE=1`): si no, la ventana elevada se queda esperando a los procesos de compilación.
+Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSBUILDDISABLENODEREUSE=1`): si no, la ventana elevada se queda esperando a los procesos de compilación. `--blame-hang-timeout` corta un test colgado a los 5 minutos: si no, una ronda colgada sigue horas con un FABX vigilando el PC.
 
-- **Un proyecto detrás de otro:** primero `tests/FABX.Core.Tests` y después `tests/FABX.Service.Tests`, nunca en paralelo. Si van en paralelo, el motor de un proyecto ve y congela los programas del otro.
+- **Un proyecto detrás de otro:** primero `tests/FABX.Core.Tests` y después `tests/FABX.Service.Tests`, nunca en paralelo. Si van en paralelo, el motor de un proyecto ve y congela los programas del otro. Dentro de `FABX.Service.Tests` los tests ya van uno detrás de otro (lo fija el propio proyecto): dos FABX en consola se quitan las sesiones ETW y se congelan los programas.
+- **Solo los programas del test:** el FABX en consola de los tests recibe `--only-descendants-of <PID del test>` y solo actúa sobre los programas que lanza el test; los del usuario no los toca. Un test nunca abre un cebo él mismo (ni para ver si existe): sería una apertura de cebo, y sin ese límite congelaría al propio test.
 - **Aprobaciones del ayudante:** los tests elevados aprueban `AdminRun` y `Network` para el ayudante de pruebas. Corren como administrador: sin `AdminRun`, la regla "sin firma y elevado" lo congela al arrancar, y sin `Network` entra en cuarentena (congelado un instante). En los dos casos un test podría pasar por el motivo equivocado.
 - **Nada debe quedar:** cada test congela solo sus propios procesos o descongela lo que quedó en `Pending`. Cada test usa su propio grupo del firewall (`FABX-Test-<guid>`) y lo borra al final. Al acabar la ronda, comprueba que no quedan procesos suspendidos, sesiones ETW `FABX*` ni reglas de grupos `FABX-Test*` o `FABX`.
 
@@ -33,9 +34,9 @@ Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSB
 & "$env:FABX_OUT\FABX.Service\bin\Release\net481\win-x64\FABX.Service.exe" --console --config <fabx.json> --state <carpeta vacía propia>
 ```
 
-Escribe `FABX en marcha` cuando está listo y para con Enter o Ctrl+C (los procesos congelados siguen congelados). Usa sesiones ETW propias (`FABX-Console-*`), así que no le quita las suyas al servicio instalado, pero **no lo ejecutes con el servicio en marcha**: cada uno vería las aperturas de cebos del otro como de un proceso ajeno. **Nunca** apuntes `--state` a una carpeta con archivos tuyos (se niega, pero no lo intentes): le pone permisos solo para SYSTEM y Administradores. Solo vigila como cebo los archivos del inventario de `state.json` (los que crea FABX, Plan 3); un archivo real en la ruta de un cebo se deja en paz.
+Escribe `FABX en marcha` cuando está listo y para con Enter o Ctrl+C (los procesos congelados siguen congelados). Usa sesiones ETW propias (`FABX-Console-*`), así que no le quita las suyas al servicio instalado. Se niega (código 2) si el servicio FABX u otro FABX en consola está en marcha: cada uno vería las aperturas de cebos del otro como de un proceso ajeno, y dos en consola se quitarían las sesiones. Vigila todo el PC: congela de verdad cualquier programa que abra un cebo. **Nunca** apuntes `--state` a una carpeta con archivos tuyos (se niega, pero no lo intentes): le pone permisos solo para SYSTEM y Administradores. Solo vigila como cebo los archivos del inventario de `state.json` (los que crea FABX, Plan 3); un archivo real en la ruta de un cebo se deja en paz.
 
-En modo consola, FABX deja sin internet de verdad: crea reglas en el grupo del firewall `FABX`. Los tests pasan `--firewall-group FABX-Test-<guid>`; solo se admiten `FABX` o nombres que empiecen por `FABX-Test-`.
+En modo consola, FABX deja sin internet de verdad: crea reglas en el grupo del firewall `FABX`. Los tests pasan `--firewall-group FABX-Test-<guid>`; solo se admiten `FABX` o nombres que empiecen por `FABX-Test-`. Con un grupo de prueba, `--only-descendants-of <pid>` limita FABX a los programas que lanza ese proceso (nunca al proceso mismo).
 
 Para quitar los cebos: `FABX.Service.exe --retire-decoys [--state <carpeta>]`, como administrador. Se niega (código 2) si el servicio FABX está en marcha. **No lo ejecutes con un FABX en modo consola en marcha** sobre el mismo `--state`: cada uno guardaría su propio inventario.
 

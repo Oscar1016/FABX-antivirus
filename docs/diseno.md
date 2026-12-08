@@ -105,6 +105,7 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 - **Retención de archivos reales** (hecho en el Plan 3). Muchos ladrones cierran el navegador antes de robar.
   - Mientras ningún proceso con el ejecutable de su dueño está abierto, los archivos vigilados con ruta exacta se retienen con oplock, como los cebos, y el lector se congela antes de leer: queda congelado mientras se le identifica, salvo que tenga el nombre del ejecutable del dueño (el navegador no debe esperar).
   - Cuando arranca el dueño (se ve en ETW antes de identificarlo) o lo abre, se sueltan al momento. Cinco segundos después de cerrarse se vuelven a retener.
+  - Un programa con el nombre del dueño que no es el dueño (un `chrome.exe` sin firmar) deja de contar como el dueño abierto en cuanto se le identifica: los archivos se vuelven a retener antes de soltarlo (un programa nuevo de una carpeta del usuario está congelado mientras se le identifica).
   - Si varios usuarios tienen el mismo navegador, que esté abierto el de uno basta para no retener los archivos de ninguno: se protege menos, pero nunca se bloquea al navegador.
   - Se puede desactivar con `holdRealFiles` en el JSON.
 
@@ -153,6 +154,7 @@ Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) 
 ### 5.7 Instalar, mantenerse y desinstalar
 
 - MSI estándar; pide administrador. Comprueba Windows 11 22H2+ y Smart App Control.
+- Al arrancar, el servicio activa **Redirection Guard** de Windows: como SYSTEM no sigue los junctions que haya creado un usuario normal en sus carpetas (los de Windows sí). Así nadie le hace leer, calcular el hash o retener con oplock un archivo al que el usuario no llega. (Hecho tras la revisión del Plan 3.)
 - **Autocomprobación** al arrancar y cada pocos minutos: si un cebo ha desaparecido o una sesión ETW se ha parado (actualización de Windows, limpieza, otro programa), se vuelve a poner y se anota. Hecha en el Plan 3, cada `selfCheckMinutes` (5 por defecto):
   - retira los cebos de las aplicaciones reales que aparecieron;
   - planta los que faltan;
@@ -165,6 +167,7 @@ Los primeros días tras instalar, las capas 1 y 2 **solo avisan** (no congelan) 
 
 - **Pruebas tempranas de viabilidad: hechas** (Plan 1). Resultados y conclusiones en `docs/viabilidad.md`; este diseño ya está actualizado con ellas. Pendiente: mirar una vez el selector de perfiles de Chrome/Edge con el perfil falso, durante el periodo de aprendizaje.
 - Pruebas unitarias de la lógica de decisión (rutas, firmas, dueños, permitidos, qué se congela y qué no).
+- **El FABX de las pruebas no toca los programas del usuario** (añadido tras la ronda elevada del Plan 3, en la que un test colgado dejó un FABX en consola toda la noche y congeló un programa del usuario): el modo consola admite uno solo a la vez y nunca con el servicio en marcha; las pruebas le pasan su propio grupo del firewall y `--only-descendants-of`, para que solo actúe sobre los programas que lanzan; y cada test colgado se corta a los 5 minutos.
 - CI en GitHub Actions: los runners son Windows Server, no Windows 11. Cubren compilación, pruebas unitarias, instalar/desinstalar y el ladrón falso. El comportamiento en Windows 11 se valida a mano en el PC del usuario (y en una máquina virtual con Windows 11 si hay).
 - Prueba en el PC del usuario con Chrome, Discord y Roblox durante el periodo de aprendizaje.
 - Antes de cada versión: comprobar VirusTotal (subir el binario lo hace público: se pide permiso al usuario).

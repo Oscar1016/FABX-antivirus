@@ -21,11 +21,16 @@ namespace Fabx.Core.Ipc
 
         private readonly string _pipeName;
         private readonly string _expectedServerImage;
+        private readonly string? _extraTrustedOwner;
 
-        public FabxPipeClient(string pipeName, string expectedServerImage)
+        public FabxPipeClient(string pipeName, string expectedServerImage) : this(pipeName, expectedServerImage, null) { }
+
+        /// <summary>For tests: one more owner SID accepted for the pipe (a test server is owned by the test user, not by SYSTEM or Administrators).</summary>
+        internal FabxPipeClient(string pipeName, string expectedServerImage, string? extraTrustedOwner)
         {
             _pipeName = pipeName;
             _expectedServerImage = expectedServerImage;
+            _extraTrustedOwner = extraTrustedOwner;
         }
 
         /// <summary>The usual wait for this request: 35 s for a long poll, 10 s for the rest.</summary>
@@ -38,13 +43,18 @@ namespace Fabx.Core.Ipc
         public PipeResponse Send(PipeRequest request, TimeSpan timeout)
         {
             var deadline = DateTime.UtcNow + timeout;
-            using var pipe = new NamedPipeClientStream(".", _pipeName, PipeAccessRights.ReadData | PipeAccessRights.WriteData,
+            using var pipe = new NamedPipeClientStream(".", _pipeName, PipeAccessRights.ReadData | PipeAccessRights.WriteData | PipeAccessRights.ReadPermissions,
                 PipeOptions.Asynchronous, TokenImpersonationLevel.Identification, HandleInheritability.None);
             pipe.Connect((int)Math.Max(1, Math.Min(timeout.TotalMilliseconds, int.MaxValue)));
 
             var image = PipePeers.ServerImageOf(pipe);
             if (image == null || !string.Equals(image, _expectedServerImage, StringComparison.OrdinalIgnoreCase))
                 throw new UntrustedServerException("el canal de FABX lo sirve otro programa: " + (image ?? "desconocido"));
+
+            // The server's owner: the service (SYSTEM) or an elevated console run (Administrators) creates the pipe, nobody else.
+            var owner = PipePeers.ServerOwnerOf(pipe);
+            if (owner == null || !(owner == "S-1-5-18" || owner == "S-1-5-32-544" || (_extraTrustedOwner != null && owner == _extraTrustedOwner)))
+                throw new UntrustedServerException("el canal de FABX es de otro usuario: " + (owner ?? "desconocido"));
 
             var left = deadline - DateTime.UtcNow;
             PipeFraming.Write(pipe, Messages.Serialize(request), left > TimeSpan.Zero ? left : TimeSpan.FromMilliseconds(1));

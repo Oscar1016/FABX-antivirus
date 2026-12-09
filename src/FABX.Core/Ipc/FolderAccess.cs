@@ -21,9 +21,13 @@ namespace Fabx.Core.Ipc
             FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership |
             (FileSystemRights)0x40000000 /* GenericWrite */ | (FileSystemRights)0x10000000 /* GenericAll */;
 
+        internal static bool IsTrustedSid(string sid) => Trusted.Contains(sid);
+
         /// <summary>
-        /// True when nobody but SYSTEM, Administrators and TrustedInstaller can write, add, delete or change permissions or
-        /// owner in the folder and in each <c>FABX.*.exe</c> inside it. An ACL that cannot be read counts as false.
+        /// True when nobody but SYSTEM, Administrators and TrustedInstaller can write, add, delete, change permissions or take
+        /// ownership of the folder, of its parent (so it cannot be renamed and replaced), and of every folder and file inside it
+        /// (dlls, configuration files, satellite folders), and when each of them is owned by one of those three. A link inside
+        /// the folder, or an ACL that cannot be read, counts as false.
         /// </summary>
         public static bool OnlyAdminsCanWrite(string folder)
         {
@@ -31,10 +35,9 @@ namespace Fabx.Core.Ipc
             {
                 var dir = new DirectoryInfo(folder);
                 if (!dir.Exists) return false;
-                if (!Safe(dir.GetAccessControl(AccessControlSections.Access))) return false;
-                foreach (var file in dir.GetFiles("FABX.*.exe", SearchOption.TopDirectoryOnly))
-                    if (!Safe(file.GetAccessControl(AccessControlSections.Access))) return false;
-                return true;
+                var parent = dir.Parent;
+                if (parent != null && !Safe(parent)) return false;
+                return SafeTree(dir);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is ArgumentException || e is PlatformNotSupportedException)
             {
@@ -42,14 +45,40 @@ namespace Fabx.Core.Ipc
             }
         }
 
-        private static bool Safe(FileSystemSecurity security)
+        private static bool SafeTree(DirectoryInfo dir)
         {
-            foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            if (!Safe(dir)) return false;
+            foreach (var entry in dir.EnumerateFileSystemInfos())
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+                if (entry is DirectoryInfo sub) { if (!SafeTree(sub)) return false; }
+                else if (!Safe(entry)) return false;
+            }
+            return true;
+        }
+
+        private static bool Safe(FileSystemInfo entry)
+        {
+            FileSystemSecurity security = entry is DirectoryInfo d
+                ? d.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner)
+                : ((FileInfo)entry).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
+            var owner = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (owner == null || !IsTrustedSid(owner.Value)) return false;
+            var rules = new List<FileSystemAccessRule>();
+            foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier))) rules.Add(rule);
+            return RulesAreSafe(rules);
+        }
+
+        /// <summary>No allow rule that applies here gives a write right to a SID other than the three. Deny and inherit-only rules are ignored.</summary>
+        internal static bool RulesAreSafe(IEnumerable<FileSystemAccessRule> rules)
+        {
+            foreach (var rule in rules)
             {
                 if (rule.AccessControlType != AccessControlType.Allow) continue;
                 if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
                 if ((rule.FileSystemRights & WriteRights) == 0) continue;
-                if (!Trusted.Contains(rule.IdentityReference.Value)) return false;
+                if (!IsTrustedSid(rule.IdentityReference.Value)) return false;
             }
             return true;
         }

@@ -473,7 +473,6 @@ namespace Fabx.Core.Native
         public const uint PIPE_READMODE_BYTE = 0x0;
         public const uint PIPE_WAIT = 0x0;
         public const uint PIPE_REJECT_REMOTE_CLIENTS = 0x8;
-        public const uint TOKEN_QUERY_ACCESS = 0x0008;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct SECURITY_ATTRIBUTES
@@ -496,6 +495,22 @@ namespace Fabx.Core.Native
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetNamedPipeServerProcessId(SafeHandle pipe, out uint serverProcessId);
+
+        public const int TokenGroups = 2;
+        public const int TokenSessionId = 12;
+        public const int SE_KERNEL_OBJECT = 6;
+        public const uint OWNER_SECURITY_INFORMATION = 0x1;
+        public const uint SE_GROUP_ENABLED = 0x4;
+        public const uint SE_GROUP_USE_FOR_DENY_ONLY = 0x10;
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass, IntPtr information,
+            int length, out int returnLength);
+
+        /// <summary>Returns a Win32 error code (0 = success). Free <paramref name="securityDescriptor"/> with <see cref="LocalFree"/>; the owner points inside it.</summary>
+        [DllImport("advapi32.dll")]
+        public static extern uint GetSecurityInfo(SafeHandle handle, int objectType, uint securityInfo, out IntPtr owner,
+            out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr securityDescriptor);
 
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentThread();

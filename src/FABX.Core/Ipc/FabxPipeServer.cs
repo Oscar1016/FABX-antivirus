@@ -5,36 +5,44 @@ using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Threading.Tasks;
 using Fabx.Core.Native;
 using Microsoft.Win32.SafeHandles;
 
 namespace Fabx.Core.Ipc
 {
     /// <summary>
-    /// The service's side of the pipe. One instance always listens while up to 15 others serve a connection each, every one in its own
-    /// thread. It refuses clients and operations the level does not allow before calling <c>handle</c>, and one bad client never
-    /// stops it.
+    /// The service's side of the pipe. Of the 16 instances one is always listening and up to 15 serve a connection each, every one in
+    /// its own thread. The replacement listener is created before a connected instance is handed off or a failed one is closed, so
+    /// while the server runs the name never has zero instances; and when none of ours is open, the next one is created with
+    /// FILE_FLAG_FIRST_PIPE_INSTANCE, so a name taken by another program is noticed and reported.
+    /// It refuses clients and operations the level does not allow before calling <c>handle</c>, and one bad client never stops it.
     /// </summary>
     public sealed class FabxPipeServer : IDisposable
     {
         public const int MaxInstances = 16;
+        private const int MaxServing = MaxInstances - 1;
+        private const int MaxPollsPerClient = 2;
         private static readonly TimeSpan ReadDeadline = TimeSpan.FromSeconds(5);
         private static readonly TimeSpan WriteDeadline = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan BusyRetry = TimeSpan.FromMilliseconds(100);
 
         private readonly string _name;
         private readonly Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> _handle;
         private readonly Func<PeerInfo, PeerLevel> _level;
         private readonly Action<string> _report;
         private readonly TimeSpan _retry;
+        private readonly string _sddl;
         private readonly ManualResetEventSlim _stop = new(false);
         private readonly CancellationTokenSource _cancel = new();
-        private readonly SemaphoreSlim _slots = new(MaxInstances, MaxInstances);
+        private readonly SemaphoreSlim _serving = new(MaxServing, MaxServing);
         private readonly ConcurrentDictionary<NamedPipeServerStream, byte> _open = new();
+        private readonly ConcurrentDictionary<Thread, byte> _threads = new();
+        private readonly object _pollsLock = new();
+        private readonly System.Collections.Generic.Dictionary<int, int> _polls = new();
         private readonly Thread _acceptor;
-        private bool _disposed;
-
-        private readonly string _sddl;
+        private string _lastReport = "";
+        private DateTime _lastReportUtc = DateTime.MinValue;
+        private int _disposed;
 
         public FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
             Func<PeerInfo, PeerLevel> level, Action<string> report)
@@ -59,48 +67,78 @@ namespace Fabx.Core.Ipc
 
         private void AcceptLoop()
         {
-            var first = true;
-            while (!_stop.IsSet)
+            NamedPipeServerStream? listener = null;
+            try
             {
-                try
+                while (!_stop.IsSet)
                 {
-                    _slots.Wait(_cancel.Token);
-                }
-                catch (OperationCanceledException) { }
-                if (_stop.IsSet) break;
+                    try
+                    {
+                        if (listener == null)
+                        {
+                            listener = Create(out var wait);
+                            if (listener == null) { _stop.Wait(wait); continue; }
+                        }
 
-                NamedPipeServerStream pipe;
-                try
-                {
-                    pipe = CreateInstance(first);
-                }
-                catch (Exception e) when (e is Win32Exception || e is IOException || e is ArgumentException || e is InvalidOperationException || e is NotSupportedException)
-                {
-                    _slots.Release();
-                    var native = (e as Win32Exception)?.NativeErrorCode ?? 0;
-                    if (first && (native == NativeMethods.ERROR_ACCESS_DENIED || native == NativeMethods.ERROR_PIPE_BUSY))
-                        Report("otro programa ocupa el canal de FABX (\\\\.\\pipe\\" + _name + "): FABX no puede hablar con la bandeja; se reintenta cada minuto");
-                    else
-                        Report("no se puede crear el canal de FABX: " + e.GetType().Name + ": " + e.Message);
-                    _stop.Wait(_retry);
-                    continue;
-                }
-                first = false;
+                        var connected = true;
+                        try { listener.WaitForConnection(); }
+                        catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is InvalidOperationException || e is OperationCanceledException)
+                        {
+                            connected = false;
+                        }
+                        if (_stop.IsSet) break;
+                        var accepted = DateTime.UtcNow;
 
+                        // The replacement first: only then is the connected (or failed) instance handed off or closed.
+                        var current = listener;
+                        listener = Create(out var wait2);
+                        if (connected) StartServing(current, accepted);
+                        else Close(current);
+                        if (listener == null) _stop.Wait(wait2);
+                    }
+                    catch (Exception e)
+                    {
+                        Report("error en el canal de FABX: " + e.GetType().Name + ": " + e.Message);
+                        if (listener != null) { Close(listener); listener = null; }
+                        _stop.Wait(TimeSpan.FromSeconds(1));
+                    }
+                }
+            }
+            finally
+            {
+                if (listener != null) Close(listener);
+            }
+        }
+
+        /// <summary>A new instance, registered as open; null (and how long to wait) when it cannot be created now.</summary>
+        private NamedPipeServerStream? Create(out TimeSpan wait)
+        {
+            wait = TimeSpan.Zero;
+            var first = _open.IsEmpty;   // no instance of ours is open: the name must be ours alone
+            try
+            {
+                var pipe = CreateInstance(first);
                 _open[pipe] = 0;
-                try
+                return pipe;
+            }
+            catch (Exception e) when (e is Win32Exception || e is IOException || e is ArgumentException || e is InvalidOperationException || e is NotSupportedException)
+            {
+                var native = (e as Win32Exception)?.NativeErrorCode ?? 0;
+                if (!first && native == NativeMethods.ERROR_PIPE_BUSY)
                 {
-                    pipe.WaitForConnection();
+                    wait = BusyRetry;   // all 16 instances are in use: try again in a moment
                 }
-                catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is InvalidOperationException || e is OperationCanceledException)
+                else if (first && (native == NativeMethods.ERROR_ACCESS_DENIED || native == NativeMethods.ERROR_PIPE_BUSY))
                 {
-                    Close(pipe);
-                    continue;
+                    Report("otro programa ocupa el canal de FABX (\\\\.\\pipe\\" + _name + "): FABX no puede hablar con la bandeja; se reintenta cada minuto");
+                    wait = _retry;
                 }
-                if (_stop.IsSet) { Close(pipe); break; }
-
-                var served = pipe;
-                new Thread(() => Serve(served)) { IsBackground = true, Name = "FABX pipe client" }.Start();
+                else
+                {
+                    Report("no se puede crear el canal de FABX: " + e.GetType().Name + ": " + e.Message);
+                    wait = _retry < TimeSpan.FromSeconds(5) ? _retry : TimeSpan.FromSeconds(5);
+                }
+                return null;
             }
         }
 
@@ -129,15 +167,35 @@ namespace Fabx.Core.Ipc
             finally { NativeMethods.LocalFree(descriptor); }
         }
 
-        private void Serve(NamedPipeServerStream pipe)
+        private void StartServing(NamedPipeServerStream pipe, DateTime acceptedUtc)
         {
+            var thread = new Thread(() => Serve(pipe, acceptedUtc)) { IsBackground = true, Name = "FABX pipe client" };
+            _threads[thread] = 0;
+            thread.Start();
+        }
+
+        private void Serve(NamedPipeServerStream pipe, DateTime acceptedUtc)
+        {
+            var holdsSlot = false;
             try
             {
-                var response = Answer(pipe);
+                // Who is it, before reading anything: a client we do not trust is answered and dropped at once.
+                var client = PipePeers.Identify(pipe, acceptedUtc);
+                if (client == null || _level(new PeerInfo(client.Pid, client.Image, client.ProcessSession, false)) == PeerLevel.Refused)
+                {
+                    Send(pipe, PipeResponse.Fail("cliente no reconocido"));
+                    return;
+                }
+
+                // At most 15 are served at once; one that connected beyond that waits here for its turn.
+                if (!_serving.Wait(ReadDeadline, _cancel.Token)) return;
+                holdsSlot = true;
+
+                var response = Answer(pipe, client);
                 if (response != null) Send(pipe, response);
             }
             catch (Exception e) when (e is IOException || e is TimeoutException || e is ObjectDisposedException || e is InvalidOperationException
-                || e is UnauthorizedAccessException || e is InvalidDataException || e is AggregateException)
+                || e is UnauthorizedAccessException || e is InvalidDataException || e is AggregateException || e is OperationCanceledException)
             {
                 // The client left or was too slow: nothing to answer.
             }
@@ -147,12 +205,14 @@ namespace Fabx.Core.Ipc
             }
             finally
             {
-                Close(pipe);
+                Close(pipe);   // the handle first, then the slot is free again
+                if (holdsSlot) { try { _serving.Release(); } catch (ObjectDisposedException) { } }
+                _threads.TryRemove(Thread.CurrentThread, out _);
             }
         }
 
         /// <summary>The answer to the connection; null when there is nothing to say (the client sent nothing).</summary>
-        private PipeResponse? Answer(NamedPipeServerStream pipe)
+        private PipeResponse? Answer(NamedPipeServerStream pipe, IdentifiedClient client)
         {
             byte[] data;
             try { data = PipeFraming.Read(pipe, ReadDeadline); }
@@ -164,7 +224,7 @@ namespace Fabx.Core.Ipc
             if (request == null || !Valid(request)) return PipeResponse.Fail("mensaje no válido");
 
             PeerInfo? peer;
-            try { peer = PipePeers.ClientOf(pipe); }
+            try { peer = PipePeers.ClientOf(pipe, client); }
             catch (Exception e) when (e is Win32Exception || e is ArgumentException) { peer = null; }
             if (peer == null) return PipeResponse.Fail("cliente no reconocido");
 
@@ -172,11 +232,39 @@ namespace Fabx.Core.Ipc
             if (level == PeerLevel.Refused) return PipeResponse.Fail("cliente no reconocido");
             if (!Authorization.Allows(level, request.Op)) return PipeResponse.Fail("necesita confirmación de Windows");
 
+            var polling = false;
+            if (request.Op == Ops.Status && request.AfterVersion >= 0)
+            {
+                // A client may have two long polls open; one more is answered at once with the current status.
+                if (EnterPoll(peer.Pid)) polling = true;
+                else request.AfterVersion = -1;
+            }
             try { return _handle(request, peer, level) ?? PipeResponse.Fail("error interno"); }
             catch (Exception e)
             {
                 Report("error al atender «" + request.Op + "»: " + e.GetType().Name + ": " + e.Message);
                 return PipeResponse.Fail("error interno");
+            }
+            finally { if (polling) LeavePoll(peer.Pid); }
+        }
+
+        private bool EnterPoll(int pid)
+        {
+            lock (_pollsLock)
+            {
+                _polls.TryGetValue(pid, out var n);
+                if (n >= MaxPollsPerClient) return false;
+                _polls[pid] = n + 1;
+                return true;
+            }
+        }
+
+        private void LeavePoll(int pid)
+        {
+            lock (_pollsLock)
+            {
+                if (!_polls.TryGetValue(pid, out var n)) return;
+                if (n <= 1) _polls.Remove(pid); else _polls[pid] = n - 1;
             }
         }
 
@@ -200,38 +288,52 @@ namespace Fabx.Core.Ipc
             if (bytes.Length > PipeFraming.MaxMessageBytes) bytes = Messages.Serialize(PipeResponse.Fail("respuesta demasiado grande"));
             PipeFraming.Write(pipe, bytes, WriteDeadline);
             // Let the client read it before the pipe closes.
-            var drain = Task.Run(() => { try { pipe.WaitForPipeDrain(); } catch (Exception) { } });
+            var drain = System.Threading.Tasks.Task.Run(() => { try { pipe.WaitForPipeDrain(); } catch (Exception) { } });
             drain.Wait(WriteDeadline);
         }
 
+        /// <summary>Closes the handle, and only then forgets the instance (so "none open" really means none).</summary>
         private void Close(NamedPipeServerStream pipe)
         {
-            if (_open.TryRemove(pipe, out _)) _slots.Release();
             try { if (pipe.IsConnected) pipe.Disconnect(); } catch (Exception) { }
             try { pipe.Dispose(); } catch (Exception) { }
+            _open.TryRemove(pipe, out _);
         }
 
+        /// <summary>The same message is reported at most once a minute.</summary>
         private void Report(string message)
         {
+            lock (_pollsLock)
+            {
+                var now = DateTime.UtcNow;
+                if (message == _lastReport && now - _lastReportUtc < TimeSpan.FromMinutes(1)) return;
+                _lastReport = message;
+                _lastReportUtc = now;
+            }
             try { _report(message); } catch (Exception) { }
         }
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _stop.Set();
             _cancel.Cancel();
-            // Wake the listening instance so its wait ends.
+            // Wake the listening instance so its wait ends (read and write rights only: the pipe's SDDL allows no more to a user).
             try
             {
-                using var knock = new NamedPipeClientStream(".", _name, PipeDirection.InOut, PipeOptions.None, System.Security.Principal.TokenImpersonationLevel.Identification);
+                using var knock = new NamedPipeClientStream(".", _name, PipeAccessRights.ReadData | PipeAccessRights.WriteData,
+                    PipeOptions.None, System.Security.Principal.TokenImpersonationLevel.Identification, HandleInheritability.None);
                 knock.Connect(300);
             }
             catch (Exception) { }
-            if (!_acceptor.Join(3000))
-                foreach (var p in _open.Keys) { try { p.Dispose(); } catch (Exception) { } }
-            foreach (var p in _open.Keys) { try { p.Dispose(); } catch (Exception) { } }
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            _acceptor.Join(Math.Max(1, (int)(deadline - DateTime.UtcNow).TotalMilliseconds));
+            foreach (var pipe in _open.Keys) { try { pipe.Dispose(); } catch (Exception) { } }
+            foreach (var thread in _threads.Keys) thread.Join(Math.Max(1, (int)(deadline - DateTime.UtcNow).TotalMilliseconds));
+            if (_acceptor.IsAlive) return;   // it still uses them: leave them to the finalizer
+            _stop.Dispose();
+            _cancel.Dispose();
+            _serving.Dispose();
         }
     }
 }

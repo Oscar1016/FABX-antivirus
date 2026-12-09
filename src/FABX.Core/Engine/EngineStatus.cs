@@ -15,8 +15,7 @@ namespace Fabx.Core.Engine
         /// <summary>Grows with every change (pendings, notices, approvals, freezing, alerts); see <see cref="FabxEngine.WaitForChange"/>.</summary>
         [DataMember(Name = "version")] public long Version { get; set; }
         [DataMember(Name = "learning")] public bool Learning { get; set; }
-        /// <summary>Utc kind even when unset: an unspecified DateTime.MinValue cannot be written as JSON in time zones east of UTC.</summary>
-        [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get; set; } = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
+        [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get => _LearningEndsUtc; set => _LearningEndsUtc = UtcTime.Of(value); } private DateTime _LearningEndsUtc = UtcTime.Min;
         [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }
         /// <summary>Learning is over and freezing is not on yet: the tray offers to turn it on.</summary>
         [DataMember(Name = "proposeFreezing")] public bool ProposeFreezing { get; set; }
@@ -31,7 +30,7 @@ namespace Fabx.Core.Engine
     public sealed class MemberView
     {
         [DataMember(Name = "pid")] public int Pid { get; set; }
-        [DataMember(Name = "startTimeUtc")] public DateTime StartTimeUtc { get; set; }
+        [DataMember(Name = "startTimeUtc")] public DateTime StartTimeUtc { get => _StartTimeUtc; set => _StartTimeUtc = UtcTime.Of(value); } private DateTime _StartTimeUtc = UtcTime.Min;
         [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
         [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
         [DataMember(Name = "signer")] public string? Signer { get; set; }
@@ -52,7 +51,7 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "members")] public List<MemberView> Members { get; set; } = new();
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
         [DataMember(Name = "resourceLabel", EmitDefaultValue = false)] public string? ResourceLabel { get; set; }
-        [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get; set; }
+        [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get => _FrozenUtc; set => _FrozenUtc = UtcTime.Of(value); } private DateTime _FrozenUtc = UtcTime.Min;
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
         /// <summary>Whether "Cerrar" will move a program file to the quarantine (the same rule <see cref="FabxEngine.Close"/> follows).</summary>
         [DataMember(Name = "quarantinesFile")] public bool QuarantinesFile { get; set; }
@@ -68,7 +67,7 @@ namespace Fabx.Core.Engine
         /// <summary>False: the rule exists but the firewall does not apply it, so the program still has internet.</summary>
         [DataMember(Name = "enforced")] public bool Enforced { get; set; }
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
-        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get; set; }
+        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get => _TimeUtc; set => _TimeUtc = UtcTime.Of(value); } private DateTime _TimeUtc = UtcTime.Min;
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
         /// <summary>Whether "Permitir siempre esta carpeta" is offered (the folder is not too general).</summary>
         [DataMember(Name = "folderApprovable")] public bool FolderApprovable { get; set; }
@@ -88,7 +87,7 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "sha256", EmitDefaultValue = false)] public string? Sha256 { get; set; }
         [DataMember(Name = "folder", EmitDefaultValue = false)] public string? Folder { get; set; }
         [DataMember(Name = "resource", EmitDefaultValue = false)] public string? Resource { get; set; }
-        [DataMember(Name = "createdUtc")] public DateTime CreatedUtc { get; set; }
+        [DataMember(Name = "createdUtc")] public DateTime CreatedUtc { get => _CreatedUtc; set => _CreatedUtc = UtcTime.Of(value); } private DateTime _CreatedUtc = UtcTime.Min;
     }
 
     /// <summary>An alert that only warned (nothing frozen). <see cref="Seq"/> grows by one per alert, so the tray tells which ones are new.</summary>
@@ -96,7 +95,7 @@ namespace Fabx.Core.Engine
     public sealed class AlertView
     {
         [DataMember(Name = "seq")] public long Seq { get; set; }
-        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get; set; }
+        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get => _TimeUtc; set => _TimeUtc = UtcTime.Of(value); } private DateTime _TimeUtc = UtcTime.Min;
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
         /// <summary>Who did it; null for FABX's own problems.</summary>
         [DataMember(Name = "imagePath", EmitDefaultValue = false)] public string? ImagePath { get; set; }

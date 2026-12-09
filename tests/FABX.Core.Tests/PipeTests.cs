@@ -51,7 +51,7 @@ namespace Fabx.Core.Tests
             }, _ => PeerLevel.Tray);
             try
             {
-                var client = new FabxPipeClient(name, ThisExe());
+                var client = TestClient(name);
 
                 var history = client.Send(new PipeRequest { Op = Ops.History, Count = 5 }, TimeSpan.FromSeconds(10));
                 Assert.True(history.Ok);
@@ -94,7 +94,7 @@ namespace Fabx.Core.Tests
             var server = StartServer(name, (_, _, _) => { called = true; return Ok(); }, _ => PeerLevel.Refused);
             try
             {
-                var r = new FabxPipeClient(name, ThisExe()).Send(new PipeRequest { Op = Ops.Status, AfterVersion = -1 }, TimeSpan.FromSeconds(10));
+                var r = TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = -1 }, TimeSpan.FromSeconds(10));
                 Assert.False(r.Ok);
                 Assert.Equal("cliente no reconocido", r.Error);
                 Assert.Null(r.Status);
@@ -111,7 +111,7 @@ namespace Fabx.Core.Tests
             var server = StartServer(name, (req, _, _) => { lock (calls) calls.Add(req.Op); return Ok(); }, _ => PeerLevel.Tray);
             try
             {
-                var client = new FabxPipeClient(name, ThisExe());
+                var client = TestClient(name);
                 foreach (var op in new[] { Ops.ReleaseGroup, Ops.AllowNetwork })
                 {
                     var r = client.Send(new PipeRequest { Op = op, Id = "g1" }, TimeSpan.FromSeconds(10));
@@ -201,7 +201,7 @@ namespace Fabx.Core.Tests
         [Fact]
         public void Without_a_server_the_client_fails_with_a_timeout_or_io_error()
         {
-            var client = new FabxPipeClient(NewName(), ThisExe());
+            var client = TestClient(NewName());
             var ex = Record.Exception(() => client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(1)));
             Assert.True(ex is TimeoutException || ex is IOException, ex?.ToString());
         }
@@ -228,7 +228,7 @@ namespace Fabx.Core.Tests
                 Assert.False(called);
 
                 // One bad client does not stop the server.
-                Assert.True(new FabxPipeClient(name, ThisExe()).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
             }
             finally { server.Dispose(); }
         }
@@ -252,7 +252,7 @@ namespace Fabx.Core.Tests
                 // A client that connects and leaves.
                 OpenRaw(name).Dispose();
                 Assert.False(called);
-                Assert.True(new FabxPipeClient(name, ThisExe()).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
             }
             finally { server.Dispose(); }
         }
@@ -265,7 +265,7 @@ namespace Fabx.Core.Tests
             var server = StartServer(name, (_, _, _) => { if (Interlocked.Increment(ref n) == 1) throw new InvalidOperationException("boom"); return Ok(); }, _ => PeerLevel.Tray);
             try
             {
-                var client = new FabxPipeClient(name, ThisExe());
+                var client = TestClient(name);
                 var first = client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10));
                 Assert.False(first.Ok);
                 Assert.True(client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
@@ -292,7 +292,7 @@ namespace Fabx.Core.Tests
                 NativeMethods.CloseHandle(squatter);
                 squatter = NativeMethods.InvalidHandleValue;
 
-                var client = new FabxPipeClient(name, ThisExe());
+                var client = TestClient(name);
                 var deadline = DateTime.UtcNow.AddSeconds(10);
                 PipeResponse? r = null;
                 while (DateTime.UtcNow < deadline && r == null)
@@ -308,6 +308,196 @@ namespace Fabx.Core.Tests
                 if (squatter != NativeMethods.InvalidHandleValue) NativeMethods.CloseHandle(squatter);
                 server?.Dispose();
             }
+        }
+
+        private static FabxPipeClient TestClient(string name) => new FabxPipeClient(name, ThisExe(), WindowsIdentity.GetCurrent().User!.Value);
+
+        [Fact]
+        public void Client_refuses_a_pipe_owned_by_an_ordinary_user()
+        {
+            if (Elevation.IsElevated()) return;   // an elevated test process owns its pipes as Administrators: run it non-elevated to exercise this
+            var name = NewName();
+            var called = false;
+            var server = StartServer(name, (_, _, _) => { called = true; return Ok(); }, _ => PeerLevel.Tray);
+            try
+            {
+                var client = new FabxPipeClient(name, ThisExe());   // production client: owner must be SYSTEM or Administrators
+                Assert.Throws<UntrustedServerException>(() => client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)));
+                Assert.False(called);
+            }
+            finally { server.Dispose(); }
+        }
+
+        [Fact]
+        public void More_than_16_simultaneous_connections_are_all_served_and_a_new_client_still_is()
+        {
+            var name = NewName();
+            var gate = new ManualResetEventSlim(false);
+            var inside = 0;
+            var maxInside = 0;
+            var server = StartServer(name, (_, _, _) =>
+            {
+                var now = Interlocked.Increment(ref inside);
+                lock (gate) maxInside = Math.Max(maxInside, now);
+                gate.Wait(TimeSpan.FromSeconds(20));
+                Interlocked.Decrement(ref inside);
+                return Ok();
+            }, _ => PeerLevel.Tray);
+            try
+            {
+                var results = new PipeResponse?[20];
+                var errors = new Exception?[20];
+                var threads = new List<Thread>();
+                for (var i = 0; i < 20; i++)
+                {
+                    var n = i;
+                    var t = new Thread(() =>
+                    {
+                        try { results[n] = TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(40)); }
+                        catch (Exception e) { errors[n] = e; }
+                    });
+                    threads.Add(t);
+                    t.Start();
+                }
+                Assert.True(WaitFor(() => Volatile.Read(ref inside) >= 15, 10000));
+                Thread.Sleep(300);
+                gate.Set();
+                foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(40)));
+                for (var i = 0; i < 20; i++) { Assert.Null(errors[i]); Assert.True(results[i]!.Ok); }
+                Assert.True(maxInside <= FabxPipeServer.MaxInstances - 1, "at most 15 served at once, was " + maxInside);
+
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
+            }
+            finally { gate.Set(); server.Dispose(); }
+        }
+
+        [Fact]
+        public void A_connect_and_close_storm_does_not_stop_the_server_or_lose_the_name()
+        {
+            var name = NewName();
+            var reports = new List<string>();
+            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, reports);
+            var stop = false;
+            var missing = 0;
+            try
+            {
+                Assert.True(WaitFor(() => File.Exists(@"\\.\pipe\" + name), 5000));
+                var watcher = new Thread(() => { while (!Volatile.Read(ref stop)) { if (!File.Exists(@"\\.\pipe\" + name)) Interlocked.Increment(ref missing); Thread.Sleep(1); } });
+                watcher.Start();
+                var workers = new List<Thread>();
+                for (var w = 0; w < 4; w++)
+                {
+                    var t = new Thread(() =>
+                    {
+                        for (var i = 0; i < 60; i++)
+                        {
+                            try { OpenRaw(name).Dispose(); } catch (Exception e) when (e is TimeoutException || e is IOException) { }
+                        }
+                    });
+                    workers.Add(t);
+                    t.Start();
+                }
+                foreach (var t in workers) Assert.True(t.Join(TimeSpan.FromSeconds(60)));
+                Volatile.Write(ref stop, true);
+                watcher.Join();
+                Assert.Equal(0, missing);
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
+                lock (reports) Assert.Empty(reports);
+            }
+            finally { Volatile.Write(ref stop, true); server.Dispose(); }
+        }
+
+        [Fact]
+        public void A_client_that_sends_nothing_is_dropped_after_about_5_seconds_and_others_are_served_meanwhile()
+        {
+            var name = NewName();
+            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray);
+            try
+            {
+                using var idle = OpenRaw(name);
+                var clock = Stopwatch.StartNew();
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
+                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3));
+                int read;
+                try { read = idle.Read(new byte[1], 0, 1); } catch (IOException) { read = 0; }
+                Assert.Equal(0, read);                  // the server closed the connection
+                Assert.InRange(clock.Elapsed.TotalSeconds, 4.0, 9.0);
+            }
+            finally { server.Dispose(); }
+        }
+
+        [Fact]
+        public void A_refused_client_is_answered_at_once_without_sending_anything()
+        {
+            var name = NewName();
+            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Refused);
+            try
+            {
+                using var raw = OpenRaw(name);
+                var clock = Stopwatch.StartNew();
+                var answer = ReadAnswer(raw);
+                Assert.Equal("cliente no reconocido", answer.Error);
+                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3));
+            }
+            finally { server.Dispose(); }
+        }
+
+        [Fact]
+        public void A_client_gets_at_most_two_long_polls_at_a_time_and_the_third_is_answered_at_once()
+        {
+            var name = NewName();
+            var gate = new ManualResetEventSlim(false);
+            var waiting = 0;
+            var versions = new List<long>();
+            var server = StartServer(name, (req, _, _) =>
+            {
+                lock (versions) versions.Add(req.AfterVersion);
+                if (req.AfterVersion >= 0) { Interlocked.Increment(ref waiting); gate.Wait(TimeSpan.FromSeconds(20)); }
+                return new PipeResponse { Ok = true, Status = new EngineStatus { Version = 1 } };
+            }, _ => PeerLevel.Tray);
+            try
+            {
+                var threads = new List<Thread>();
+                for (var i = 0; i < 2; i++)
+                {
+                    var t = new Thread(() => TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)));
+                    threads.Add(t);
+                    t.Start();
+                }
+                Assert.True(WaitFor(() => Volatile.Read(ref waiting) == 2, 10000));
+                var clock = Stopwatch.StartNew();
+                var third = TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30));
+                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
+                Assert.True(third.Ok);
+                lock (versions) Assert.Equal(-1, versions[versions.Count - 1]);
+                gate.Set();
+                foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)));
+            }
+            finally { gate.Set(); server.Dispose(); }
+        }
+
+        [Fact]
+        public void Status_views_with_default_dates_serialize_in_any_time_zone()
+        {
+            var status = new EngineStatus
+            {
+                Frozen = { new FrozenGroupView { Culprit = new MemberView(), Members = { new MemberView() } } },
+                WithoutInternet = { new NetworkNoticeView() },
+                Approvals = { new ApprovalView() },
+                RecentAlerts = { new AlertView() },
+            };
+            var response = new PipeResponse { Ok = true, Status = status, History = new List<HistoryEntry> { new HistoryEntry() } };
+            var back = Messages.ParseResponse(Messages.Serialize(response))!;
+            Assert.Equal(DateTimeKind.Utc, back.Status!.LearningEndsUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, back.Status.Frozen[0].FrozenUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, back.Status.Frozen[0].Culprit.StartTimeUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, back.Status.WithoutInternet[0].TimeUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, back.Status.Approvals[0].CreatedUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, back.Status.RecentAlerts[0].TimeUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, back.History![0].TimeUtc.Kind);
+            // A date set as unspecified or local also ends up UTC.
+            Assert.Equal(DateTimeKind.Utc, new AlertView { TimeUtc = new DateTime(2026, 1, 1) }.TimeUtc.Kind);
+            Assert.Equal(DateTimeKind.Utc, new AlertView { TimeUtc = DateTime.Now }.TimeUtc.Kind);
         }
 
         private static bool WaitFor(Func<bool> condition, int ms)

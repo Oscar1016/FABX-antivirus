@@ -1,40 +1,62 @@
 using System;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using Fabx.Core.Native;
-using Microsoft.Win32.SafeHandles;
 
 namespace Fabx.Core.Ipc
 {
+    /// <summary>What can be known about a client right after it connects, before reading anything from it.</summary>
+    internal sealed record IdentifiedClient(int Pid, string Image, int ProcessSession, bool ProcessElevated);
+
     /// <summary>Who is on the other end of the pipe, read from Windows and never from the message.</summary>
     internal static class PipePeers
     {
+        private const string AdministratorsSid = "S-1-5-32-544";
+
         /// <summary>
-        /// The client of a connection. Call it after reading the request (impersonation needs a read first).
-        /// Null when the client cannot be identified.
+        /// The client's process: pid, image, session and whether its own token is elevated. Null when it cannot be identified, or when
+        /// the process started after the connection was accepted (the pid was reused by another program).
         /// </summary>
-        public static PeerInfo? ClientOf(NamedPipeServerStream pipe)
+        public static IdentifiedClient? Identify(NamedPipeServerStream pipe, DateTime acceptedUtc)
         {
             if (!NativeMethods.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var pid)) return null;
-            var image = ImageOf(pid);
-            if (image == null) return null;
+            using var process = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, (int)pid);
+            if (process.IsInvalid) return null;
+            if (!NativeMethods.GetProcessTimes(process, out var creation, out _, out _, out _)) return null;
+            if (DateTime.FromFileTimeUtc(creation) > acceptedUtc) return null;
+            var size = 1024;
+            var name = new StringBuilder(size);
+            if (!NativeMethods.QueryFullProcessImageName(process, 0, name, ref size)) return null;
             if (!NativeMethods.ProcessIdToSessionId(pid, out var session)) return null;
 
-            var elevated = false;
-            try { pipe.RunAsClient(() => elevated = ThreadTokenIsElevated()); }
+            var processElevated = false;
+            if (NativeMethods.OpenProcessToken(process, NativeMethods.TOKEN_QUERY, out var token))
+                using (token)
+                    processElevated = NativeMethods.GetTokenInformation(token, NativeMethods.TokenElevation, out var e, sizeof(int), out _) && e != 0;
+            return new IdentifiedClient((int)pid, name.ToString(), (int)session, processElevated);
+        }
+
+        /// <summary>
+        /// The client of a connection, with the facts of the connection's own token. Call it after reading the request (impersonation
+        /// needs a read first). Null when the token cannot be read or its session is not the process's.
+        /// <see cref="PeerInfo.Elevated"/> needs all of: the process token elevated, the connection token elevated, and the
+        /// Administrators group enabled in it.
+        /// </summary>
+        public static PeerInfo? ClientOf(NamedPipeServerStream pipe, IdentifiedClient client)
+        {
+            ConnectionToken? facts = null;
+            try { pipe.RunAsClient(() => facts = ReadThreadToken()); }
             catch (Exception e) when (e is System.IO.IOException || e is InvalidOperationException || e is UnauthorizedAccessException) { return null; }
-            return new PeerInfo((int)pid, image, (int)session, elevated);
+            if (facts == null || facts.Session != client.ProcessSession) return null;
+            return new PeerInfo(client.Pid, client.Image, client.ProcessSession, client.ProcessElevated && facts.Elevated && facts.AdministratorsEnabled);
         }
 
         /// <summary>The full path of the program that created the pipe the client is connected to.</summary>
         public static string? ServerImageOf(NamedPipeClientStream pipe)
         {
             if (!NativeMethods.GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid)) return null;
-            return ImageOf(pid);
-        }
-
-        private static string? ImageOf(uint pid)
-        {
             using var process = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, (int)pid);
             if (process.IsInvalid) return null;
             var size = 1024;
@@ -42,15 +64,55 @@ namespace Fabx.Core.Ipc
             return NativeMethods.QueryFullProcessImageName(process, 0, name, ref size) ? name.ToString() : null;
         }
 
-        /// <summary>
-        /// Whether the token the thread is impersonating (the client's) is a full administrator token. A token filtered by UAC
-        /// is not elevated. There is no fallback to the process token: if the thread has none, the answer is false.
-        /// </summary>
-        private static bool ThreadTokenIsElevated()
+        /// <summary>The owner SID of the pipe the client opened ("S-1-5-..."), or null.</summary>
+        public static string? ServerOwnerOf(NamedPipeClientStream pipe)
         {
-            if (!NativeMethods.OpenThreadToken(NativeMethods.GetCurrentThread(), NativeMethods.TOKEN_QUERY, true, out var token)) return false;
+            var error = NativeMethods.GetSecurityInfo(pipe.SafePipeHandle, NativeMethods.SE_KERNEL_OBJECT, NativeMethods.OWNER_SECURITY_INFORMATION,
+                out var owner, out _, out _, out _, out var descriptor);
+            if (error != 0) return null;
+            try { return owner == IntPtr.Zero ? null : new SecurityIdentifier(owner).Value; }
+            finally { NativeMethods.LocalFree(descriptor); }
+        }
+
+        private sealed record ConnectionToken(bool Elevated, bool AdministratorsEnabled, int Session);
+
+        /// <summary>
+        /// The token the thread is impersonating (the client's). There is no fallback to the process token: if the thread has none,
+        /// the answer is null.
+        /// </summary>
+        private static ConnectionToken? ReadThreadToken()
+        {
+            if (!NativeMethods.OpenThreadToken(NativeMethods.GetCurrentThread(), NativeMethods.TOKEN_QUERY, true, out var token)) return null;
             using (token)
-                return NativeMethods.GetTokenInformation(token, NativeMethods.TokenElevation, out var elevated, sizeof(int), out _) && elevated != 0;
+            {
+                if (!NativeMethods.GetTokenInformation(token, NativeMethods.TokenElevation, out var elevated, sizeof(int), out _)) return null;
+                if (!NativeMethods.GetTokenInformation(token, NativeMethods.TokenSessionId, out var session, sizeof(int), out _)) return null;
+                return new ConnectionToken(elevated != 0, AdministratorsEnabled(token), session);
+            }
+        }
+
+        private static bool AdministratorsEnabled(Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token)
+        {
+            NativeMethods.GetTokenInformation(token, NativeMethods.TokenGroups, IntPtr.Zero, 0, out var needed);
+            if (needed <= 0) return false;
+            var buffer = Marshal.AllocHGlobal(needed);
+            try
+            {
+                if (!NativeMethods.GetTokenInformation(token, NativeMethods.TokenGroups, buffer, needed, out _)) return false;
+                var count = Marshal.ReadInt32(buffer);
+                var first = buffer + IntPtr.Size;                           // TOKEN_GROUPS: DWORD count, then (aligned) SID_AND_ATTRIBUTES[]
+                var entrySize = IntPtr.Size + 8;                            // PSID + DWORD attributes, padded to pointer size
+                for (var i = 0; i < count; i++)
+                {
+                    var entry = first + i * entrySize;
+                    var sid = Marshal.ReadIntPtr(entry);
+                    var attributes = (uint)Marshal.ReadInt32(entry, IntPtr.Size);
+                    if ((attributes & NativeMethods.SE_GROUP_ENABLED) == 0 || (attributes & NativeMethods.SE_GROUP_USE_FOR_DENY_ONLY) != 0) continue;
+                    if (new SecurityIdentifier(sid).Value == AdministratorsSid) return true;
+                }
+                return false;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
         }
     }
 }

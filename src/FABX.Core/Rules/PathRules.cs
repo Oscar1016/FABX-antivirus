@@ -61,41 +61,46 @@ namespace Fabx.Core.Rules
 
         /// <summary>
         /// Whether a program folder may be approved for internet as a whole: only an application folder inside a profile's
-        /// AppData (<c>AppData\Local\&lt;app&gt;</c>, <c>Roaming\&lt;app&gt;</c> or <c>LocalLow\&lt;app&gt;</c>, or deeper). Never Temp,
-        /// never AppData\Local\Programs itself (but an app inside it is fine), never under OneDrive, never anything outside a profile's
-        /// AppData (ProgramData, Public, Desktop, Documents, Downloads, drive roots, other drives, Windows). A path that cannot be
-        /// normalized is not approvable.
+        /// AppData (Local, Roaming or LocalLow, then the app's folder, or deeper). Never Temp, never AppData\Local\Programs
+        /// itself (an app inside it is fine), never at or below a Microsoft folder of AppData (Start Menu\Programs\Startup
+        /// lives there) or AppData\Local\Packages, never under OneDrive, never anything outside a profile's AppData
+        /// (ProgramData, Public, Desktop, Documents, Downloads, drive roots, other drives, Windows). A path that cannot be
+        /// normalized, or is a drive root, is not approvable.
         /// </summary>
         public static bool IsFolderApprovable(string folder, System.Collections.Generic.IReadOnlyList<Fabx.Core.Config.UserProfile> profiles)
         {
-            string full;
+            string mine;
             try
             {
                 if (string.IsNullOrWhiteSpace(folder)) return false;
-                full = Path.GetFullPath(folder).TrimEnd((char)92);
+                var full = Path.GetFullPath(folder);
+                // Never trimmed before this: "C:" without its backslash means the current directory of the drive.
+                var root = Path.GetPathRoot(full);
+                if (string.IsNullOrEmpty(root) || string.Equals(WithSlash(full), WithSlash(root), StringComparison.OrdinalIgnoreCase)) return false;
+                mine = WithSlash(full);
             }
             catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException) { return false; }
-            if (full.Split((char)92).Any(part => part.StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase))) return false;
+            if (mine.Split((char)92).Any(part => part.StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase))) return false;
 
             foreach (var profile in profiles)
             {
-                string appData, temp, programs;
-                try
-                {
-                    appData = Path.GetFullPath(Path.Combine(profile.ProfileDir, "AppData")).TrimEnd((char)92);
-                    temp = Path.Combine(appData, "Local", "Temp");
-                    programs = Path.Combine(appData, "Local", "Programs");
-                }
+                string appData;
+                try { appData = WithSlash(Path.GetFullPath(Path.Combine(profile.ProfileDir, "AppData"))); }
                 catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException) { continue; }
-                if (IsSameOrInside(full, temp) || string.Equals(full, programs, StringComparison.OrdinalIgnoreCase)) continue;
+                // Compared as text, both ending in a backslash: the folder itself and everything below it.
+                bool AtOrBelow(params string[] relative) =>
+                    mine.StartsWith(appData + string.Join(@"\", relative) + @"\", StringComparison.OrdinalIgnoreCase);
+                if (AtOrBelow("Local", "Temp") || AtOrBelow("Local", "Packages")
+                    || AtOrBelow("Local", "Microsoft") || AtOrBelow("Roaming", "Microsoft") || AtOrBelow("LocalLow", "Microsoft")) continue;
+                if (string.Equals(mine, appData + @"Local\Programs\", StringComparison.OrdinalIgnoreCase)) continue;
                 foreach (var area in new[] { "Local", "Roaming", "LocalLow" })
-                    if (IsInsideFolder(full, Path.Combine(appData, area))) return true;
+                {
+                    var below = appData + area + @"\";   // strictly inside: longer than the area folder itself
+                    if (mine.Length > below.Length && mine.StartsWith(below, StringComparison.OrdinalIgnoreCase)) return true;
+                }
             }
             return false;
         }
-
-        private static bool IsSameOrInside(string path, string folder) =>
-            string.Equals(path.TrimEnd((char)92), folder.TrimEnd((char)92), StringComparison.OrdinalIgnoreCase) || IsInsideFolder(path, folder);
 
         private static readonly string WindowsFolder = WithSlash(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
 

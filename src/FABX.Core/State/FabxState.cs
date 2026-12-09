@@ -125,7 +125,7 @@ namespace Fabx.Core.State
         private void SetDefaults(StreamingContext _) => OriginalPath = Sha256 = StoredAs = "";
     }
 
-    /// <summary>A program FABX left without internet and the user has not decided about yet (one per program, not per start).</summary>
+    /// <summary>A program FABX left without internet (one per program, not per start). It stays until the user allows or closes it; one kept blocked stays too, marked dismissed.</summary>
     [DataContract]
     public sealed class NetworkNotice
     {

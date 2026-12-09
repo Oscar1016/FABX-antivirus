@@ -62,21 +62,19 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>
-        /// The last <paramref name="n"/> entries that can be read, oldest first (reaching into older files if needed).
-        /// A line that is not a history entry (cut by a crash, edited by hand) is skipped and does not count.
+        /// The last <paramref name="n"/> entries that can be read, oldest first. A line that is not a history entry (cut by a
+        /// crash, edited by hand) is skipped and does not count. The newest file is read first; an older one only when more
+        /// entries are needed. Each file is read under the lock, parsed outside it.
         /// </summary>
         public IReadOnlyList<HistoryEntry> ReadLastEntries(int n)
         {
-            // Only the reading of the files is under the lock; parsing is not.
-            var files = new List<IReadOnlyList<string>>();
-            lock (_gate)
-                for (var i = 0; i < KeptFiles; i++) files.Add(ReadLines(FilePath(i)).ToList());
             var entries = new List<HistoryEntry>();
-            foreach (var lines in files)   // newest file first, each from its end
+            for (var file = 0; file < KeptFiles && entries.Count < n; file++)
             {
+                List<string> lines;
+                lock (_gate) lines = ReadLines(FilePath(file)).ToList();
                 for (var k = lines.Count - 1; k >= 0 && entries.Count < n; k--)
                     if (ParseEntry(lines[k]) is { } entry) entries.Add(entry);
-                if (entries.Count >= n) break;
             }
             entries.Reverse();
             return entries;

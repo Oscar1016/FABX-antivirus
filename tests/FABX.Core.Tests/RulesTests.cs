@@ -107,6 +107,12 @@ namespace Fabx.Core.Tests
         [InlineData(@"C:\USERS\ANA\APPDATA\LOCAL\MyApp\", true)]
         [InlineData(@"C:\Users\ana\AppData\LocalLow\App", true)]
         [InlineData(@"C:\Users\ana\AppData\Local\Tempo\App", true)]
+        [InlineData(@"C:\Users\ana\AppData\Local\Microsoft\X", false)]
+        [InlineData(@"C:\Users\ana\AppData\Local\Microsoft", false)]
+        [InlineData(@"C:\Users\ana\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup", false)]
+        [InlineData(@"C:\Users\ana\AppData\LocalLow\Microsoft\X", false)]
+        [InlineData(@"C:\Users\ana\AppData\Local\Packages\X", false)]
+        [InlineData(@"C:\Users\ana\AppData\Local\MicrosoftFoo\X", true)]
         [InlineData(@"C:\Users\ana\AppData\Local\Programs", false)]
         [InlineData(@"C:\Users\ana\AppData\Local\Temp", false)]
         [InlineData(@"C:\Users\ana\AppData\Local\Temp\X", false)]
@@ -144,7 +150,28 @@ namespace Fabx.Core.Tests
             Assert.False(PathRules.IsFolderApprovable(@"D:\Profiles\bea\Downloads\app", two));
             Assert.False(PathRules.IsFolderApprovable(@"D:\Profiles\bea\AppData\Local\App", Ana));
             Assert.False(PathRules.IsFolderApprovable(@"C:\Users\ana\AppData\Local\App", Array.Empty<UserProfile>()));
-            Assert.False(PathRules.IsFolderApprovable(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "some-app"), Ana));
+            // A temp folder inside a real profile folder of this machine's temp area.
+            var profile = new UserProfile("S-1-5-21-3", TempFiles.NewDir("profile"));
+            var one = new[] { profile };
+            Assert.True(PathRules.IsFolderApprovable(System.IO.Path.Combine(profile.ProfileDir, "AppData", "Local", "some-app"), one));
+            Assert.False(PathRules.IsFolderApprovable(System.IO.Path.Combine(profile.ProfileDir, "AppData", "Local", "Temp", "some-app"), one));
+        }
+
+        [Fact]
+        public void A_drive_root_is_never_approvable_even_when_the_current_directory_is_an_approvable_folder()
+        {
+            var profile = new UserProfile("S-1-5-21-4", TempFiles.NewDir("profile"));
+            var app = System.IO.Path.Combine(profile.ProfileDir, "AppData", "Local", "App");
+            System.IO.Directory.CreateDirectory(app);
+            var previous = System.IO.Directory.GetCurrentDirectory();
+            try
+            {
+                System.IO.Directory.SetCurrentDirectory(app);
+                var root = System.IO.Path.GetPathRoot(app)!;   // "C:\" : trimmed to "C:" it would mean the current directory
+                Assert.True(PathRules.IsFolderApprovable(app, new[] { profile }));
+                Assert.False(PathRules.IsFolderApprovable(root, new[] { profile }));
+            }
+            finally { System.IO.Directory.SetCurrentDirectory(previous); }
         }
     }
 }

@@ -925,6 +925,12 @@ namespace Fabx.Core.Engine
         {
             var id = NoticeIdOf(who);
             var session = SessionOf(who.Pid);
+            // Past the path cap the paths that still have a firewall rule are the ones to keep (they must stay unblockable);
+            // asking the firewall is slow, so only then.
+            List<string>? blocked = null;
+            lock (_gate)
+                if (FindNotice(id) is { } known && PathsOf(known).Count >= MaxNoticePaths) blocked = new List<string>();
+            if (blocked is not null) blocked = BlockedPathsNow();
             lock (_gate)
             {
                 var notice = FindNotice(id);
@@ -932,7 +938,12 @@ namespace Fabx.Core.Engine
                 notice ??= new NetworkNotice { Id = id };
                 var paths = PathsOf(notice);
                 if (who.ImagePath.Length > 0 && !paths.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) paths.Add(who.ImagePath);
-                if (paths.Count > MaxNoticePaths) paths.RemoveRange(0, paths.Count - MaxNoticePaths);
+                while (paths.Count > MaxNoticePaths)
+                {
+                    // The oldest path without a rule goes first; the latest (last) never.
+                    var victim = paths.Take(paths.Count - 1).FirstOrDefault(p => blocked is null || !blocked.Contains(p, StringComparer.OrdinalIgnoreCase)) ?? paths[0];
+                    paths.Remove(victim);
+                }
                 notice.Paths = paths;
                 notice.ImagePath = who.ImagePath;
                 notice.Sha256 = who.Sha256;
@@ -944,10 +955,11 @@ namespace Fabx.Core.Engine
                 notice.SessionId = session;
                 if (isNew)
                 {
-                    // Added only now, with its time set: the oldest other notice makes room, never this one.
+                    // Added only now, with its time set: another notice makes room, never this one. A dismissed one (the user
+                    // already decided) goes before an undecided one; among equals the oldest.
                     _state.NetworkNotices.Add(notice);
                     if (_state.NetworkNotices.Count > MaxNotices)
-                        _state.NetworkNotices.Remove(_state.NetworkNotices.Where(n => !ReferenceEquals(n, notice)).OrderBy(n => n.TimeUtc).First());
+                        _state.NetworkNotices.Remove(_state.NetworkNotices.Where(n => !ReferenceEquals(n, notice)).OrderBy(n => n.Dismissed ? 0 : 1).ThenBy(n => n.TimeUtc).First());
                 }
                 Save();
             }
@@ -1084,11 +1096,14 @@ namespace Fabx.Core.Engine
         private static bool SameStart(DateTime a, DateTime b) => (a - b).Duration() <= SameStartTolerance;
 
         /// <summary>
-        /// "Cerrar": ends every quarantined process FABX knows for that program (from any path it was seen at) and its
-        /// descendants, each only if it is still the same process, and removes the notice. The file stays and so does the rule.
-        /// A process that was frozen too leaves its group.
+        /// "Cerrar": ends the processes of that program: the quarantined ones FABX knows and, found by path (it also works
+        /// after a restart), every running process whose image is one of the paths the program was seen at, with their
+        /// descendants; each only if it is still the same process (start time). With a <paramref name="sessionId"/> only the
+        /// processes of that Windows session (the tray's); null (the elevated helper) every session. Removes the notice. The
+        /// file stays and so does the rule. A killed process leaves its frozen group unless that group still has a file to move
+        /// (then "Cerrar y poner en cuarentena" can still do it).
         /// </summary>
-        public bool CloseProgram(string noticeId)
+        public bool CloseProgram(string noticeId, int? sessionId)
         {
             var roots = new List<(int Pid, DateTime Start)>();
             ProcessIdentity identity;
@@ -1103,20 +1118,21 @@ namespace Fabx.Core.Engine
                 Save();
             }
             Bump();
-            // After a restart the engine remembers no process: the running ones started from those paths are found now.
-            // (Enumerating and reading image paths is slow, so it is outside the lock; nothing is hashed.)
+            // Enumerating and reading image paths is slow, so it is outside the lock; nothing is hashed.
             foreach (var live in RunningFrom(paths))
                 if (!roots.Any(r => r.Pid == live.Pid && SameStart(r.Start, live.Start))) roots.Add(live);
+            if (sessionId is { } wanted) roots = roots.Where(r => SessionOf(r.Pid) == wanted).ToList();   // descendants follow their root
             var targets = new List<(int Pid, DateTime Start)>();
             foreach (var root in roots)
             {
                 targets.Add(root);
-                // Its children only while the PID is still that process: a reused PID has other children.
+                // Its children only while the PID is still that process (a reused PID has other children), and only those
+                // that started after it (with no tree node for the root, an older process of that parent PID may be listed).
                 var same = Tree.TryGetStart(root.Pid, out var nodeStart) ? SameStart(nodeStart, root.Start)
                     : ProcessIdentity.StartTimeOf(root.Pid) is { } now && SameStart(now, root.Start);
                 if (!same) continue;
                 foreach (var pid in Tree.Descendants(root.Pid))
-                    if (Tree.TryGetStart(pid, out var start)) targets.Add((pid, start));
+                    if (Tree.TryGetStart(pid, out var start) && start >= root.Start - SameStartTolerance) targets.Add((pid, start));
             }
             targets = targets.Distinct().ToList();
             var ended = targets.Where(t => SafeKill(t.Pid, t.Start)).ToList();
@@ -1124,14 +1140,23 @@ namespace Fabx.Core.Engine
             {
                 lock (_gate)
                 {
-                    var removed = _state.Pending.RemoveAll(p => !_deciding.Contains(p.GroupKey) && ended.Any(t => t.Pid == p.Pid && SameStart(t.Start, p.StartTimeUtc)));
+                    var removed = 0;
+                    foreach (var group in _state.Pending.GroupBy(p => p.GroupKey).ToList())
+                    {
+                        if (_deciding.Contains(group.Key)) continue;
+                        var members = group.ToList();
+                        // A group with a file to move stays whole: its culprit is gone, but "Cerrar" still moves the file.
+                        if (ChooseFile(_config, members).File is not null) continue;
+                        foreach (var p in members.Where(p => ended.Any(t => t.Pid == p.Pid && SameStart(t.Start, p.StartTimeUtc))))
+                            if (_state.Pending.Remove(p)) removed++;
+                    }
                     if (removed > 0) Save();
                 }
                 Bump();
             }
             SafeAlert(new EngineAlert(Verdict.LogOnly,
                 targets.Count == 0
-                    ? $"el usuario cerró {Path.GetFileName(identity.ImagePath)}: no había ningún proceso en marcha que FABX conozca (¿se reinició?)"
+                    ? $"el usuario cerró {Path.GetFileName(identity.ImagePath)}: no había ningún proceso en marcha de este programa"
                     : $"el usuario cerró {Path.GetFileName(identity.ImagePath)}: {ended.Count} de {targets.Count} procesos terminados",
                 identity, null, DateTime.UtcNow));
             return true;
@@ -1151,9 +1176,9 @@ namespace Fabx.Core.Engine
                 {
                     var pid = process.Id;
                     if (pid == OwnPid || pid <= 4) continue;
-                    if (ProcessIdentity.ImagePathOf(pid) is { Length: > 0 } image && paths.Contains(image, StringComparer.OrdinalIgnoreCase)
-                        && ProcessIdentity.StartTimeOf(pid) is { } start)
-                        found.Add((pid, start));
+                    // Start time and image from the same handle: a reused PID cannot give one process's start with another's image.
+                    if (ProcessIdentity.Peek(pid) is { } live && live.ImagePath.Length > 0 && paths.Contains(live.ImagePath, StringComparer.OrdinalIgnoreCase))
+                        found.Add((live.Pid, live.StartTimeUtc));
                 }
                 catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
                 finally { process.Dispose(); }
@@ -1758,6 +1783,21 @@ namespace Fabx.Core.Engine
             try { result = _actions.QuarantineNetwork(who); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { result = NetworkQuarantineResult.Failed; }
             if (frozenHere) SafeResume(who.Pid);
+            // The user may have allowed this program while its rule was being made: the rule would come back after AllowNetwork
+            // took it off. Approved now: take it off again, and there is no notice to show.
+            bool approvedMeanwhile;
+            lock (_gate) approvedMeanwhile = result != NetworkQuarantineResult.Unavailable && Approvals.IsApproved(_state, ApprovalKind.Network, who, null);
+            if (approvedMeanwhile)
+            {
+                SafeUnblock(who.ImagePath);
+                lock (_gate)
+                {
+                    _quarantined.Remove((who.Pid, who.StartTimeUtc));
+                    _quarantinedImages.Remove((who.Pid, who.StartTimeUtc));
+                }
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"{Path.GetFileName(who.ImagePath)} ya estaba aprobado para internet: se quitó la regla que acababa de crearse", who, ResourceOf(e), DateTime.UtcNow));
+                return;
+            }
             // Only a rule that really applies may be called "sin internet" (Review Focus 3).
             var alert = result switch
             {

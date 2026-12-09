@@ -1237,7 +1237,6 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
-
         // ---- network notices, learning proposal, approvals and the status snapshot -----------
 
         private const string ShaA = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -1365,7 +1364,7 @@ namespace Fabx.Core.Tests
             engine.Tree.Started(987_650, 987_601, childStart);                              // a child of the first copy
             engine.Tree.Started(987_651, 987_650, childStart.AddSeconds(1));                // and its own child
 
-            Assert.True(engine.CloseProgram(ShaA));
+            Assert.True(engine.CloseProgram(ShaA, null));
 
             Assert.Equal(new[] { (987_601, start1), (987_602, start2), (987_650, childStart), (987_651, childStart.AddSeconds(1)) }.OrderBy(k => k.Item1),
                 fake.Killed.OrderBy(k => k.Pid).Select(k => (k.Pid, k.Start)));
@@ -1373,7 +1372,7 @@ namespace Fabx.Core.Tests
             Assert.DoesNotContain(engine.CurrentState.NetworkNotices, n => n.Id == ShaA);
             Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == ShaB);
             Assert.Contains(ShaA, engine.CurrentState.QuarantinedNetwork);              // the rule stays
-            Assert.False(engine.CloseProgram(ShaA));
+            Assert.False(engine.CloseProgram(ShaA, null));
         }
 
         [Fact]
@@ -1432,7 +1431,7 @@ namespace Fabx.Core.Tests
             var start2 = DateTime.UtcNow.AddMinutes(-4);
             Started(engine, 987_720, @"C:\Users\ana\Downloads\x.exe", ShaA, start1);
             Started(engine, 987_721, @"C:\Users\ana\Desktop\x.exe", ShaA, start2);
-            Assert.True(engine.CloseProgram(ShaA));
+            Assert.True(engine.CloseProgram(ShaA, null));
             Assert.Equal(new[] { (987_720, start1), (987_721, start2) }, fake.Killed.OrderBy(k => k.Pid).Select(k => (k.Pid, k.Start)));
         }
 
@@ -1457,7 +1456,7 @@ namespace Fabx.Core.Tests
             Started(engine, 987_740, @"C:\Users\ana\Downloads\x.exe", ShaA, start);
             engine.Tree.Started(987_740, 1, start.AddMinutes(3));          // the PID now belongs to a newer process
             engine.Tree.Started(987_741, 987_740, start.AddMinutes(4));    // whose child is not ours
-            Assert.True(engine.CloseProgram(ShaA));
+            Assert.True(engine.CloseProgram(ShaA, null));
             Assert.Equal(new[] { 987_740 }, fake.Killed.Select(k => k.Pid));   // the action itself checks the start of the root
         }
 
@@ -1478,7 +1477,7 @@ namespace Fabx.Core.Tests
                 var start = ProcessIdentity.StartTimeOf(copied.Id)!.Value;
                 // As after a restart: the notice is saved, but this engine never saw the program start.
                 engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = copy, Sha256 = ShaA });
-                Assert.True(engine.CloseProgram(ShaA));
+                Assert.True(engine.CloseProgram(ShaA, null));
                 var killed = Assert.Single(fake.Killed);
                 Assert.Equal(copied.Id, killed.Pid);
                 Assert.Equal(start, killed.Start);
@@ -1493,14 +1492,136 @@ namespace Fabx.Core.Tests
             }
         }
 
+        /// <summary>A copy of the test helper in its own temp folder, started: the engine never saw it start.</summary>
+        private static Process StartCopy(string name)
+        {
+            var folder = TempFiles.NewDir("app");
+            var copy = Path.Combine(folder, name);
+            File.Copy(TestHelper.Path, copy);
+            foreach (var extra in Directory.GetFiles(Path.GetDirectoryName(TestHelper.Path)!, "FABX.TestHelper.exe.config")) File.Copy(extra, copy + ".config");
+            var process = Process.Start(new ProcessStartInfo(copy, "wait") { UseShellExecute = false, CreateNoWindow = true })!;
+            Thread.Sleep(300);
+            return process;
+        }
+
+        [Fact]
+        public void CloseProgram_keeps_the_group_of_a_decoy_culprit_so_its_file_can_still_be_quarantined()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            var start = DateTime.UtcNow.AddMinutes(-5);
+            Started(engine, 987_800, path, ShaA, start);
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_800, StartTimeUtc = start, ImagePath = path, Group = "g-decoy", Kind = FreezeKind.Decoy, Role = MemberRole.Culprit, Sha256 = ShaA, SignatureState = "Unsigned" });
+            Assert.True(engine.CloseProgram(ShaA, null));
+            Assert.Contains(fake.Killed, k => k.Pid == 987_800);
+            var group = Assert.Single(engine.Status(null).Frozen);
+            Assert.Equal("g-decoy", group.Group);
+            Assert.True(group.QuarantinesFile);
+            // "Cerrar y poner en cuarentena" later still moves the file (the process is already gone).
+            Assert.Equal(GroupOutcome.Done, engine.Close("g-decoy"));
+            Assert.Contains(fake.Calls, call => call.StartsWith("quarantinefile " + path));
+        }
+
+        [Fact]
+        public void CloseProgram_with_a_session_only_ends_processes_of_that_session()
+        {
+            var (engine, fake) = NewEngine();
+            var own = Process.GetCurrentProcess().SessionId;
+            Process? copied = null;
+            try
+            {
+                copied = StartCopy("sessions.exe");
+                var path = ProcessIdentity.ImagePathOf(copied.Id)!;
+                void Notice() { engine.CurrentState.NetworkNotices.RemoveAll(n => n.Id == ShaA); engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = path, Sha256 = ShaA }); }
+
+                Notice();
+                Assert.True(engine.CloseProgram(ShaA, own + 100));   // another session's tray
+                Assert.Empty(fake.Killed);
+                Assert.Empty(engine.CurrentState.NetworkNotices);
+
+                Notice();
+                Assert.True(engine.CloseProgram(ShaA, own));
+                Assert.Equal(copied.Id, Assert.Single(fake.Killed).Pid);
+
+                fake.Killed.Clear();
+                Notice();
+                Assert.True(engine.CloseProgram(ShaA, null));   // the elevated helper: every session
+                Assert.Equal(copied.Id, Assert.Single(fake.Killed).Pid);
+            }
+            finally { try { copied?.Kill(); } catch (InvalidOperationException) { } copied?.Dispose(); }
+        }
+
+        [Fact]
+        public void CloseProgram_without_a_tree_node_only_follows_children_that_started_after_the_root()
+        {
+            var (engine, fake) = NewEngine();
+            Process? copied = null;
+            try
+            {
+                copied = StartCopy("nodeless.exe");
+                var start = ProcessIdentity.StartTimeOf(copied.Id)!.Value;
+                engine.Tree.Started(987_810, copied.Id, start.AddMinutes(-10));   // an older process that had this parent PID
+                engine.Tree.Started(987_811, copied.Id, start.AddSeconds(5));     // a real child
+                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = ProcessIdentity.ImagePathOf(copied.Id)!, Sha256 = ShaA });
+                Assert.True(engine.CloseProgram(ShaA, null));
+                Assert.Equal(new[] { copied.Id, 987_811 }.OrderBy(x => x), fake.Killed.Select(k => k.Pid).OrderBy(x => x));
+            }
+            finally { try { copied?.Kill(); } catch (InvalidOperationException) { } copied?.Dispose(); }
+        }
+
+        [Fact]
+        public void A_rule_made_after_AllowNetwork_removed_the_notice_is_taken_off_again()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            Started(engine, 987_820, path, ShaA);
+            Assert.Single(engine.CurrentState.NetworkNotices);
+            // A second start was already decided when the user allows; its rule is created just after.
+            fake.OnQuarantine = _ => { fake.OnQuarantine = null; Assert.True(engine.AllowNetwork(ShaA, false)); };
+            Started(engine, 987_821, path, ShaA);
+            Assert.Empty(fake.Blocked);
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+            Assert.DoesNotContain(ShaA, engine.CurrentState.QuarantinedNetwork);
+            Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork && a.Who?.Pid == 987_821);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("aprobado"));
+        }
+
+        [Fact]
+        public void The_notice_cap_evicts_dismissed_notices_before_undecided_ones()
+        {
+            var (engine, _) = NewEngine();
+            for (var i = 0; i < 500; i++)
+                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "n" + i, ImagePath = @"C:\x\n" + i + ".exe", TimeUtc = DateTime.UtcNow.AddHours(-2).AddSeconds(i), Dismissed = i == 300 });
+            Started(engine, 987_830, @"C:\Users\ana\Downloads\new.exe", ShaA);
+            Assert.Equal(500, engine.CurrentState.NetworkNotices.Count);
+            Assert.DoesNotContain(engine.CurrentState.NetworkNotices, n => n.Id == "n300");   // the dismissed one goes, though it is not the oldest
+            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == "n0");
+        }
+
+        [Fact]
+        public void A_notice_past_its_path_cap_keeps_the_paths_that_still_have_a_rule()
+        {
+            var (engine, fake) = NewEngine();
+            var paths = Enumerable.Range(0, 32).Select(i => @"C:\Users\ana\Downloads\copy" + i + @"\x.exe").ToList();
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = paths[31], Sha256 = ShaA, Paths = paths.ToList() });
+            fake.Blocked.Add(paths[0]);   // the oldest still has its rule: it must stay unblockable
+            Started(engine, 987_840, @"C:\Users\ana\Downloads\copy32\x.exe", ShaA);
+            var notice = Assert.Single(engine.CurrentState.NetworkNotices);
+            Assert.Equal(32, notice.Paths.Count);
+            Assert.Contains(paths[0], notice.Paths);
+            Assert.DoesNotContain(paths[1], notice.Paths);
+            Assert.Contains(@"C:\Users\ana\Downloads\copy32\x.exe", notice.Paths);
+        }
+
         [Fact]
         public void CloseProgram_says_so_when_nothing_was_running_and_writes_the_history()
         {
             var (engine, fake) = NewEngine();
             engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaB, ImagePath = @"C:\Users\ana\Downloads\y.exe", Sha256 = ShaB });   // as after a restart
-            Assert.True(engine.CloseProgram(ShaB));
+            Assert.True(engine.CloseProgram(ShaB, null));
             Assert.Empty(fake.Killed);
             Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("ningún proceso"));
+            Assert.DoesNotContain(fake.Alerts, a => a.Reason.Contains("reinici"));
         }
 
         [Fact]
@@ -1511,12 +1632,12 @@ namespace Fabx.Core.Tests
             Started(engine, 987_750, @"C:\Users\ana\Downloads\x.exe", ShaA, start);
             engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_750, StartTimeUtc = start, ImagePath = @"C:\Users\ana\Downloads\x.exe", Group = "g-adm", Kind = FreezeKind.AdminRun, Role = MemberRole.Culprit });
             engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_751, StartTimeUtc = start, ImagePath = @"C:\Users\ana\Downloads\y.exe", Group = "g-other", Kind = FreezeKind.Decoy, Role = MemberRole.Culprit });
-            Assert.True(engine.CloseProgram(ShaA));
+            Assert.True(engine.CloseProgram(ShaA, null));
             Assert.Equal("g-other", Assert.Single(engine.Status(null).Frozen).Group);
             fake.KillResult = false;
             Started(engine, 987_752, @"C:\Users\ana\Downloads\z.exe", ShaB, start);
             engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_752, StartTimeUtc = start, ImagePath = @"C:\Users\ana\Downloads\z.exe", Group = "g-z", Kind = FreezeKind.AdminRun, Role = MemberRole.Culprit });
-            Assert.True(engine.CloseProgram(ShaB));
+            Assert.True(engine.CloseProgram(ShaB, null));
             Assert.Contains(engine.Status(null).Frozen, f => f.Group == "g-z");   // it could not be killed: still frozen
         }
 
@@ -1862,8 +1983,11 @@ namespace Fabx.Core.Tests
         }
         /// <summary>What the next quarantines report.</summary>
         public NetworkQuarantineResult QuarantineResult { get; set; } = NetworkQuarantineResult.Blocked;
+        /// <summary>Runs inside the quarantine call, before its rule exists (a decision made in the meantime).</summary>
+        public Action<ProcessIdentity>? OnQuarantine { get; set; }
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {
+            OnQuarantine?.Invoke(who);
             lock (Frozen)
             {
                 Quarantined.Add(who); Calls.Add("quarantine " + who.Pid);

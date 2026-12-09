@@ -95,6 +95,21 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void History_entries_reach_into_older_files_only_when_they_are_needed()
+        {
+            var dir = TempFiles.NewDir("h");
+            var history = new History(dir, maxFileBytes: 400);   // a file holds two or three entries
+            for (var i = 0; i < 12; i++)
+                history.Append(new EngineAlert(Verdict.LogOnly, "entrada " + i, null, null, new DateTime(2026, 12, 1, 10, i, 0, DateTimeKind.Utc)));
+            Assert.True(System.IO.File.Exists(System.IO.Path.Combine(dir, "history.1.jsonl")));
+            var newest = history.ReadLastEntries(2);
+            Assert.Equal(new[] { "entrada 10", "entrada 11" }, newest.Select(e => e.Reason));
+            var many = history.ReadLastEntries(7);
+            Assert.Equal(7, many.Count);
+            Assert.Equal(Enumerable.Range(5, 7).Select(i => "entrada " + i), many.Select(e => e.Reason));
+        }
+
+        [Fact]
         public void Unblock_removes_the_rule_and_lists_what_is_still_blocked()
         {
             var net = new FakeNetwork();

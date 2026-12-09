@@ -62,6 +62,64 @@ namespace Fabx.Core.Tests
             }
         }
 
+        private static void AllowFull(FileSystemSecurity security, string sid) =>
+            security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.FullControl,
+                InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
+
+        [Fact]
+        public void In_memory_a_folder_security_owned_by_the_user_with_only_system_and_administrators_is_not_safe()
+        {
+            var security = new DirectorySecurity();
+            security.SetOwner(WindowsIdentity.GetCurrent().User!);
+            AllowFull(security, "S-1-5-18");
+            AllowFull(security, "S-1-5-32-544");
+            Assert.False(FolderAccess.SecurityIsSafe(security));
+        }
+
+        [Fact]
+        public void In_memory_a_folder_security_owned_by_administrators_with_only_trusted_rules_is_safe()
+        {
+            var security = new DirectorySecurity();
+            security.SetOwner(new SecurityIdentifier("S-1-5-32-544"));
+            AllowFull(security, "S-1-5-18");
+            AllowFull(security, "S-1-5-32-544");
+            Assert.True(FolderAccess.SecurityIsSafe(security));
+            AllowFull(security, "S-1-5-32-545");
+            Assert.False(FolderAccess.SecurityIsSafe(security));
+        }
+
+        [Fact]
+        public void In_memory_a_file_security_follows_the_same_owner_and_rules_check()
+        {
+            var owned = new FileSecurity();
+            owned.SetOwner(WindowsIdentity.GetCurrent().User!);
+            AllowFull(owned, "S-1-5-18");
+            Assert.False(FolderAccess.SecurityIsSafe(owned));
+
+            var admins = new FileSecurity();
+            admins.SetOwner(new SecurityIdentifier("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"));
+            AllowFull(admins, "S-1-5-32-544");
+            Assert.True(FolderAccess.SecurityIsSafe(admins));
+        }
+
+        [Fact]
+        public void A_junction_is_a_link_and_a_plain_folder_or_file_is_not()
+        {
+            var root = TempFiles.NewDir("links");
+            var target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+            var file = Path.Combine(target, "f.txt");
+            File.WriteAllText(file, "x");
+            var junction = Path.Combine(root, "junction");
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + junction + "\" \"" + target + "\"")
+            { UseShellExecute = false, CreateNoWindow = true };
+            using (var p = System.Diagnostics.Process.Start(psi)!) { p.WaitForExit(); Assert.Equal(0, p.ExitCode); }
+
+            Assert.True(FolderAccess.IsLink(new DirectoryInfo(junction)));
+            Assert.False(FolderAccess.IsLink(new DirectoryInfo(target)));
+            Assert.False(FolderAccess.IsLink(new FileInfo(file)));
+            Directory.Delete(junction);   // removes only the link
+        }
+
         [Fact]
         public void Owners_are_only_system_administrators_and_trusted_installer()
         {

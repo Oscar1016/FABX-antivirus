@@ -25,7 +25,7 @@ namespace Fabx.Core.Tests
             => new FabxPipeServer(name, handle, level, m => { if (reports != null) lock (reports) reports.Add(m); }, retry, SddlForTests);
 
         /// <summary>The real SDDL plus full control for the test user, who is not SYSTEM and so could not open a second instance.</summary>
-        private static readonly string SddlForTests = PipeNames.Sddl + "(A;;GA;;;" + WindowsIdentity.GetCurrent().User!.Value + ")";
+        private static readonly string SddlForTests = PipeNames.Dacl + "(A;;GA;;;" + WindowsIdentity.GetCurrent().User!.Value + ")";
 
         private static PipeResponse Ok() => new PipeResponse { Ok = true };
 
@@ -166,7 +166,7 @@ namespace Fabx.Core.Tests
 
             var name = NewName();
             // The server with the real SDDL, as the service has it.
-            var server = new FabxPipeServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, _ => { });
+            var server = new FabxPipeServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, _ => { }, null, PipeNames.Dacl);
             try
             {
                 Assert.True(WaitFor(() => File.Exists(@"\\.\pipe\" + name), 5000));   // the listening instance exists
@@ -449,6 +449,7 @@ namespace Fabx.Core.Tests
             var gate = new ManualResetEventSlim(false);
             var waiting = 0;
             var versions = new List<long>();
+            var pollErrors = new List<Exception>();
             var server = StartServer(name, (req, _, _) =>
             {
                 lock (versions) versions.Add(req.AfterVersion);
@@ -460,7 +461,7 @@ namespace Fabx.Core.Tests
                 var threads = new List<Thread>();
                 for (var i = 0; i < 2; i++)
                 {
-                    var t = new Thread(() => TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)));
+                    var t = new Thread(() => { try { TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)); } catch (Exception e) { lock (pollErrors) pollErrors.Add(e); } });
                     threads.Add(t);
                     t.Start();
                 }
@@ -472,8 +473,83 @@ namespace Fabx.Core.Tests
                 lock (versions) Assert.Equal(-1, versions[versions.Count - 1]);
                 gate.Set();
                 foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)));
+                lock (pollErrors) Assert.Empty(pollErrors);
             }
             finally { gate.Set(); server.Dispose(); }
+        }
+
+        [Fact]
+        public void Saturating_the_pipe_and_closing_everything_at_once_never_frees_the_name()
+        {
+            var name = NewName();
+            var gate = new ManualResetEventSlim(false);
+            var inside = 0;
+            var server = StartServer(name, (_, _, _) => { Interlocked.Increment(ref inside); gate.Wait(TimeSpan.FromSeconds(20)); return Ok(); }, _ => PeerLevel.Tray);
+            var stop = false;
+            var stolen = 0;
+            try
+            {
+                var errors = new List<Exception>();
+                var threads = new List<Thread>();
+                for (var i = 0; i < 20; i++)
+                {
+                    var t = new Thread(() =>
+                    {
+                        try { TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(40)); }
+                        catch (Exception e) { lock (errors) errors.Add(e); }
+                    });
+                    threads.Add(t);
+                    t.Start();
+                }
+                Assert.True(WaitFor(() => Volatile.Read(ref inside) >= 15, 10000));
+
+                // A foreign program tries, over and over, to be the first instance of the name while everything closes.
+                var squatter = new Thread(() =>
+                {
+                    while (!Volatile.Read(ref stop))
+                    {
+                        var sa = new NativeMethods.SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<NativeMethods.SECURITY_ATTRIBUTES>() };
+                        var h = NativeMethods.CreateNamedPipe(@"\\.\pipe\" + name, NativeMethods.PIPE_ACCESS_DUPLEX | NativeMethods.FILE_FLAG_FIRST_PIPE_INSTANCE,
+                            NativeMethods.PIPE_TYPE_BYTE | NativeMethods.PIPE_WAIT, 1, 4096, 4096, 0, ref sa);
+                        if (h != NativeMethods.InvalidHandleValue) { Interlocked.Increment(ref stolen); NativeMethods.CloseHandle(h); }
+                    }
+                });
+                squatter.Start();
+                gate.Set();
+                foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(40)));
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
+                Volatile.Write(ref stop, true);
+                squatter.Join();
+                lock (errors) Assert.Empty(errors);
+                Assert.Equal(0, stolen);
+            }
+            finally { Volatile.Write(ref stop, true); gate.Set(); server.Dispose(); }
+        }
+
+        [Fact]
+        public void The_real_sddl_names_Administrators_as_owner_and_keeps_the_dacl()
+        {
+            var descriptor = new System.Security.AccessControl.RawSecurityDescriptor(PipeNames.Sddl);
+            Assert.Equal("S-1-5-32-544", descriptor.Owner.Value);
+            Assert.Equal("O:BA" + PipeNames.Dacl, PipeNames.Sddl);
+            Assert.Equal("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;AU)", PipeNames.Dacl);
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void An_elevated_client_is_identified_as_elevated_in_every_check()
+        {
+            Elevation.RequireAdmin();
+            var name = NewName();
+            PeerInfo? seen = null;
+            var server = StartServer(name, (_, peer, _) => { seen = peer; return Ok(); }, _ => PeerLevel.Tray);
+            try
+            {
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
+                Assert.NotNull(seen);
+                Assert.True(seen!.Elevated);   // process token, connection token and the enabled Administrators group all positive
+                Assert.Equal(Process.GetCurrentProcess().Id, seen.Pid);
+            }
+            finally { server.Dispose(); }
         }
 
         [Fact]

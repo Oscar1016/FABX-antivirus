@@ -11,10 +11,13 @@ using Microsoft.Win32.SafeHandles;
 namespace Fabx.Core.Ipc
 {
     /// <summary>
-    /// The service's side of the pipe. Of the 16 instances one is always listening and up to 15 serve a connection each, every one in
-    /// its own thread. The replacement listener is created before a connected instance is handed off or a failed one is closed, so
-    /// while the server runs the name never has zero instances; and when none of ours is open, the next one is created with
-    /// FILE_FLAG_FIRST_PIPE_INSTANCE, so a name taken by another program is noticed and reported.
+    /// The service's side of the pipe: up to 16 instances, one owned by the acceptor (listening) and up to 15 serving a connection each,
+    /// every one in its own thread. When a client connects, the acceptor keeps that instance while it waits for a serving slot, then
+    /// creates the replacement listener, and only then hands the connected instance to a serving thread. So while the server runs
+    /// the acceptor always owns an instance, and our own instances never make the creation of the next one fail with PIPE_BUSY.
+    /// What can still happen: Windows refuses to create an instance (it is reported, and retried), and then the name is held only by
+    /// the instances that are serving. Whenever none of ours is open, the next one is created with FILE_FLAG_FIRST_PIPE_INSTANCE, so
+    /// a name taken by another program is noticed and reported.
     /// It refuses clients and operations the level does not allow before calling <c>handle</c>, and one bad client never stops it.
     /// </summary>
     public sealed class FabxPipeServer : IDisposable
@@ -89,11 +92,23 @@ namespace Fabx.Core.Ipc
                         if (_stop.IsSet) break;
                         var accepted = DateTime.UtcNow;
 
-                        // The replacement first: only then is the connected (or failed) instance handed off or closed.
                         var current = listener;
-                        listener = Create(out var wait2);
-                        if (connected) StartServing(current, accepted);
-                        else Close(current);
+                        TimeSpan wait2;
+                        if (!connected)
+                        {
+                            // The client left before the connection was made: the replacement first, then the failed instance is closed.
+                            listener = Create(out wait2);
+                            Close(current);
+                            if (listener == null) _stop.Wait(wait2);
+                            continue;
+                        }
+
+                        // A serving slot first (the connected instance stays ours meanwhile), then the replacement listener,
+                        // and only then the connected instance goes to its serving thread.
+                        try { _serving.Wait(_cancel.Token); }
+                        catch (OperationCanceledException) { break; }   // the finally closes it
+                        listener = Create(out wait2);
+                        StartServing(current, accepted);
                         if (listener == null) _stop.Wait(wait2);
                     }
                     catch (Exception e)
@@ -169,27 +184,35 @@ namespace Fabx.Core.Ipc
 
         private void StartServing(NamedPipeServerStream pipe, DateTime acceptedUtc)
         {
+            // The serving slot is already taken; the thread gives it back when it ends.
             var thread = new Thread(() => Serve(pipe, acceptedUtc)) { IsBackground = true, Name = "FABX pipe client" };
-            _threads[thread] = 0;
-            thread.Start();
+            try
+            {
+                thread.Start();
+            }
+            catch (Exception e)
+            {
+                Report("no se puede atender una conexión del canal de FABX: " + e.GetType().Name + ": " + e.Message);
+                Close(pipe);
+                try { _serving.Release(); } catch (ObjectDisposedException) { }
+                return;
+            }
+            _threads[thread] = 0;                               // only started threads are joined by Dispose
+            if (!thread.IsAlive) _threads.TryRemove(thread, out _);
         }
 
         private void Serve(NamedPipeServerStream pipe, DateTime acceptedUtc)
         {
-            var holdsSlot = false;
             try
             {
                 // Who is it, before reading anything: a client we do not trust is answered and dropped at once.
                 var client = PipePeers.Identify(pipe, acceptedUtc);
                 if (client == null || _level(new PeerInfo(client.Pid, client.Image, client.ProcessSession, false)) == PeerLevel.Refused)
                 {
-                    Send(pipe, PipeResponse.Fail("cliente no reconocido"));
+                    // Answered without waiting for the client to read it: a refused program must not hold an instance.
+                    Send(pipe, PipeResponse.Fail("cliente no reconocido"), TimeSpan.FromMilliseconds(500));
                     return;
                 }
-
-                // At most 15 are served at once; one that connected beyond that waits here for its turn.
-                if (!_serving.Wait(ReadDeadline, _cancel.Token)) return;
-                holdsSlot = true;
 
                 var response = Answer(pipe, client);
                 if (response != null) Send(pipe, response);
@@ -206,7 +229,7 @@ namespace Fabx.Core.Ipc
             finally
             {
                 Close(pipe);   // the handle first, then the slot is free again
-                if (holdsSlot) { try { _serving.Release(); } catch (ObjectDisposedException) { } }
+                try { _serving.Release(); } catch (ObjectDisposedException) { }
                 _threads.TryRemove(Thread.CurrentThread, out _);
             }
         }
@@ -276,7 +299,7 @@ namespace Fabx.Core.Ipc
             return true;
         }
 
-        private void Send(NamedPipeServerStream pipe, PipeResponse response)
+        private void Send(NamedPipeServerStream pipe, PipeResponse response, TimeSpan? drainTime = null)
         {
             byte[] bytes;
             try { bytes = Messages.Serialize(response); }
@@ -289,13 +312,15 @@ namespace Fabx.Core.Ipc
             PipeFraming.Write(pipe, bytes, WriteDeadline);
             // Let the client read it before the pipe closes.
             var drain = System.Threading.Tasks.Task.Run(() => { try { pipe.WaitForPipeDrain(); } catch (Exception) { } });
-            drain.Wait(WriteDeadline);
+            drain.Wait(drainTime ?? WriteDeadline);
         }
 
-        /// <summary>Closes the handle, and only then forgets the instance (so "none open" really means none).</summary>
+        /// <summary>
+        /// Closes the handle, and only then forgets the instance (so "none open" really means none). No Disconnect: it would throw away
+        /// a reply the client has not read yet; closing the handle leaves it readable.
+        /// </summary>
         private void Close(NamedPipeServerStream pipe)
         {
-            try { if (pipe.IsConnected) pipe.Disconnect(); } catch (Exception) { }
             try { pipe.Dispose(); } catch (Exception) { }
             _open.TryRemove(pipe, out _);
         }

@@ -39,7 +39,7 @@ namespace Fabx.Core.Ipc
                 if (parent != null && !Safe(parent)) return false;
                 return SafeTree(dir);
             }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is ArgumentException || e is PlatformNotSupportedException)
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is ArgumentException || e is NotSupportedException)
             {
                 return false;
             }
@@ -47,11 +47,11 @@ namespace Fabx.Core.Ipc
 
         private static bool SafeTree(DirectoryInfo dir)
         {
-            if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            if (IsLink(dir)) return false;
             if (!Safe(dir)) return false;
             foreach (var entry in dir.EnumerateFileSystemInfos())
             {
-                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+                if (IsLink(entry)) return false;
                 if (entry is DirectoryInfo sub) { if (!SafeTree(sub)) return false; }
                 else if (!Safe(entry)) return false;
             }
@@ -63,6 +63,12 @@ namespace Fabx.Core.Ipc
             FileSystemSecurity security = entry is DirectoryInfo d
                 ? d.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner)
                 : ((FileInfo)entry).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
+            return SecurityIsSafe(security);
+        }
+
+        /// <summary>The owner is one of the three trusted SIDs and no rule gives a write right to anyone else.</summary>
+        internal static bool SecurityIsSafe(FileSystemSecurity security)
+        {
             var owner = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
             if (owner == null || !IsTrustedSid(owner.Value)) return false;
             var rules = new List<FileSystemAccessRule>();
@@ -70,6 +76,23 @@ namespace Fabx.Core.Ipc
             return RulesAreSafe(rules);
         }
 
+
+        /// <summary>
+        /// A link: a symbolic link, junction or mount point (a reparse point whose tag is a name surrogate). Files that are only
+        /// reparse points for compression or deduplication (WOF, dedup, CompactOS) are ordinary files. If the tag cannot be read,
+        /// it counts as a link.
+        /// </summary>
+        internal static bool IsLink(FileSystemInfo entry)
+        {
+            if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) return false;
+            using var handle = Native.NativeMethods.CreateFile(entry.FullName, Native.NativeMethods.FILE_READ_ATTRIBUTES, Native.NativeMethods.FILE_SHARE_ALL,
+                IntPtr.Zero, Native.NativeMethods.OPEN_EXISTING,
+                Native.NativeMethods.FILE_FLAG_OPEN_REPARSE_POINT | Native.NativeMethods.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+            if (handle.IsInvalid) return true;
+            if (!Native.NativeMethods.GetFileInformationByHandleEx(handle, (int)Native.NativeMethods.FILE_ATTRIBUTE_TAG_INFO_CLASS, out var info,
+                    System.Runtime.InteropServices.Marshal.SizeOf<Native.NativeMethods.FILE_ATTRIBUTE_TAG_INFO>())) return true;
+            return (info.ReparseTag & Native.NativeMethods.IO_REPARSE_TAG_NAME_SURROGATE) != 0;
+        }
         /// <summary>No allow rule that applies here gives a write right to a SID other than the three. Deny and inherit-only rules are ignored.</summary>
         internal static bool RulesAreSafe(IEnumerable<FileSystemAccessRule> rules)
         {

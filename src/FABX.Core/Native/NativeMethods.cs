@@ -496,6 +496,26 @@ namespace Fabx.Core.Native
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetNamedPipeServerProcessId(SafeHandle pipe, out uint serverProcessId);
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SID_AND_ATTRIBUTES
+        {
+            public IntPtr Sid;
+            public uint Attributes;
+        }
+
+        public const uint FILE_ATTRIBUTE_TAG_INFO_CLASS = 9;
+        public const uint IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FILE_ATTRIBUTE_TAG_INFO
+        {
+            public uint FileAttributes;
+            public uint ReparseTag;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int informationClass, out FILE_ATTRIBUTE_TAG_INFO info, int size);
+
         public const int TokenGroups = 2;
         public const int TokenSessionId = 12;
         public const int SE_KERNEL_OBJECT = 6;

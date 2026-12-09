@@ -101,12 +101,12 @@ namespace Fabx.Core.Ipc
                 if (!NativeMethods.GetTokenInformation(token, NativeMethods.TokenGroups, buffer, needed, out _)) return false;
                 var count = Marshal.ReadInt32(buffer);
                 var first = buffer + IntPtr.Size;                           // TOKEN_GROUPS: DWORD count, then (aligned) SID_AND_ATTRIBUTES[]
-                var entrySize = IntPtr.Size + 8;                            // PSID + DWORD attributes, padded to pointer size
+                var entrySize = Marshal.SizeOf<NativeMethods.SID_AND_ATTRIBUTES>();
                 for (var i = 0; i < count; i++)
                 {
                     var entry = first + i * entrySize;
                     var sid = Marshal.ReadIntPtr(entry);
-                    var attributes = (uint)Marshal.ReadInt32(entry, IntPtr.Size);
+                    var attributes = (uint)Marshal.ReadInt32(entry, (int)Marshal.OffsetOf<NativeMethods.SID_AND_ATTRIBUTES>(nameof(NativeMethods.SID_AND_ATTRIBUTES.Attributes)));
                     if ((attributes & NativeMethods.SE_GROUP_ENABLED) == 0 || (attributes & NativeMethods.SE_GROUP_USE_FOR_DENY_ONLY) != 0) continue;
                     if (new SecurityIdentifier(sid).Value == AdministratorsSid) return true;
                 }

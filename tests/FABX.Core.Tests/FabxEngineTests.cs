@@ -1537,11 +1537,13 @@ namespace Fabx.Core.Tests
                 Notice();
                 Assert.True(engine.CloseProgram(ShaA, own + 100));   // another session's tray
                 Assert.Empty(fake.Killed);
-                Assert.Empty(engine.CurrentState.NetworkNotices);
+                Assert.Single(engine.CurrentState.NetworkNotices);   // a copy still runs in another session: its prompt stays
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("en esta sesión") && a.Reason.Contains("otras sesiones"));
 
                 Notice();
                 Assert.True(engine.CloseProgram(ShaA, own));
                 Assert.Equal(copied.Id, Assert.Single(fake.Killed).Pid);
+                Assert.Empty(engine.CurrentState.NetworkNotices);   // nothing runs elsewhere: the notice goes
 
                 fake.Killed.Clear();
                 Notice();
@@ -1584,6 +1586,57 @@ namespace Fabx.Core.Tests
             Assert.DoesNotContain(ShaA, engine.CurrentState.QuarantinedNetwork);
             Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork && a.Who?.Pid == 987_821);
             Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("aprobado"));
+        }
+
+        [Fact]
+        public void A_rule_for_a_new_path_made_after_AllowNetwork_copied_its_paths_is_taken_off_too()
+        {
+            var (engine, fake) = NewEngine();
+            const string one = @"C:\Users\ana\Downloads\x.exe";
+            const string two = @"C:\Users\ana\Desktop\x.exe";
+            Started(engine, 987_850, one, ShaA);
+            // The second copy was decided before the approval: AllowNetwork knows only the first path.
+            fake.OnQuarantine = _ => { fake.OnQuarantine = null; Assert.True(engine.AllowNetwork(ShaA, false)); };
+            Started(engine, 987_851, two, ShaA);
+            Assert.Empty(fake.Blocked);
+            Assert.Contains(two, fake.Unblocked);
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+            Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork && a.Who?.Pid == 987_851);
+        }
+
+        [Fact]
+        public void The_firewall_is_asked_at_the_path_cap_only_when_a_path_would_be_added()
+        {
+            var (engine, fake) = NewEngine();
+            var paths = Enumerable.Range(0, 32).Select(i => @"C:\Users\ana\Downloads\copy" + i + @"\x.exe").ToList();
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = paths[31], Sha256 = ShaA, Paths = paths.ToList() });
+            Started(engine, 987_860, paths[5], ShaA);   // a path the notice already has
+            Assert.Equal(0, fake.BlockedPathsCalls);
+            Started(engine, 987_861, @"C:\Users\ana\Downloads\copy99\x.exe", ShaA);
+            Assert.True(fake.BlockedPathsCalls > 0);
+        }
+
+        [Fact]
+        public void CloseProgram_leaves_the_frozen_bookkeeping_of_the_members_it_drops()
+        {
+            var (engine, fake) = NewEngine();
+            Process? copied = null;
+            try
+            {
+                copied = StartCopy("bookkeeping.exe");
+                var path = ProcessIdentity.ImagePathOf(copied.Id)!;
+                var start = ProcessIdentity.StartTimeOf(copied.Id)!.Value;
+                // Frozen before a restart: the engine remembers it as frozen and already acted on (no group file to move: AdminRun).
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = copied.Id, StartTimeUtc = start, ImagePath = path, Group = "g-bk", Kind = FreezeKind.AdminRun, Role = MemberRole.Culprit });
+                engine.RecoverPending();
+                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = path, Sha256 = ShaA });
+                Assert.True(engine.CloseProgram(ShaA, null));
+                Assert.Empty(engine.CurrentState.Pending);
+                // The fake does not really end it: a new reading of a decoy is acted on again, which it would not be if the entry stayed.
+                engine.Handle(new DecoyOpened(copied.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(copied.Id));
+                Assert.Single(fake.Frozen);
+            }
+            finally { try { copied?.Kill(); } catch (InvalidOperationException) { } copied?.Dispose(); }
         }
 
         [Fact]
@@ -1973,7 +2026,8 @@ namespace Fabx.Core.Tests
                 return Blocked.RemoveAll(b => string.Equals(b, imagePath, StringComparison.OrdinalIgnoreCase)) > 0;
             }
         }
-        public IReadOnlyList<string> BlockedPaths() { lock (Frozen) return Blocked.ToArray(); }
+        public int BlockedPathsCalls;
+        public IReadOnlyList<string> BlockedPaths() { Interlocked.Increment(ref BlockedPathsCalls); lock (Frozen) return Blocked.ToArray(); }
         /// <summary>What the next file quarantines report.</summary>
         public QuarantineFileResult FileResult { get; set; } = QuarantineFileResult.Moved;
         public FileQuarantineOutcome QuarantineFile(string path, string sha256)

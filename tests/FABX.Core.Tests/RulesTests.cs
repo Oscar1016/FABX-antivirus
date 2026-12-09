@@ -156,7 +156,15 @@ namespace Fabx.Core.Tests
             Assert.True(PathRules.IsFolderApprovable(System.IO.Path.Combine(profile.ProfileDir, "AppData", "Local", "some-app"), one));
             Assert.False(PathRules.IsFolderApprovable(System.IO.Path.Combine(profile.ProfileDir, "AppData", "Local", "Temp", "some-app"), one));
         }
+    }
 
+    /// <summary>Changes the process's current directory, so nothing else in the test run may run beside it.</summary>
+    [CollectionDefinition("CurrentDirectory", DisableParallelization = true)]
+    public class CurrentDirectoryCollection { }
+
+    [Collection("CurrentDirectory")]
+    public class CurrentDirectoryTests
+    {
         [Fact]
         public void A_drive_root_is_never_approvable_even_when_the_current_directory_is_an_approvable_folder()
         {

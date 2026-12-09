@@ -921,7 +921,9 @@ namespace Fabx.Core.Engine
             n.Paths.Concat(new[] { n.ImagePath }).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         /// <summary>One notice per program: a program that starts ten times updates its notice, and keeps every path it ran from.</summary>
-        private void RecordNotice(ProcessIdentity who, bool enforced, string reason)
+        /// <returns>False when the program is approved for internet by now (the user allowed it while its rule was being made):
+        /// no notice is recorded and the rule just made is taken off again.</returns>
+        private bool RecordNotice(ProcessIdentity who, bool enforced, string reason)
         {
             var id = NoticeIdOf(who);
             var session = SessionOf(who.Pid);
@@ -929,41 +931,62 @@ namespace Fabx.Core.Engine
             // asking the firewall is slow, so only then.
             List<string>? blocked = null;
             lock (_gate)
-                if (FindNotice(id) is { } known && PathsOf(known).Count >= MaxNoticePaths) blocked = new List<string>();
+                if (FindNotice(id) is { } known && PathsOf(known) is { } known2 && known2.Count >= MaxNoticePaths
+                    && who.ImagePath.Length > 0 && !known2.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) blocked = new List<string>();
             if (blocked is not null) blocked = BlockedPathsNow();
+            bool approved;
             lock (_gate)
             {
-                var notice = FindNotice(id);
-                var isNew = notice is null;
-                notice ??= new NetworkNotice { Id = id };
-                var paths = PathsOf(notice);
-                if (who.ImagePath.Length > 0 && !paths.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) paths.Add(who.ImagePath);
-                while (paths.Count > MaxNoticePaths)
+                // The one place that decides: AllowNetwork saves its approval before it takes any rule off, so a rule made after
+                // that is seen here, whatever path it is for.
+                approved = Approvals.IsApproved(_state, ApprovalKind.Network, who, null);
+                if (approved)
                 {
-                    // The oldest path without a rule goes first; the latest (last) never.
-                    var victim = paths.Take(paths.Count - 1).FirstOrDefault(p => blocked is null || !blocked.Contains(p, StringComparer.OrdinalIgnoreCase)) ?? paths[0];
-                    paths.Remove(victim);
+                    _quarantined.Remove((who.Pid, who.StartTimeUtc));
+                    _quarantinedImages.Remove((who.Pid, who.StartTimeUtc));
                 }
-                notice.Paths = paths;
-                notice.ImagePath = who.ImagePath;
-                notice.Sha256 = who.Sha256;
-                notice.Signer = who.Signature.Signer;
-                notice.SignatureState = who.Signature.State.ToString();
-                notice.Enforced = enforced;
-                notice.Reason = reason;
-                notice.TimeUtc = DateTime.UtcNow;
-                notice.SessionId = session;
-                if (isNew)
-                {
-                    // Added only now, with its time set: another notice makes room, never this one. A dismissed one (the user
-                    // already decided) goes before an undecided one; among equals the oldest.
-                    _state.NetworkNotices.Add(notice);
-                    if (_state.NetworkNotices.Count > MaxNotices)
-                        _state.NetworkNotices.Remove(_state.NetworkNotices.Where(n => !ReferenceEquals(n, notice)).OrderBy(n => n.Dismissed ? 0 : 1).ThenBy(n => n.TimeUtc).First());
-                }
-                Save();
+                else RecordNoticeLocked(who, enforced, reason, id, session, blocked);
+            }
+            if (approved)
+            {
+                SafeUnblock(who.ImagePath);
+                return false;
             }
             Bump();
+            return true;
+        }
+
+        private void RecordNoticeLocked(ProcessIdentity who, bool enforced, string reason, string id, int session, List<string>? blocked)
+        {
+            var notice = FindNotice(id);
+            var isNew = notice is null;
+            notice ??= new NetworkNotice { Id = id };
+            var paths = PathsOf(notice);
+            if (who.ImagePath.Length > 0 && !paths.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) paths.Add(who.ImagePath);
+            while (paths.Count > MaxNoticePaths)
+            {
+                // The oldest path without a rule goes first; the latest (last) never.
+                var victim = paths.Take(paths.Count - 1).FirstOrDefault(p => blocked is null || !blocked.Contains(p, StringComparer.OrdinalIgnoreCase)) ?? paths[0];
+                paths.Remove(victim);
+            }
+            notice.Paths = paths;
+            notice.ImagePath = who.ImagePath;
+            notice.Sha256 = who.Sha256;
+            notice.Signer = who.Signature.Signer;
+            notice.SignatureState = who.Signature.State.ToString();
+            notice.Enforced = enforced;
+            notice.Reason = reason;
+            notice.TimeUtc = DateTime.UtcNow;
+            notice.SessionId = session;
+            if (isNew)
+            {
+                // Added only now, with its time set: another notice makes room, never this one. A dismissed one (the user
+                // already decided) goes before an undecided one; among equals the oldest.
+                _state.NetworkNotices.Add(notice);
+                if (_state.NetworkNotices.Count > MaxNotices)
+                    _state.NetworkNotices.Remove(_state.NetworkNotices.Where(n => !ReferenceEquals(n, notice)).OrderBy(n => n.Dismissed ? 0 : 1).ThenBy(n => n.TimeUtc).First());
+            }
+            Save();
         }
 
         private static int SessionOf(int pid) => Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)pid, out var session) ? (int)session : -1;
@@ -1114,14 +1137,27 @@ namespace Fabx.Core.Engine
                 identity = IdentityOf(notice);
                 paths = PathsOf(notice);
                 roots.AddRange(_quarantinedImages.Where(q => paths.Contains(q.Value, StringComparer.OrdinalIgnoreCase)).Select(q => q.Key));
-                _state.NetworkNotices.Remove(notice);
-                Save();
             }
-            Bump();
             // Enumerating and reading image paths is slow, so it is outside the lock; nothing is hashed.
             foreach (var live in RunningFrom(paths))
                 if (!roots.Any(r => r.Pid == live.Pid && SameStart(r.Start, live.Start))) roots.Add(live);
-            if (sessionId is { } wanted) roots = roots.Where(r => SessionOf(r.Pid) == wanted).ToList();   // descendants follow their root
+            // Descendants follow their root. What runs in other sessions is not this client's to close: the notice stays for them.
+            var elsewhere = 0;
+            if (sessionId is { } wanted)
+            {
+                var mine = roots.Where(r => SessionOf(r.Pid) == wanted).ToList();
+                elsewhere = roots.Count - mine.Count;
+                roots = mine;
+            }
+            if (elsewhere == 0)
+            {
+                lock (_gate)
+                {
+                    if (FindNotice(noticeId) is { } notice) _state.NetworkNotices.Remove(notice);
+                    Save();
+                }
+                Bump();
+            }
             var targets = new List<(int Pid, DateTime Start)>();
             foreach (var root in roots)
             {
@@ -1141,6 +1177,7 @@ namespace Fabx.Core.Engine
                 lock (_gate)
                 {
                     var removed = 0;
+                    var dropped = new List<PendingFreeze>();
                     foreach (var group in _state.Pending.GroupBy(p => p.GroupKey).ToList())
                     {
                         if (_deciding.Contains(group.Key)) continue;
@@ -1148,16 +1185,28 @@ namespace Fabx.Core.Engine
                         // A group with a file to move stays whole: its culprit is gone, but "Cerrar" still moves the file.
                         if (ChooseFile(_config, members).File is not null) continue;
                         foreach (var p in members.Where(p => ended.Any(t => t.Pid == p.Pid && SameStart(t.Start, p.StartTimeUtc))))
-                            if (_state.Pending.Remove(p)) removed++;
+                            if (_state.Pending.Remove(p)) dropped.Add(p);
+                    }
+                    removed = dropped.Count;
+                    foreach (var p in dropped)
+                    {
+                        // As FinishGroup does: unless the process is frozen again in another group, it is no longer remembered as frozen.
+                        if (_state.Pending.Any(o => o.Pid == p.Pid && o.StartTimeUtc == p.StartTimeUtc)) continue;
+                        _frozen.Remove((p.Pid, p.StartTimeUtc));
+                        _acted.Remove((p.Pid, p.StartTimeUtc));
                     }
                     if (removed > 0) Save();
                 }
                 Bump();
             }
+            var name = Path.GetFileName(identity.ImagePath);
+            var others = elsewhere > 0 ? $"; quedan {elsewhere} en otras sesiones" : "";
             SafeAlert(new EngineAlert(Verdict.LogOnly,
                 targets.Count == 0
-                    ? $"el usuario cerró {Path.GetFileName(identity.ImagePath)}: no había ningún proceso en marcha de este programa"
-                    : $"el usuario cerró {Path.GetFileName(identity.ImagePath)}: {ended.Count} de {targets.Count} procesos terminados",
+                    ? (sessionId is null || elsewhere == 0
+                        ? $"el usuario cerró {name}: no había ningún proceso en marcha de este programa"
+                        : $"el usuario cerró {name}: no había ninguna copia en marcha en esta sesión{others}")
+                    : $"el usuario cerró {name}: {ended.Count} de {targets.Count} procesos terminados{others}",
                 identity, null, DateTime.UtcNow));
             return true;
         }
@@ -1783,21 +1832,6 @@ namespace Fabx.Core.Engine
             try { result = _actions.QuarantineNetwork(who); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { result = NetworkQuarantineResult.Failed; }
             if (frozenHere) SafeResume(who.Pid);
-            // The user may have allowed this program while its rule was being made: the rule would come back after AllowNetwork
-            // took it off. Approved now: take it off again, and there is no notice to show.
-            bool approvedMeanwhile;
-            lock (_gate) approvedMeanwhile = result != NetworkQuarantineResult.Unavailable && Approvals.IsApproved(_state, ApprovalKind.Network, who, null);
-            if (approvedMeanwhile)
-            {
-                SafeUnblock(who.ImagePath);
-                lock (_gate)
-                {
-                    _quarantined.Remove((who.Pid, who.StartTimeUtc));
-                    _quarantinedImages.Remove((who.Pid, who.StartTimeUtc));
-                }
-                SafeAlert(new EngineAlert(Verdict.LogOnly, $"{Path.GetFileName(who.ImagePath)} ya estaba aprobado para internet: se quitó la regla que acababa de crearse", who, ResourceOf(e), DateTime.UtcNow));
-                return;
-            }
             // Only a rule that really applies may be called "sin internet" (Review Focus 3).
             var alert = result switch
             {
@@ -1806,7 +1840,12 @@ namespace Fabx.Core.Engine
                 NetworkQuarantineResult.Failed => KeepsInternet("no se pudo crear la regla del firewall"),
                 _ => KeepsInternet("cuarentena de red no disponible"),
             };
-            if (result != NetworkQuarantineResult.Unavailable) RecordNotice(who, result == NetworkQuarantineResult.Blocked, alert.Reason);
+            // Approved while its rule was being made: RecordNotice took the rule off again, and there is nothing to warn about.
+            if (result != NetworkQuarantineResult.Unavailable && !RecordNotice(who, result == NetworkQuarantineResult.Blocked, alert.Reason))
+            {
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"{Path.GetFileName(who.ImagePath)} ya estaba aprobado para internet: se quitó la regla que acababa de crearse", who, ResourceOf(e), DateTime.UtcNow));
+                return;
+            }
             SafeAlert(alert);
 
             EngineAlert KeepsInternet(string why) =>

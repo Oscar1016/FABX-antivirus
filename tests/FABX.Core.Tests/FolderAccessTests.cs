@@ -121,6 +121,23 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void A_parent_that_is_a_junction_is_not_trusted_even_if_its_target_is()
+        {
+            var target = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windows Mail");
+            if (!Directory.Exists(target)) return;
+            var junction = Path.Combine(TempFiles.NewDir("parent-link"), "junction");
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + junction + "\" \"" + target + "\"")
+            { UseShellExecute = false, CreateNoWindow = true };
+            using (var p = System.Diagnostics.Process.Start(psi)!) { p.WaitForExit(); Assert.Equal(0, p.ExitCode); }
+            try
+            {
+                Assert.True(FolderAccess.ParentIsSafe(new DirectoryInfo(target)));      // the real folder is fine
+                Assert.False(FolderAccess.ParentIsSafe(new DirectoryInfo(junction)));   // the same folder through a link is not
+            }
+            finally { Directory.Delete(junction); }
+        }
+
+        [Fact]
         public void Owners_are_only_system_administrators_and_trusted_installer()
         {
             Assert.True(FolderAccess.IsTrustedSid("S-1-5-18"));

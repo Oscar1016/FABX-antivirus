@@ -18,13 +18,19 @@ namespace Fabx.Core.Ipc
     /// What can still happen: Windows refuses to create an instance (it is reported, and retried), and then the name is held only by
     /// the instances that are serving. Whenever none of ours is open, the next one is created with FILE_FLAG_FIRST_PIPE_INSTANCE, so
     /// a name taken by another program is noticed and reported.
+    /// A connection holds its instance only while the request is read (at most 5 s) and the handler runs; the reply goes into the
+    /// outbound buffer (large enough for any reply) and the handle is closed at once, whether or not the client ever reads it, which
+    /// it still can. Long polls are capped per client and in total, so they never take every serving slot.
     /// It refuses clients and operations the level does not allow before calling <c>handle</c>, and one bad client never stops it.
     /// </summary>
     public sealed class FabxPipeServer : IDisposable
     {
         public const int MaxInstances = 16;
         private const int MaxServing = MaxInstances - 1;
-        private const int MaxPollsPerClient = 2;
+        /// <summary>Long polls one client may have open at once; the next is answered at once. Tests change it.</summary>
+        internal int MaxPollsPerClient = 2;
+        /// <summary>Long polls open at once across all clients, so they never take every serving slot. Tests change it.</summary>
+        internal int MaxPollsTotal = 10;
         private static readonly TimeSpan ReadDeadline = TimeSpan.FromSeconds(5);
         private static readonly TimeSpan WriteDeadline = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan BusyRetry = TimeSpan.FromMilliseconds(100);
@@ -39,9 +45,11 @@ namespace Fabx.Core.Ipc
         private readonly CancellationTokenSource _cancel = new();
         private readonly SemaphoreSlim _serving = new(MaxServing, MaxServing);
         private readonly ConcurrentDictionary<NamedPipeServerStream, byte> _open = new();
-        private readonly ConcurrentDictionary<Thread, byte> _threads = new();
+        private readonly System.Collections.Generic.HashSet<Thread> _threads = new();
+        private readonly object _threadsLock = new();
         private readonly object _pollsLock = new();
         private readonly System.Collections.Generic.Dictionary<int, int> _polls = new();
+        private int _pollsTotal;
         private readonly Thread _acceptor;
         private string _lastReport = "";
         private DateTime _lastReportUtc = DateTime.MinValue;
@@ -107,8 +115,14 @@ namespace Fabx.Core.Ipc
                         // and only then the connected instance goes to its serving thread.
                         try { _serving.Wait(_cancel.Token); }
                         catch (OperationCanceledException) { break; }   // the finally closes it
-                        listener = Create(out wait2);
-                        StartServing(current, accepted);
+                        var slotOwned = true;
+                        try
+                        {
+                            listener = Create(out wait2);
+                            slotOwned = false;
+                            StartServing(current, accepted);   // from here on the serving thread owns the slot
+                        }
+                        finally { if (slotOwned) { try { _serving.Release(); } catch (ObjectDisposedException) { } } }
                         if (listener == null) _stop.Wait(wait2);
                     }
                     catch (Exception e)
@@ -173,7 +187,7 @@ namespace Fabx.Core.Ipc
                 if (first) openMode |= NativeMethods.FILE_FLAG_FIRST_PIPE_INSTANCE;
                 var raw = NativeMethods.CreateNamedPipe(@"\\.\pipe\" + _name, openMode,
                     NativeMethods.PIPE_TYPE_BYTE | NativeMethods.PIPE_READMODE_BYTE | NativeMethods.PIPE_WAIT | NativeMethods.PIPE_REJECT_REMOTE_CLIENTS,
-                    MaxInstances, 64 * 1024, 64 * 1024, 0, ref attributes);
+                    MaxInstances, PipeFraming.MaxMessageBytes + 4, 64 * 1024, 0, ref attributes);
                 if (raw == NativeMethods.InvalidHandleValue) throw new Win32Exception(Marshal.GetLastWin32Error());
                 var handle = new SafePipeHandle(raw, ownsHandle: true);
                 try { return new NamedPipeServerStream(PipeDirection.InOut, isAsync: true, isConnected: false, handle); }
@@ -188,17 +202,20 @@ namespace Fabx.Core.Ipc
             var thread = new Thread(() => Serve(pipe, acceptedUtc)) { IsBackground = true, Name = "FABX pipe client" };
             try
             {
-                thread.Start();
+                // Started and registered under one lock, and the thread removes itself under the same lock: it can neither be left
+                // behind in the set nor be joined by Dispose before it has started.
+                lock (_threadsLock)
+                {
+                    thread.Start();
+                    _threads.Add(thread);
+                }
             }
             catch (Exception e)
             {
                 Report("no se puede atender una conexión del canal de FABX: " + e.GetType().Name + ": " + e.Message);
                 Close(pipe);
                 try { _serving.Release(); } catch (ObjectDisposedException) { }
-                return;
             }
-            _threads[thread] = 0;                               // only started threads are joined by Dispose
-            if (!thread.IsAlive) _threads.TryRemove(thread, out _);
         }
 
         private void Serve(NamedPipeServerStream pipe, DateTime acceptedUtc)
@@ -209,8 +226,7 @@ namespace Fabx.Core.Ipc
                 var client = PipePeers.Identify(pipe, acceptedUtc);
                 if (client == null || _level(new PeerInfo(client.Pid, client.Image, client.ProcessSession, false)) == PeerLevel.Refused)
                 {
-                    // Answered without waiting for the client to read it: a refused program must not hold an instance.
-                    Send(pipe, PipeResponse.Fail("cliente no reconocido"), TimeSpan.FromMilliseconds(500));
+                    Send(pipe, PipeResponse.Fail("cliente no reconocido"));
                     return;
                 }
 
@@ -230,7 +246,7 @@ namespace Fabx.Core.Ipc
             {
                 Close(pipe);   // the handle first, then the slot is free again
                 try { _serving.Release(); } catch (ObjectDisposedException) { }
-                _threads.TryRemove(Thread.CurrentThread, out _);
+                lock (_threadsLock) _threads.Remove(Thread.CurrentThread);
             }
         }
 
@@ -276,8 +292,9 @@ namespace Fabx.Core.Ipc
             lock (_pollsLock)
             {
                 _polls.TryGetValue(pid, out var n);
-                if (n >= MaxPollsPerClient) return false;
+                if (n >= MaxPollsPerClient || _pollsTotal >= MaxPollsTotal) return false;
                 _polls[pid] = n + 1;
+                _pollsTotal++;
                 return true;
             }
         }
@@ -287,6 +304,7 @@ namespace Fabx.Core.Ipc
             lock (_pollsLock)
             {
                 if (!_polls.TryGetValue(pid, out var n)) return;
+                _pollsTotal--;
                 if (n <= 1) _polls.Remove(pid); else _polls[pid] = n - 1;
             }
         }
@@ -299,7 +317,7 @@ namespace Fabx.Core.Ipc
             return true;
         }
 
-        private void Send(NamedPipeServerStream pipe, PipeResponse response, TimeSpan? drainTime = null)
+        private void Send(NamedPipeServerStream pipe, PipeResponse response)
         {
             byte[] bytes;
             try { bytes = Messages.Serialize(response); }
@@ -309,10 +327,9 @@ namespace Fabx.Core.Ipc
                 bytes = Messages.Serialize(PipeResponse.Fail("error interno"));
             }
             if (bytes.Length > PipeFraming.MaxMessageBytes) bytes = Messages.Serialize(PipeResponse.Fail("respuesta demasiado grande"));
+            // The reply (at most 1 MiB) fits in the outbound buffer, so this never waits for the client; the caller then closes the handle
+            // and the client can still read what was written.
             PipeFraming.Write(pipe, bytes, WriteDeadline);
-            // Let the client read it before the pipe closes.
-            var drain = System.Threading.Tasks.Task.Run(() => { try { pipe.WaitForPipeDrain(); } catch (Exception) { } });
-            drain.Wait(drainTime ?? WriteDeadline);
         }
 
         /// <summary>
@@ -354,7 +371,9 @@ namespace Fabx.Core.Ipc
             var deadline = DateTime.UtcNow.AddSeconds(3);
             _acceptor.Join(Math.Max(1, (int)(deadline - DateTime.UtcNow).TotalMilliseconds));
             foreach (var pipe in _open.Keys) { try { pipe.Dispose(); } catch (Exception) { } }
-            foreach (var thread in _threads.Keys) thread.Join(Math.Max(1, (int)(deadline - DateTime.UtcNow).TotalMilliseconds));
+            Thread[] serving;
+            lock (_threadsLock) serving = new System.Collections.Generic.List<Thread>(_threads).ToArray();
+            foreach (var thread in serving) thread.Join(Math.Max(1, (int)(deadline - DateTime.UtcNow).TotalMilliseconds));
             if (_acceptor.IsAlive) return;   // it still uses them: leave them to the finalizer
             _stop.Dispose();
             _cancel.Dispose();

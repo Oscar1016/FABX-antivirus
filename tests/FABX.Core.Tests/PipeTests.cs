@@ -527,6 +527,83 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void Clients_that_send_a_request_and_never_read_the_reply_do_not_keep_instances()
+        {
+            var name = NewName();
+            var reports = new List<string>();
+            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, reports);
+            var held = new List<NamedPipeClientStream>();
+            try
+            {
+                for (var i = 0; i < 24; i++)
+                {
+                    var raw = OpenRaw(name);
+                    held.Add(raw);
+                    PipeFraming.Write(raw, Messages.Serialize(new PipeRequest { Op = Ops.History, Count = 1 }));   // and never read the reply
+                }
+                var clock = Stopwatch.StartNew();
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
+                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(4), "served at once, took " + clock.Elapsed);
+                // The reply is still readable by a client that comes late.
+                Assert.True(ReadAnswer(held[0]).Ok);
+                lock (reports) Assert.Empty(reports);
+            }
+            finally { foreach (var h in held) h.Dispose(); server.Dispose(); }
+        }
+
+        [Fact]
+        public void Long_polls_are_capped_across_all_clients_and_the_rest_are_answered_at_once()
+        {
+            var name = NewName();
+            var gate = new ManualResetEventSlim(false);
+            var waiting = 0;
+            var immediate = 0;
+            var server = StartServer(name, (req, _, _) =>
+            {
+                if (req.AfterVersion >= 0) { Interlocked.Increment(ref waiting); gate.Wait(TimeSpan.FromSeconds(20)); }
+                else Interlocked.Increment(ref immediate);
+                return new PipeResponse { Ok = true, Status = new EngineStatus { Version = 1 } };
+            }, _ => PeerLevel.Tray);
+            try
+            {
+                server.MaxPollsPerClient = 10;   // every test client is the same process: let the global cap be the one that applies
+                server.MaxPollsTotal = 3;
+                var errors = new List<Exception>();
+                var threads = new List<Thread>();
+                for (var i = 0; i < 3; i++)
+                {
+                    var t = new Thread(() => { try { TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)); } catch (Exception e) { lock (errors) errors.Add(e); } });
+                    threads.Add(t);
+                    t.Start();
+                }
+                Assert.True(WaitFor(() => Volatile.Read(ref waiting) == 3, 10000));
+                var clock = Stopwatch.StartNew();
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)).Ok);
+                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
+                Assert.Equal(1, Volatile.Read(ref immediate));
+                gate.Set();
+                foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)));
+                lock (errors) Assert.Empty(errors);
+            }
+            finally { gate.Set(); server.Dispose(); }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void The_public_constructor_with_the_real_sddl_is_owned_by_administrators_and_serves_a_production_client()
+        {
+            Elevation.RequireAdmin();
+            var name = NewName();
+            var server = new FabxPipeServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, _ => { });
+            try
+            {
+                // The production client (no test knob) accepts only SYSTEM or Administrators as the pipe's owner.
+                var answer = new FabxPipeClient(name, ThisExe()).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10));
+                Assert.True(answer.Ok);
+            }
+            finally { server.Dispose(); }
+        }
+
+        [Fact]
         public void The_real_sddl_names_Administrators_as_owner_and_keeps_the_dacl()
         {
             var descriptor = new System.Security.AccessControl.RawSecurityDescriptor(PipeNames.Sddl);

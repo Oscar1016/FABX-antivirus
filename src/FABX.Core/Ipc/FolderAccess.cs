@@ -36,7 +36,7 @@ namespace Fabx.Core.Ipc
                 var dir = new DirectoryInfo(folder);
                 if (!dir.Exists) return false;
                 var parent = dir.Parent;
-                if (parent != null && !Safe(parent)) return false;
+                if (parent != null && !ParentIsSafe(parent)) return false;
                 return SafeTree(dir);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is ArgumentException || e is NotSupportedException)
@@ -44,6 +44,9 @@ namespace Fabx.Core.Ipc
                 return false;
             }
         }
+
+        /// <summary>The parent folder is not a link and is itself safe (so the trusted folder cannot be renamed and replaced).</summary>
+        internal static bool ParentIsSafe(DirectoryInfo parent) => !IsLink(parent) && Safe(parent);
 
         private static bool SafeTree(DirectoryInfo dir)
         {
@@ -75,7 +78,6 @@ namespace Fabx.Core.Ipc
             foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier))) rules.Add(rule);
             return RulesAreSafe(rules);
         }
-
 
         /// <summary>
         /// A link: a symbolic link, junction or mount point (a reparse point whose tag is a name surrogate). Files that are only

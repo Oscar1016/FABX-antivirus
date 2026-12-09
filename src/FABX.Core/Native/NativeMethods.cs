@@ -464,6 +464,46 @@ namespace Fabx.Core.Native
         [DllImport("wintrust.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern bool CryptCATCatalogInfoFromContext(IntPtr catInfo, ref CATALOG_INFO info, uint flags);
 
+        // ---- Named pipe (the channel between the service and the tray) --------------------
+
+        public const int ERROR_PIPE_BUSY = 231;
+        public const uint PIPE_ACCESS_DUPLEX = 0x00000003;
+        public const uint FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000;
+        public const uint PIPE_TYPE_BYTE = 0x0;
+        public const uint PIPE_READMODE_BYTE = 0x0;
+        public const uint PIPE_WAIT = 0x0;
+        public const uint PIPE_REJECT_REMOTE_CLIENTS = 0x8;
+        public const uint TOKEN_QUERY_ACCESS = 0x0008;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SECURITY_ATTRIBUTES
+        {
+            public int nLength;
+            public IntPtr lpSecurityDescriptor;
+            public int bInheritHandle;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern IntPtr CreateNamedPipe(string name, uint openMode, uint pipeMode, uint maxInstances,
+            uint outBufferSize, uint inBufferSize, uint defaultTimeOut, ref SECURITY_ATTRIBUTES securityAttributes);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string sddl, uint revision,
+            out IntPtr securityDescriptor, out uint securityDescriptorSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetNamedPipeClientProcessId(SafeHandle pipe, out uint clientProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool GetNamedPipeServerProcessId(SafeHandle pipe, out uint serverProcessId);
+
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr GetCurrentThread();
+
+        /// <summary>Opens the token of the calling thread (the impersonated client inside RunAsClient); it never falls back to the process token.</summary>
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool OpenThreadToken(IntPtr thread, uint desiredAccess, bool openAsSelf, out SafeAccessTokenHandle token);
+
         // ---- Certificates (crypt32) ------------------------------------------------------
 
         public const uint CERT_NAME_SIMPLE_DISPLAY_TYPE = 4;

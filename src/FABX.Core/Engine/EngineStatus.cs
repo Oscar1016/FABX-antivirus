@@ -15,7 +15,8 @@ namespace Fabx.Core.Engine
         /// <summary>Grows with every change (pendings, notices, approvals, freezing, alerts); see <see cref="FabxEngine.WaitForChange"/>.</summary>
         [DataMember(Name = "version")] public long Version { get; set; }
         [DataMember(Name = "learning")] public bool Learning { get; set; }
-        [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get; set; }
+        /// <summary>Utc kind even when unset: an unspecified DateTime.MinValue cannot be written as JSON in time zones east of UTC.</summary>
+        [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get; set; } = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
         [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }
         /// <summary>Learning is over and freezing is not on yet: the tray offers to turn it on.</summary>
         [DataMember(Name = "proposeFreezing")] public bool ProposeFreezing { get; set; }

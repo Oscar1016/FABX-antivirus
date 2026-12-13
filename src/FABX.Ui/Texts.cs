@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+
+namespace Fabx.Ui
+{
+    /// <summary>
+    /// Every text the user sees in the tray and the approval helper, in Spanish and English. One property per text; the two
+    /// dictionaries below have the same keys (a test checks it by reflection). The engine's own reasons stay in Spanish.
+    /// </summary>
+    public sealed class Texts
+    {
+        /// <summary>Shown where a value is unknown (children of a frozen program have no hash or signer).</summary>
+        public const string Dash = "—";
+
+        private readonly IReadOnlyDictionary<string, string> _map;
+        private readonly CultureInfo _culture;
+
+        private Texts(IReadOnlyDictionary<string, string> map, CultureInfo culture) { _map = map; _culture = culture; }
+
+        /// <summary>Spanish when the language is <c>es</c>, English for any other.</summary>
+        public static Texts For(CultureInfo culture) => culture.TwoLetterISOLanguageName == "es" ? Spanish : English;
+
+        public static Texts Current => For(CultureInfo.CurrentUICulture);
+
+        internal static IReadOnlyCollection<string> KeysOf(string language) => language == "es" ? EsMap.Keys : EnMap.Keys;
+
+        private string Get([CallerMemberName] string key = "") => _map.TryGetValue(key, out var value) ? value : key;
+
+        // Alert (5.6) and its buttons
+        public string AlertTitle => Get();
+        public string CloseAndQuarantine => Get();
+        public string ItsMine => Get();
+        public string ItsMineDeveloperTool => Get();
+        public string ViewDetails => Get();
+        public string HideDetails => Get();
+        public string AllowInternet => Get();
+        public string KeepBlocked => Get();
+        public string CloseProgram => Get();
+        public string AllowFolderAlways => Get();
+        public string CloseIt => Get();
+        public string Trust => Get();
+        public string Close => Get();
+        public string LetItRun => Get();
+        public string Understood => Get();
+
+        // Bodies
+        public string AdminWarning => Get();
+        public string NetworkNoticeFormat => Get();
+        public string NetworkNotEnforcedFormat => Get();
+        public string NotRunning => Get();
+        public string NotSigned => Get();
+        public string TriedToOpenFormat => Get();
+        public string TimeFormat => Get();
+        public string BrowserDebugFormat => Get();
+        public string QuarantinedChildFormat => Get();
+        public string MoreAlertsOne => Get();
+        public string MoreAlertsFormat => Get();
+        public string ReasonLabel => Get();
+        public string MembersLabel => Get();
+
+        // Learning period
+        public string LearningTitle => Get();
+        public string LearningText => Get();
+        public string EnableFreezing => Get();
+        public string Later => Get();
+
+        // History window
+        public string HistoryTitle => Get();
+        public string TabHistory => Get();
+        public string TabApprovals => Get();
+        public string TabWithoutInternet => Get();
+        public string ColDate => Get();
+        public string ColWhat => Get();
+        public string ColProgram => Get();
+        public string ColResource => Get();
+        public string ColKind => Get();
+        public string ColDetail => Get();
+        public string RemoveApproval => Get();
+        public string Export => Get();
+        public string ExportFilter => Get();
+        public string ApprovalResource => Get();
+        public string ApprovalNetwork => Get();
+        public string ApprovalAdminRun => Get();
+        public string BlockedTag => Get();
+        public string StillHasInternetTag => Get();
+        public string FolderTag => Get();
+
+        // Confirmation window (the elevated helper)
+        public string ConfirmCancel => Get();
+        public string LabelProgram => Get();
+        public string LabelPath => Get();
+        public string LabelSigner => Get();
+        public string LabelHash => Get();
+        public string ConfirmReleaseTitle => Get();
+        public string ConfirmAdminTitle => Get();
+        public string ConfirmNetworkTitle => Get();
+        public string ConfirmFolderTitle => Get();
+        public string YesRelease => Get();
+        public string YesTrust => Get();
+        public string YesAllowInternet => Get();
+        public string YesAllowFolder => Get();
+        public string ConsequenceRelease => Get();
+        public string ConsequenceBrowserFormat => Get();
+        public string ConsequenceNetwork => Get();
+        public string ConsequenceFolderFormat => Get();
+
+        // Formatting helpers
+        private string F(string format, params object[] args) => string.Format(_culture, format, args);
+        public string NetworkNotice(string program) => F(NetworkNoticeFormat, program);
+        public string NetworkNotEnforced(string program) => F(NetworkNotEnforcedFormat, program);
+        public string TriedToOpen(string label) => F(TriedToOpenFormat, label);
+        public string Time(string time) => F(TimeFormat, time);
+        public string BrowserDebug(string launcher, string browser) => F(BrowserDebugFormat, launcher, browser);
+        public string QuarantinedChild(string parent, string program) => F(QuarantinedChildFormat, parent, program);
+        public string MoreAlerts(int count) => count == 1 ? MoreAlertsOne : F(MoreAlertsFormat, count);
+        public string ConsequenceBrowser(string launcher, string browser) => F(ConsequenceBrowserFormat, launcher, browser);
+        public string ConsequenceFolder(string folder) => F(ConsequenceFolderFormat, folder);
+
+        private static readonly Dictionary<string, string> EsMap = new()
+        {
+            ["AlertTitle"] = "He congelado un programa sospechoso",
+            ["CloseAndQuarantine"] = "Cerrar y poner en cuarentena",
+            ["ItsMine"] = "Es mío, dejarlo seguir",
+            ["ItsMineDeveloperTool"] = "Es mío (herramienta de programador)",
+            ["ViewDetails"] = "Ver detalles",
+            ["HideDetails"] = "Ocultar detalles",
+            ["AllowInternet"] = "Permitir internet",
+            ["KeepBlocked"] = "Mantener bloqueado",
+            ["CloseProgram"] = "Cerrar programa",
+            ["AllowFolderAlways"] = "Permitir siempre esta carpeta",
+            ["CloseIt"] = "Cerrarlo",
+            ["Trust"] = "Confío",
+            ["Close"] = "Cerrar",
+            ["LetItRun"] = "Dejarlo seguir",
+            ["Understood"] = "Entendido",
+            ["AdminWarning"] = "Este programa sin firmar tiene permisos de administrador. Con ellos puede apagar cualquier protección, incluida esta. ¿Seguro que confías en él?",
+            ["NetworkNoticeFormat"] = "{0} es nuevo y no está firmado. Lo he dejado sin internet.",
+            ["NetworkNotEnforcedFormat"] = "{0} es nuevo y no está firmado, pero sigue con internet.",
+            ["NotRunning"] = "FABX no está en marcha",
+            ["NotSigned"] = "sin firmar",
+            ["TriedToOpenFormat"] = "Intentó abrir: {0}",
+            ["TimeFormat"] = "Hora: {0}",
+            ["BrowserDebugFormat"] = "{0} abrió {1} oculto para leer tus cookies",
+            ["QuarantinedChildFormat"] = "{0} (sin internet) intentó usar {1}",
+            ["MoreAlertsOne"] = "y 1 aviso más",
+            ["MoreAlertsFormat"] = "y {0} avisos más",
+            ["ReasonLabel"] = "Motivo",
+            ["MembersLabel"] = "Programas congelados",
+            ["LearningTitle"] = "Ha terminado el aprendizaje",
+            ["LearningText"] = "Hasta ahora FABX solo avisaba. ¿Quieres que congele los programas sospechosos?",
+            ["EnableFreezing"] = "Activar el congelado",
+            ["Later"] = "Más tarde",
+            ["HistoryTitle"] = "Historial de FABX",
+            ["TabHistory"] = "Historial",
+            ["TabApprovals"] = "Aprobaciones",
+            ["TabWithoutInternet"] = "Programas sin internet",
+            ["ColDate"] = "Fecha",
+            ["ColWhat"] = "Qué pasó",
+            ["ColProgram"] = "Programa",
+            ["ColResource"] = "Recurso",
+            ["ColKind"] = "Tipo",
+            ["ColDetail"] = "Detalle",
+            ["RemoveApproval"] = "Quitar aprobación",
+            ["Export"] = "Exportar…",
+            ["ExportFilter"] = "Archivo CSV (*.csv)|*.csv",
+            ["ApprovalResource"] = "Leer un cebo o archivo vigilado",
+            ["ApprovalNetwork"] = "Internet",
+            ["ApprovalAdminRun"] = "Administrador sin firma",
+            ["BlockedTag"] = "(bloqueado)",
+            ["StillHasInternetTag"] = "(sigue con internet)",
+            ["FolderTag"] = "carpeta",
+            ["ConfirmCancel"] = "Cancelar",
+            ["LabelProgram"] = "Programa",
+            ["LabelPath"] = "Ruta",
+            ["LabelSigner"] = "Firma",
+            ["LabelHash"] = "SHA-256",
+            ["ConfirmReleaseTitle"] = "¿Dejar seguir este programa?",
+            ["ConfirmAdminTitle"] = "¿Confiar en este programa con permisos de administrador?",
+            ["ConfirmNetworkTitle"] = "¿Permitir internet a este programa?",
+            ["ConfirmFolderTitle"] = "¿Permitir internet a los programas de esta carpeta?",
+            ["YesRelease"] = "Sí, dejarlo seguir",
+            ["YesTrust"] = "Sí, confío",
+            ["YesAllowInternet"] = "Sí, permitir internet",
+            ["YesAllowFolder"] = "Sí, permitir la carpeta",
+            ["ConsequenceRelease"] = "Se reanuda y se recuerda como permitido: no volverá a avisarte de este archivo. Si es un ladrón, podrá leer tus archivos protegidos.",
+            ["ConsequenceBrowserFormat"] = "{0} podrá seguir controlando {1}. Si no es tuyo, puede leer tus cookies y contraseñas.",
+            ["ConsequenceNetwork"] = "Si es un ladrón, podrá enviar tus datos por internet.",
+            ["ConsequenceFolderFormat"] = "Si es un ladrón, podrá enviar tus datos por internet. Valdrá para cada programa que haya en {0}, también los que se añadan después.",
+        };
+
+        private static readonly Dictionary<string, string> EnMap = new()
+        {
+            ["AlertTitle"] = "I froze a suspicious program",
+            ["CloseAndQuarantine"] = "Close and quarantine",
+            ["ItsMine"] = "It's mine, let it run",
+            ["ItsMineDeveloperTool"] = "It's mine (developer tool)",
+            ["ViewDetails"] = "View details",
+            ["HideDetails"] = "Hide details",
+            ["AllowInternet"] = "Allow internet",
+            ["KeepBlocked"] = "Keep blocked",
+            ["CloseProgram"] = "Close program",
+            ["AllowFolderAlways"] = "Always allow this folder",
+            ["CloseIt"] = "Close it",
+            ["Trust"] = "I trust it",
+            ["Close"] = "Close",
+            ["LetItRun"] = "Let it run",
+            ["Understood"] = "Got it",
+            ["AdminWarning"] = "This unsigned program has administrator rights. With them it can switch off any protection, this one included. Are you sure you trust it?",
+            ["NetworkNoticeFormat"] = "{0} is new and not signed. I left it without internet.",
+            ["NetworkNotEnforcedFormat"] = "{0} is new and not signed, but it still has internet.",
+            ["NotRunning"] = "FABX is not running",
+            ["NotSigned"] = "not signed",
+            ["TriedToOpenFormat"] = "Tried to open: {0}",
+            ["TimeFormat"] = "Time: {0}",
+            ["BrowserDebugFormat"] = "{0} opened {1} hidden to read your cookies",
+            ["QuarantinedChildFormat"] = "{0} (without internet) tried to use {1}",
+            ["MoreAlertsOne"] = "and 1 more alert",
+            ["MoreAlertsFormat"] = "and {0} more alerts",
+            ["ReasonLabel"] = "Reason",
+            ["MembersLabel"] = "Frozen programs",
+            ["LearningTitle"] = "The learning period is over",
+            ["LearningText"] = "Until now FABX only warned you. Do you want it to freeze suspicious programs?",
+            ["EnableFreezing"] = "Turn on freezing",
+            ["Later"] = "Later",
+            ["HistoryTitle"] = "FABX history",
+            ["TabHistory"] = "History",
+            ["TabApprovals"] = "Approvals",
+            ["TabWithoutInternet"] = "Programs without internet",
+            ["ColDate"] = "Date",
+            ["ColWhat"] = "What happened",
+            ["ColProgram"] = "Program",
+            ["ColResource"] = "Resource",
+            ["ColKind"] = "Type",
+            ["ColDetail"] = "Detail",
+            ["RemoveApproval"] = "Remove approval",
+            ["Export"] = "Export…",
+            ["ExportFilter"] = "CSV file (*.csv)|*.csv",
+            ["ApprovalResource"] = "Read a decoy or guarded file",
+            ["ApprovalNetwork"] = "Internet",
+            ["ApprovalAdminRun"] = "Administrator without signature",
+            ["BlockedTag"] = "(blocked)",
+            ["StillHasInternetTag"] = "(still has internet)",
+            ["FolderTag"] = "folder",
+            ["ConfirmCancel"] = "Cancel",
+            ["LabelProgram"] = "Program",
+            ["LabelPath"] = "Path",
+            ["LabelSigner"] = "Signature",
+            ["LabelHash"] = "SHA-256",
+            ["ConfirmReleaseTitle"] = "Let this program run?",
+            ["ConfirmAdminTitle"] = "Trust this program with administrator rights?",
+            ["ConfirmNetworkTitle"] = "Allow this program to use the internet?",
+            ["ConfirmFolderTitle"] = "Allow the programs in this folder to use the internet?",
+            ["YesRelease"] = "Yes, let it run",
+            ["YesTrust"] = "Yes, I trust it",
+            ["YesAllowInternet"] = "Yes, allow internet",
+            ["YesAllowFolder"] = "Yes, allow the folder",
+            ["ConsequenceRelease"] = "It resumes and is remembered as allowed: FABX will not warn you about this file again. If it is a thief, it will be able to read your protected files.",
+            ["ConsequenceBrowserFormat"] = "{0} will keep controlling {1}. If it is not yours, it can read your cookies and passwords.",
+            ["ConsequenceNetwork"] = "If it is a thief, it will be able to send your data over the internet.",
+            ["ConsequenceFolderFormat"] = "If it is a thief, it will be able to send your data over the internet. It applies to every program in {0}, including ones added later.",
+        };
+
+        // After the maps: static initializers run in textual order.
+        private static readonly Texts Spanish = new(EsMap, new CultureInfo("es"));
+        private static readonly Texts English = new(EnMap, CultureInfo.InvariantCulture);
+    }
+}

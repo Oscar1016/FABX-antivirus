@@ -1,0 +1,38 @@
+using Fabx.Core.Engine;
+using Fabx.Core.State;
+
+namespace Fabx.Ui
+{
+    /// <summary>What the elevated helper's confirmation window shows: who, from where, and what saying yes means.</summary>
+    public sealed record ConfirmView(string Title, string ProgramName, string ImagePath, string Signer, string Sha256, string Consequence, string YesText)
+    {
+        public static ConfirmView ForRelease(FrozenGroupView g, Texts t)
+        {
+            var subject = g.Kind == FreezeKind.BrowserDebug && g.Launcher != null ? g.Launcher : g.Culprit ?? new MemberView();
+            var name = Fmt.FileName(subject.ImagePath);
+            string title, consequence, yes;
+            switch (g.Kind)
+            {
+                case FreezeKind.AdminRun:
+                    title = t.ConfirmAdminTitle; consequence = t.AdminWarning; yes = t.YesTrust;
+                    break;
+                case FreezeKind.BrowserDebug:
+                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceBrowser(name, Fmt.FileName(g.Culprit?.ImagePath)); yes = t.YesRelease;
+                    break;
+                default:
+                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceRelease; yes = t.YesRelease;
+                    break;
+            }
+            return new ConfirmView(title, name, Fmt.OrDash(subject.ImagePath), Fmt.Signer(subject, t), Fmt.OrDash(subject.Sha256), consequence, yes);
+        }
+
+        public static ConfirmView ForNetwork(NetworkNoticeView n, bool wholeFolder, Texts t) => new(
+            wholeFolder ? t.ConfirmFolderTitle : t.ConfirmNetworkTitle,
+            Fmt.FileName(n.ImagePath),
+            Fmt.OrDash(n.ImagePath),
+            Fmt.Signer(n.Signer, n.ImagePath, t),
+            Texts.Dash,
+            wholeFolder ? t.ConsequenceFolder(Fmt.Folder(n.ImagePath)) : t.ConsequenceNetwork,
+            wholeFolder ? t.YesAllowFolder : t.YesAllowInternet);
+    }
+}

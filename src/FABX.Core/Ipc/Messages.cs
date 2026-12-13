@@ -15,6 +15,8 @@ namespace Fabx.Core.Ipc
         [DataMember(Name = "op")] public string Op { get; set; } = "";
         [DataMember(Name = "id", EmitDefaultValue = false)] public string? Id { get; set; }
         [DataMember(Name = "wholeFolder")] public bool WholeFolder { get; set; }
+        /// <summary>For <c>allow-network</c>: the program path the confirmation showed; the engine refuses if the notice changed since.</summary>
+        [DataMember(Name = "expectedPath", EmitDefaultValue = false)] public string? ExpectedPath { get; set; }
         /// <summary>-1 (the default): answer now. Otherwise <c>status</c> waits (up to 25 s) for a version newer than this.</summary>
         [DataMember(Name = "afterVersion")] public long AfterVersion { get; set; } = -1;
         [DataMember(Name = "count")] public int Count { get; set; }
@@ -46,6 +48,9 @@ namespace Fabx.Core.Ipc
         public const string RemoveApproval = "remove-approval";
         public const string ReleaseGroup = "release-group";
         public const string AllowNetwork = "allow-network";
+
+        /// <summary>The error of <c>allow-network</c> when the notice is no longer the path the confirmation showed; the helper compares it.</summary>
+        public const string ChangedError = "ha cambiado";
 
         /// <summary>The lowest level that may do <paramref name="op"/>; null when the operation does not exist.</summary>
         public static PeerLevel? MinLevel(string? op)

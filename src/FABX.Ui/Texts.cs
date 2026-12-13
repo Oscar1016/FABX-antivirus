@@ -124,6 +124,10 @@ namespace Fabx.Ui
         public string ApproveNotApprovable => Get();
         public string ApproveFolderNotApprovable => Get();
         public string ApproveFailedFormat => Get();
+        public string ApproveChanged => Get();
+        public string ApproveMaybeDoneFormat => Get();
+        public string ApproveAlreadyOpen => Get();
+        public string InvalidSignature => Get();
 
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
@@ -139,7 +143,8 @@ namespace Fabx.Ui
         public string TrayAttention(int count) => count == 1 ? TrayAttentionOne : F(TrayAttentionFormat, count);
         public string MenuPendingAlerts(int count) => F(MenuPendingAlertsFormat, count);
         public string MenuWithoutInternet(int count) => F(MenuWithoutInternetFormat, count);
-        public string ApproveFailed(string reason) => F(ApproveFailedFormat, reason);
+        public string ApproveFailed(string reason) => F(ApproveFailedFormat, Fmt.Visible(reason));
+        public string ApproveMaybeDone(string reason) => F(ApproveMaybeDoneFormat, Fmt.Visible(reason));
 
         private static readonly Dictionary<string, string> EsMap = new()
         {
@@ -228,6 +233,10 @@ namespace Fabx.Ui
             ["ApproveNotApprovable"] = "FABX no puede recordar este programa (no tiene huella ni firma válida). Sigue sin internet.",
             ["ApproveFolderNotApprovable"] = "Esta carpeta es demasiado general para permitirla entera. Sigue sin internet.",
             ["ApproveFailedFormat"] = "No se pudo hacer: {0}",
+            ["ApproveChanged"] = "El programa ha cambiado desde que se avisó. No se ha hecho nada: ábrelo otra vez desde la bandeja de FABX.",
+            ["ApproveMaybeDoneFormat"] = "No se recibió respuesta de FABX ({0}). Puede que sí se haya hecho: mira el historial antes de repetirlo.",
+            ["ApproveAlreadyOpen"] = "Ya hay una confirmación abierta. Termina con ella primero.",
+            ["InvalidSignature"] = "firma no válida",
         };
 
         private static readonly Dictionary<string, string> EnMap = new()
@@ -317,6 +326,10 @@ namespace Fabx.Ui
             ["ApproveNotApprovable"] = "FABX cannot remember this program (it has no hash or valid signature). It stays without internet.",
             ["ApproveFolderNotApprovable"] = "This folder is too general to allow as a whole. It stays without internet.",
             ["ApproveFailedFormat"] = "That could not be done: {0}",
+            ["ApproveChanged"] = "The program has changed since the alert. Nothing was done: open it again from the FABX tray.",
+            ["ApproveMaybeDoneFormat"] = "FABX did not answer ({0}). It may have been done: check the history before trying again.",
+            ["ApproveAlreadyOpen"] = "A confirmation is already open. Finish with it first.",
+            ["InvalidSignature"] = "invalid signature",
         };
 
         // After the maps: static initializers run in textual order.

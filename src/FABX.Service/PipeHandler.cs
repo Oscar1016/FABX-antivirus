@@ -50,7 +50,12 @@ namespace Fabx.Service
 
                 case Ops.AllowNetwork:
                     if (!SeesNotice(engine, session, r.Id!)) return PipeResponse.Fail(NotFound);
-                    return Outcome(engine, session, engine.AllowNetwork(r.Id!, r.WholeFolder));
+                    return engine.AllowNetwork(r.Id!, r.WholeFolder, r.ExpectedPath) switch
+                    {
+                        AllowOutcome.Done => Fresh(engine, session),
+                        AllowOutcome.Changed => PipeResponse.Fail(Ops.ChangedError),
+                        _ => PipeResponse.Fail(Failed),
+                    };
 
                 case Ops.CloseProgram:
                     if (!SeesNotice(engine, session, r.Id!)) return PipeResponse.Fail(NotFound);

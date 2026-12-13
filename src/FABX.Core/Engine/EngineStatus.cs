@@ -66,6 +66,9 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "id")] public string Id { get; set; } = "";
         [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
         [DataMember(Name = "signer", EmitDefaultValue = false)] public string? Signer { get; set; }
+        /// <summary>"Valid", "Invalid" or "Unsigned": the signer is real only when Valid.</summary>
+        [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
+        [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
         /// <summary>False: the rule exists but the firewall does not apply it, so the program still has internet.</summary>
         [DataMember(Name = "enforced")] public bool Enforced { get; set; }
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";

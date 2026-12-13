@@ -56,7 +56,7 @@ namespace Fabx.Ui.Tests
 
         private static NetworkNoticeView Notice(bool enforced, string id = "n1", bool dismissed = false) => new()
         {
-            Id = id, ImagePath = @"C:\Users\ana\Downloads\Tool.exe", Enforced = enforced, ProgramApprovable = true, FolderApprovable = true, Dismissed = dismissed,
+            Id = id, ImagePath = @"C:\Users\ana\Downloads\Tool.exe", Sha256 = "9F2C41D7A0B35E86C1D4F7A92B6E03C85A17D4E9B2F60C38A1D5E7F94B20C6A3", SignatureState = "Unsigned", Enforced = enforced, ProgramApprovable = true, FolderApprovable = true, Dismissed = dismissed,
             Reason = enforced ? "" : "El cortafuegos de Windows está apagado.", TimeUtc = new DateTime(2026, 12, 8, 17, 30, 0, DateTimeKind.Utc),
         };
 

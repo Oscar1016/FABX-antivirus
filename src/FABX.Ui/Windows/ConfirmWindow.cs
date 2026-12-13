@@ -1,5 +1,7 @@
+using System;
 using System.Drawing;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace Fabx.Ui
 {
@@ -9,8 +11,15 @@ namespace Fabx.Ui
     /// </summary>
     public sealed class ConfirmWindow : ThemedForm
     {
-        public ConfirmWindow(ConfirmView view, Texts texts, Theme? theme = null) : base(texts, theme)
+        private readonly Button _yes;
+        private readonly Timer _tick = new() { Interval = 100 };
+
+        /// <summary>The delay rule of "yes": enabled about a second after each activation of the window.</summary>
+        internal YesGate Gate { get; }
+
+        public ConfirmWindow(ConfirmView view, Texts texts, Theme? theme = null, TimeSpan? yesDelay = null) : base(texts, theme)
         {
+            Gate = new YesGate(yesDelay);
             Text = Caption;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -30,6 +39,8 @@ namespace Fabx.Ui
             consequence.Margin = new Padding(0, 8, 0, 4);
 
             var yes = MakeButton(view.YesText, primary: false);
+            yes.Enabled = false;
+            _yes = yes;
             yes.Click += (_, _) => Choose(Actions.Yes);
             var cancel = MakeButton(T.ConfirmCancel, primary: true);
             cancel.Click += (_, _) => Choose(Actions.Cancel);
@@ -39,6 +50,30 @@ namespace Fabx.Ui
             AcceptButton = cancel;
             CancelButton = cancel;
             ActiveControl = cancel;
+            _tick.Tick += (_, _) => RefreshYes(DateTime.UtcNow);
+        }
+
+        internal void RefreshYes(DateTime nowUtc) => _yes.Enabled = Gate.IsEnabled(nowUtc);
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            Gate.Activated(DateTime.UtcNow);
+            RefreshYes(DateTime.UtcNow);
+            _tick.Start();
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            Gate.Deactivated();
+            _yes.Enabled = false;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _tick.Dispose();
+            base.Dispose(disposing);
         }
 
         private void AddField(Control parent, string caption, string value)

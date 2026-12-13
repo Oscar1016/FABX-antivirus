@@ -29,6 +29,16 @@ namespace Fabx.Core.Engine
     public sealed record EngineOptions(string FileSessionName, string ProcessSessionName, IReadOnlyList<UserProfile> Profiles, string? ConfigError = null,
         int? OnlyDescendantsOf = null);
 
+    /// <summary>What became of "Permitir internet".</summary>
+    public enum AllowOutcome
+    {
+        Done,
+        /// <summary>No such notice, the approval was refused, or a rule could not be removed.</summary>
+        Failed,
+        /// <summary>The notice is no longer the path the user was shown: nothing was approved.</summary>
+        Changed,
+    }
+
     /// <summary>What became of a decision on a group of frozen programs.</summary>
     public enum GroupOutcome
     {
@@ -1023,7 +1033,13 @@ namespace Fabx.Core.Engine
         /// False when there is no such notice, the approval was refused, or a rule could not be removed (the notice stays, so the
         /// user can try again).
         /// </summary>
-        public bool AllowNetwork(string noticeId, bool wholeFolder)
+        public bool AllowNetwork(string noticeId, bool wholeFolder) => AllowNetwork(noticeId, wholeFolder, null) == AllowOutcome.Done;
+
+        /// <summary>
+        /// Same, but when <paramref name="expectedImagePath"/> is given (what the confirmation showed) and the notice's path is not
+        /// that one any more (case-insensitive), nothing is approved: <see cref="AllowOutcome.Changed"/>.
+        /// </summary>
+        public AllowOutcome AllowNetwork(string noticeId, bool wholeFolder, string? expectedImagePath)
         {
             string imagePath;
             List<string> paths;
@@ -1031,7 +1047,8 @@ namespace Fabx.Core.Engine
             string? folder = null;
             lock (_gate)
             {
-                if (FindNotice(noticeId) is not { } notice) return false;
+                if (FindNotice(noticeId) is not { } notice) return AllowOutcome.Failed;
+                if (expectedImagePath != null && !SamePath(notice.ImagePath, expectedImagePath)) return AllowOutcome.Changed;
                 // Everything needed is copied here: the notice may change once the lock is released.
                 imagePath = notice.ImagePath;
                 paths = PathsOf(notice);
@@ -1039,13 +1056,13 @@ namespace Fabx.Core.Engine
                 if (wholeFolder)
                 {
                     folder = FolderOf(imagePath);
-                    if (folder.Length == 0 || !PathRules.IsFolderApprovable(folder, _options.Profiles)) return false;
+                    if (folder.Length == 0 || !PathRules.IsFolderApprovable(folder, _options.Profiles)) return AllowOutcome.Failed;
                     if (!_state.Approvals.Any(a => a.Kind == ApprovalKind.Network && SamePath(a.Folder, folder)))
                         _state.Approvals.Add(new Approval { Id = Approvals.NewId(), Kind = ApprovalKind.Network, Folder = folder, CreatedUtc = DateTime.UtcNow });
                 }
                 else
                 {
-                    if (!Approvals.CanApprove(identity)) return false;
+                    if (!Approvals.CanApprove(identity)) return AllowOutcome.Failed;
                     if (!Approvals.IsApproved(_state, ApprovalKind.Network, identity, null))
                         _state.Approvals.Add(Approvals.For(ApprovalKind.Network, identity, null));
                 }
@@ -1099,7 +1116,7 @@ namespace Fabx.Core.Engine
             SafeAlert(new EngineAlert(Verdict.LogOnly,
                 $"el usuario dio internet a {Path.GetFileName(imagePath)}" + (folder is null ? "" : $" y a todo lo que hay en {folder}") + (done ? "" : "; no se pudo quitar alguna regla del firewall"),
                 identity, null, DateTime.UtcNow));
-            return done;
+            return done ? AllowOutcome.Done : AllowOutcome.Failed;
         }
 
         /// <summary>
@@ -1375,7 +1392,7 @@ namespace Fabx.Core.Engine
                     var view = new NetworkNoticeView
                     {
                         Id = n.Id, ImagePath = n.ImagePath, Signer = n.Signer, Enforced = n.Enforced, Reason = n.Reason, TimeUtc = n.TimeUtc, SessionId = n.SessionId,
-                        Dismissed = n.Dismissed, ProgramApprovable = Approvals.CanApprove(IdentityOf(n)),
+                        Dismissed = n.Dismissed, ProgramApprovable = Approvals.CanApprove(IdentityOf(n)), SignatureState = n.SignatureState, Sha256 = n.Sha256,
                     };
                     status.WithoutInternet.Add(view);
                     folders.Add((view, n.ImagePath));

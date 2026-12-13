@@ -1,5 +1,7 @@
 using System;
+using System.Globalization;
 using System.IO;
+using System.Text;
 using Fabx.Core.Engine;
 
 namespace Fabx.Ui
@@ -7,27 +9,59 @@ namespace Fabx.Ui
     /// <summary>Small formatting rules shared by the views: unknown values are a dash, never blank or a crash.</summary>
     internal static class Fmt
     {
-        public static string OrDash(string? s) => string.IsNullOrWhiteSpace(s) ? Texts.Dash : s!;
+        /// <summary>
+        /// Text from the service made safe to show: every character that hides or reorders text (Unicode categories Cc, Cf, Zl, Zp:
+        /// bidi overrides, zero-width marks, newlines...) becomes a visible <c>[U+XXXX]</c>, so a name cannot pose as another.
+        /// </summary>
+        public static string Visible(string? s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            StringBuilder? sb = null;
+            for (var i = 0; i < s!.Length; i++)
+            {
+                var category = char.GetUnicodeCategory(s, i);
+                var length = char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]) ? 2 : 1;
+                if (category == UnicodeCategory.Control || category == UnicodeCategory.Format
+                    || category == UnicodeCategory.LineSeparator || category == UnicodeCategory.ParagraphSeparator)
+                {
+                    sb ??= new StringBuilder(s.Length + 8).Append(s, 0, i);
+                    sb.Append("[U+").Append(char.ConvertToUtf32(s, i).ToString("X4", CultureInfo.InvariantCulture)).Append(']');
+                }
+                else sb?.Append(s, i, length);
+                i += length - 1;
+            }
+            return sb?.ToString() ?? s;
+        }
+
+        public static string OrDash(string? s) => string.IsNullOrWhiteSpace(s) ? Texts.Dash : Visible(s);
 
         public static string FileName(string? path)
         {
             if (string.IsNullOrWhiteSpace(path)) return Texts.Dash;
-            try { var name = Path.GetFileName(path); return string.IsNullOrEmpty(name) ? path! : name; }
-            catch (ArgumentException) { return path!; }
+            try { var name = Path.GetFileName(path); return Visible(string.IsNullOrEmpty(name) ? path : name); }
+            catch (ArgumentException) { return Visible(path); }
         }
 
         public static string Folder(string? path)
         {
             if (string.IsNullOrWhiteSpace(path)) return Texts.Dash;
-            try { return Path.GetDirectoryName(path) is { Length: > 0 } dir ? dir : path!; }
-            catch (ArgumentException) { return path!; }
+            try { return Visible(Path.GetDirectoryName(path) is { Length: > 0 } dir ? dir : path); }
+            catch (ArgumentException) { return Visible(path); }
         }
 
-        /// <summary>The signer, "sin firmar" when the program is known but has none, a dash when nothing is known.</summary>
-        public static string Signer(string? signer, string? imagePath, Texts t) =>
-            !string.IsNullOrWhiteSpace(signer) ? signer! : string.IsNullOrWhiteSpace(imagePath) ? Texts.Dash : t.NotSigned;
+        /// <summary>
+        /// The signer, only when the signature is valid. A signature that does not check ("Invalid") keeps the name it claims, which
+        /// anyone can forge, so it is never shown as the signer. A dash when nothing is known about the program.
+        /// </summary>
+        public static string Signer(string? signer, string? signatureState, string? imagePath, Texts t)
+        {
+            if (string.IsNullOrWhiteSpace(signatureState) && string.IsNullOrWhiteSpace(signer) && string.IsNullOrWhiteSpace(imagePath)) return Texts.Dash;
+            if (signatureState == "Valid" && !string.IsNullOrWhiteSpace(signer)) return Visible(signer);
+            if (signatureState == "Invalid") return t.InvalidSignature;
+            return string.IsNullOrWhiteSpace(imagePath) ? Texts.Dash : t.NotSigned;
+        }
 
-        public static string Signer(MemberView m, Texts t) => Signer(m.Signer, m.ImagePath, t);
+        public static string Signer(MemberView m, Texts t) => Signer(m.Signer, m.SignatureState, m.ImagePath, t);
 
         public static string LocalTime(DateTime utc) => utc.ToLocalTime().ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
 

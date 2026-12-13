@@ -80,8 +80,22 @@ namespace Fabx.Service.Tests
         }
 
         private static PipeResponse Ask(Fixture f, PeerInfo peer, PeerLevel level, string op, string? id = null, bool whole = false, int count = 0, long after = -1,
-            System.Threading.CancellationToken stop = default) =>
-            PipeHandler.Handle(f.Engine, f.History, new PipeRequest { Op = op, Id = id, WholeFolder = whole, Count = count, AfterVersion = after }, peer, level, stop);
+            System.Threading.CancellationToken stop = default, string? expectedPath = null) =>
+            PipeHandler.Handle(f.Engine, f.History, new PipeRequest { Op = op, Id = id, WholeFolder = whole, Count = count, AfterVersion = after, ExpectedPath = expectedPath }, peer, level, stop);
+
+        [Fact]
+        public void AllowNetwork_answers_ha_cambiado_when_the_path_is_not_the_one_shown()
+        {
+            using var f = NewFixture();
+            var wrong = Ask(f, Approver, PeerLevel.Elevated, Ops.AllowNetwork, "n-other", expectedPath: @"C:\Users\x\AppData\Local\Temp\evil.exe");
+            Assert.False(wrong.Ok);
+            Assert.Equal("ha cambiado", wrong.Error);
+            Assert.DoesNotContain(f.Actions.Calls, c => c.StartsWith("unblock "));
+            Assert.Equal(1, Ask(f, Approver, PeerLevel.Elevated, Ops.Status).Status!.WithoutInternet.Count(n => n.Id == "n-other"));
+
+            var right = Ask(f, Approver, PeerLevel.Elevated, Ops.AllowNetwork, "n-other", expectedPath: @"C:\Users\x\AppData\Local\Temp\n-other.exe");
+            Assert.True(right.Ok, right.Error);
+        }
 
         [Fact]
         public void Each_op_calls_the_engine()

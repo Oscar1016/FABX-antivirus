@@ -1315,6 +1315,42 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void AllowNetwork_refuses_when_the_notice_is_no_longer_the_path_the_user_saw()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            Started(engine, 987_410, path, ShaA);
+
+            Assert.Equal(AllowOutcome.Changed, engine.AllowNetwork(ShaA, false, @"C:\Users\ana\Downloads\other.exe"));
+            Assert.Equal(AllowOutcome.Changed, engine.AllowNetwork(ShaA, true, @"C:\Users\ana\AppData\Local\Foo\x.exe"));
+            Assert.Empty(engine.CurrentState.Approvals);
+            Assert.Empty(fake.Unblocked);
+            Assert.Single(engine.CurrentState.NetworkNotices);
+
+            Assert.Equal(AllowOutcome.Done, engine.AllowNetwork(ShaA, false, path.ToUpperInvariant()));   // same path, other case
+            Assert.Single(engine.CurrentState.Approvals);
+        }
+
+        [Fact]
+        public void AllowNetwork_without_an_expected_path_and_for_a_missing_notice_keep_their_outcomes()
+        {
+            var (engine, _) = NewEngine();
+            Started(engine, 987_411, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            Assert.Equal(AllowOutcome.Failed, engine.AllowNetwork("no-such-notice", false, @"C:\a.exe"));
+            Assert.Equal(AllowOutcome.Done, engine.AllowNetwork(ShaA, false, null));
+        }
+
+        [Fact]
+        public void Status_notices_carry_the_hash_and_the_signature_state()
+        {
+            var (engine, _) = NewEngine();
+            Started(engine, 987_412, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            var notice = Assert.Single(engine.Status(null).WithoutInternet);
+            Assert.Equal(ShaA, notice.Sha256);
+            Assert.False(string.IsNullOrEmpty(notice.SignatureState));
+        }
+
+        [Fact]
         public void AllowNetwork_keeps_the_notice_when_the_rule_cannot_be_removed()
         {
             var (engine, fake) = NewEngine();

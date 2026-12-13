@@ -29,8 +29,11 @@ namespace Fabx.Ui
         public static bool NeedsHistoryRefresh(EngineStatus? shown, EngineStatus incoming) =>
             shown == null || shown.EngineId != incoming.EngineId || incoming.Version != shown.Version;
 
-        /// <summary>Whether an id can travel as one argv token: not empty, no quote, no backslash, no control character. The tray and the helper share it.</summary>
-        public static bool IsSafeId(string id) => id.Length > 0 && !id.Any(c => c == '"' || c == '\\' || char.IsControl(c));
+        /// <summary>
+        /// Whether an id can travel as one quoted argv token: not empty, no quote, no control character and no trailing backslash (it
+        /// would escape the closing quote). Inner backslashes are fine: path-keyed notice ids have them. The tray and the helper share it.
+        /// </summary>
+        public static bool IsSafeId(string id) => id.Length > 0 && id[id.Length - 1] != '\\' && !id.Any(c => c == '"' || char.IsControl(c));
 
         /// <summary>
         /// The arguments for <c>FABX.Approve.exe</c>: the verb, the id as one quoted token and optionally <c>--folder</c>. Null when the

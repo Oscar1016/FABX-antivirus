@@ -74,7 +74,10 @@ namespace Fabx.Ui
         public EngineAlert Alert { get; }
         public int More { get; }
 
-        public string Text(Texts t) => More > 0 ? Alert.Reason + "\n" + t.MoreAlerts(More) : Alert.Reason;
+        public string Text(Texts t) => More > 0 ? Fmt.Visible(Alert.Reason) + "\n" + t.MoreAlerts(More) : Fmt.Visible(Alert.Reason);
+
+        /// <summary>The file name of the program that did it (safe to show); empty when the alert has none.</summary>
+        public string ProgramName => string.IsNullOrWhiteSpace(Alert.ImagePath) ? "" : Fmt.FileName(Alert.ImagePath);
     }
 
     /// <summary>At most one alert toast every 10 seconds; what arrives meanwhile is counted. Not thread-safe: use it from the UI thread.</summary>

@@ -48,7 +48,7 @@ namespace Fabx.Ui
                     allowText = t.ItsMineDeveloperTool;
                     break;
                 default:
-                    if (!string.IsNullOrWhiteSpace(g.ResourceLabel)) lines.Add(t.TriedToOpen(g.ResourceLabel!));
+                    if (!string.IsNullOrWhiteSpace(g.ResourceLabel)) lines.Add(t.TriedToOpen(Fmt.Visible(g.ResourceLabel)));
                     blockText = closeOrQuarantine;
                     allowText = t.ItsMine;
                     break;
@@ -76,7 +76,7 @@ namespace Fabx.Ui
                 sb.Append("    ").Append(t.LabelPath).Append(": ").Append(Fmt.OrDash(m.ImagePath)).Append("\r\n");
                 sb.Append("    ").Append(t.LabelSigner).Append(": ").Append(Fmt.Signer(m, t)).Append("\r\n");
                 sb.Append("    ").Append(t.LabelHash).Append(": ").Append(Fmt.OrDash(m.Sha256)).Append("\r\n");
-                if (!string.IsNullOrWhiteSpace(m.Reason)) sb.Append("    ").Append(t.ReasonLabel).Append(": ").Append(m.Reason).Append("\r\n");
+                if (!string.IsNullOrWhiteSpace(m.Reason)) sb.Append("    ").Append(t.ReasonLabel).Append(": ").Append(Fmt.Visible(m.Reason)).Append("\r\n");
             }
             return sb.ToString();
         }

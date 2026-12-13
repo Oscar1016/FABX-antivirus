@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using Fabx.Core.Engine;
 using Fabx.Core.Ipc;
@@ -56,6 +57,7 @@ namespace Fabx.Ui
             catch (Exception e) when (IsTransportError(e)) { return Fail(e.Message); }
 
             ConfirmView view;
+            string? shownPath = null;
             if (verb == Ops.ReleaseGroup)
             {
                 var group = status.Frozen.FirstOrDefault(g => g.Group == id);
@@ -69,16 +71,22 @@ namespace Fabx.Ui
                 if (folder && !notice.FolderApprovable) { _notify(_t.ApproveFolderNotApprovable); return Failed; }
                 if (!folder && !notice.ProgramApprovable) { _notify(_t.ApproveNotApprovable); return Failed; }
                 view = ConfirmView.ForNetwork(notice, folder, _t);
+                shownPath = notice.ImagePath;   // what the window shows; the service refuses if the notice is another path by then
             }
 
             if (!_askUser(view)) return Cancelled;
 
-            try
+            PipeResponse decision;
+            try { decision = _send(new PipeRequest { Op = verb, Id = id, WholeFolder = folder, ExpectedPath = shownPath }); }
+            catch (Exception e) when (IsTransportError(e))
             {
-                var answer = _send(new PipeRequest { Op = verb, Id = id, WholeFolder = folder });
-                return answer.Ok ? Done : Fail(answer.Error ?? "?");
+                // The request may have been written and carried out; only the answer is missing.
+                _notify(_t.ApproveMaybeDone(e.Message));
+                return Failed;
             }
-            catch (Exception e) when (IsTransportError(e)) { return Fail(e.Message); }
+            if (decision.Ok) return Done;
+            if (decision.Error == Ops.ChangedError) { _notify(_t.ApproveChanged); return Failed; }
+            return Fail(decision.Error ?? "?");
         }
 
         private int BadArguments() { _notify(_t.ApproveBadArguments); return Failed; }
@@ -86,6 +94,6 @@ namespace Fabx.Ui
         private int Fail(string reason) { _notify(_t.ApproveFailed(reason)); return Failed; }
 
         private static bool IsTransportError(Exception e) =>
-            e is TimeoutException || e is System.IO.IOException || e is UntrustedServerException || e is UnauthorizedAccessException || e is InvalidOperationException;
+            e is TimeoutException || e is IOException || e is InvalidDataException || e is UntrustedServerException || e is UnauthorizedAccessException || e is InvalidOperationException;
     }
 }

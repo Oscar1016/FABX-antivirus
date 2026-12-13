@@ -140,7 +140,6 @@ namespace Fabx.Ui.Tests
         [InlineData("release", "g1", "--folder")]
         [InlineData("release", "")]
         [InlineData("release", "g\"1")]
-        [InlineData("release", "g\\1")]
         [InlineData("release", "g\n1")]
         [InlineData("allow-network")]
         [InlineData("allow-network", "n1", "--all")]
@@ -244,7 +243,52 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
-        public void A_transport_error_after_the_yes_gives_exit_2()
+        public void The_request_carries_the_path_that_was_shown()
+        {
+            var h = new Harness { Answer = true };
+            var path = @"C:\Users\ana\Downloads\" + "\u202Eexe.emorhc";
+            h.Status.WithoutInternet.Add(new NetworkNoticeView { Id = "n1", ImagePath = path, ProgramApprovable = true, FolderApprovable = true });
+
+            Assert.Equal(0, h.Run("allow-network", "n1"));
+            Assert.Equal(path, Assert.Single(h.Decisions).ExpectedPath);          // the real path, not the marked one
+            Assert.Equal(@"C:\Users\ana\Downloads\[U+202E]exe.emorhc", h.Asked.Single().ImagePath);
+
+            h.Sent.Clear();
+            Assert.Equal(0, h.Run("allow-network", "n1", "--folder"));
+            Assert.Equal(path, Assert.Single(h.Decisions).ExpectedPath);
+        }
+
+        [Fact]
+        public void A_release_request_has_no_expected_path()
+        {
+            var h = new Harness { Answer = true };
+            h.Status.Frozen.Add(Group());
+            h.Run("release", "g1");
+            Assert.Null(Assert.Single(h.Decisions).ExpectedPath);
+        }
+
+        [Fact]
+        public void The_item_having_changed_gives_exit_2_and_the_changed_message()
+        {
+            var h = new Harness { Answer = true, OpAnswer = PipeResponse.Fail(Ops.ChangedError) };
+            h.Status.WithoutInternet.Add(Notice());
+            Assert.Equal(2, h.Run("allow-network", "n1"));
+            Assert.Equal(Es.ApproveChanged, Assert.Single(h.Messages));
+        }
+
+        [Fact]
+        public void Path_keyed_ids_with_inner_backslashes_are_found_and_sent()
+        {
+            var id = @"C:\USERS\ANA\APPDATA\LOCAL\FOO\TOOL.EXE";
+            var h = new Harness { Answer = true };
+            h.Status.WithoutInternet.Add(new NetworkNoticeView { Id = id, ImagePath = @"C:\Users\ana\AppData\Local\Foo\Tool.exe", ProgramApprovable = true });
+            Assert.Equal(0, h.Run("allow-network", id));
+            Assert.Equal(id, Assert.Single(h.Decisions).Id);
+            Assert.Equal(2, h.Run("allow-network", id + "\\"));   // a trailing backslash would escape the closing quote
+        }
+
+        [Fact]
+        public void A_transport_error_after_the_yes_says_it_may_have_been_done()
         {
             var h = new Harness { Answer = true };
             h.Status.Frozen.Add(Group());
@@ -254,13 +298,23 @@ namespace Fabx.Ui.Tests
                 r => ++calls == 1 ? new PipeResponse { Ok = true, Status = h.Status } : throw new TimeoutException("sin respuesta"),
                 _ => true, messages.Add, Es);
             Assert.Equal(2, flow.Run(new[] { "release", "g1" }));
-            Assert.Equal(Es.ApproveFailed("sin respuesta"), Assert.Single(messages));
+            Assert.Equal(Es.ApproveMaybeDone("sin respuesta"), Assert.Single(messages));
+            Assert.NotEqual(Es.ApproveFailed("sin respuesta"), messages[0]);
+        }
+
+        [Fact]
+        public void Framing_errors_are_transport_errors_too()
+        {
+            var h = new Harness { Answer = true, Throw = new InvalidDataException("mensaje enorme") };
+            h.Status.Frozen.Add(Group());
+            Assert.Equal(2, h.Run("release", "g1"));
+            Assert.Equal(Es.ApproveFailed("mensaje enorme"), Assert.Single(h.Messages));
         }
 
         [Fact]
         public void ApproveArguments_and_the_helper_accept_the_same_ids()
         {
-            foreach (var id in new[] { "g1", "n 1", "a-b_c", "", "a\"b", "a\\b", "a\nb" })
+            foreach (var id in new[] { "g1", "n 1", "a-b_c", "", "a\"b", "a\\b", "a\\", "a\nb" })
                 Assert.Equal(TrayLogic.ApproveArguments("release", id, false) != null, TrayLogic.IsSafeId(id));
         }
     }

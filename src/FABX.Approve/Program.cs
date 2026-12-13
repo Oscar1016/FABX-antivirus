@@ -19,6 +19,8 @@ namespace Fabx.Approve
         [STAThread]
         private static int Main(string[] args)
         {
+            // Before any control exists: an exception must reach the catch below, never WinForms' own unthemed dialog.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var texts = Texts.Current;
@@ -29,6 +31,14 @@ namespace Fabx.Approve
                 {
                     Show(texts.ApproveNotElevated, texts, theme);
                     return ConfirmFlow.Failed;
+                }
+
+                // One confirmation at a time: a second one (or one stacked over the first) is not shown.
+                using var single = SingleInstance.Acquire();
+                if (!single.Acquired)
+                {
+                    Show(texts.ApproveAlreadyOpen, texts, theme);
+                    return ConfirmFlow.Cancelled;
                 }
 
                 var folder = Path.GetDirectoryName(Path.GetFullPath(Application.ExecutablePath)) ?? AppDomain.CurrentDomain.BaseDirectory;
@@ -43,6 +53,9 @@ namespace Fabx.Approve
             catch (Exception e)
             {
                 Trace.WriteLine("FABX approve: " + e);
+                // Fails closed: nothing is sent, and the user is told in the helper's own window.
+                try { Show(texts.ApproveFailed(e.Message), texts, theme); }
+                catch (Exception shown) { Trace.WriteLine("FABX approve: " + shown); }
                 return ConfirmFlow.Failed;
             }
         }

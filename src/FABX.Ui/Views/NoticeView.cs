@@ -22,11 +22,11 @@ namespace Fabx.Ui
             {
                 // The firewall does not apply the rule: nothing is blocked, so there is nothing to allow or keep.
                 text = t.NetworkNotEnforced(name);
-                if (!string.IsNullOrWhiteSpace(n.Reason)) text += " " + n.Reason;
+                if (!string.IsNullOrWhiteSpace(n.Reason)) text += " " + Fmt.Visible(n.Reason);
             }
             actions.Add(new ViewAction(Ui.Actions.Close, t.CloseProgram, NeedsUac: false));
-            var details = Fmt.OrDash(n.ImagePath) + "\r\n" + t.LabelSigner + ": " + Fmt.Signer(n.Signer, n.ImagePath, t)
-                + (string.IsNullOrWhiteSpace(n.Reason) ? "" : "\r\n" + t.ReasonLabel + ": " + n.Reason);
+            var details = Fmt.OrDash(n.ImagePath) + "\r\n" + t.LabelSigner + ": " + Fmt.Signer(n.Signer, n.SignatureState, n.ImagePath, t)
+                + (string.IsNullOrWhiteSpace(n.Reason) ? "" : "\r\n" + t.ReasonLabel + ": " + Fmt.Visible(n.Reason));
             return new NoticeView(n.Id, name, text, details, actions);
         }
     }

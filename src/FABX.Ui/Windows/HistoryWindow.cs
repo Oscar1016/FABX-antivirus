@@ -200,7 +200,7 @@ namespace Fabx.Ui
             _noticeData = withoutInternet.ToList();
             Fill(_history, Enumerable.Reverse(_entries).Select(HistoryRows.EntryForList).Select(r => (r.Cells, r.ToolTip)));
             Fill(_approvals, _approvalData.Select(a => (HistoryRows.Approval(a, T), (string?)null)));
-            Fill(_notices, _noticeData.Select(n => (HistoryRows.Notice(n, T), string.IsNullOrWhiteSpace(n.ImagePath) ? null : n.ImagePath)));
+            Fill(_notices, _noticeData.Select(n => (HistoryRows.Notice(n, T), string.IsNullOrWhiteSpace(n.ImagePath) ? null : Fmt.Visible(n.ImagePath))));
             SelectApprovalIndex(-1);
             SelectNoticeIndex(-1);
             var a = keepApproval == null ? -1 : _approvalData.FindIndex(x => x.Id == keepApproval);

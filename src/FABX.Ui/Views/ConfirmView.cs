@@ -30,8 +30,8 @@ namespace Fabx.Ui
             wholeFolder ? t.ConfirmFolderTitle : t.ConfirmNetworkTitle,
             Fmt.FileName(n.ImagePath),
             Fmt.OrDash(n.ImagePath),
-            Fmt.Signer(n.Signer, n.ImagePath, t),
-            Texts.Dash,
+            Fmt.Signer(n.Signer, n.SignatureState, n.ImagePath, t),
+            Fmt.OrDash(n.Sha256),
             wholeFolder ? t.ConsequenceFolder(Fmt.Folder(n.ImagePath)) : t.ConsequenceNetwork,
             wholeFolder ? t.YesAllowFolder : t.YesAllowInternet);
     }

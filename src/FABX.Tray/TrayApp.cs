@@ -199,7 +199,7 @@ namespace Fabx.Tray
         {
             var batch = _batcher.Poll(DateTime.UtcNow);
             if (batch == null) return;
-            var program = string.IsNullOrWhiteSpace(batch.Alert.ImagePath) ? "" : Path.GetFileName(batch.Alert.ImagePath);
+            var program = batch.ProgramName;
             ShowInfo(program.Length > 0 ? program : ThemedForm.Caption, batch.Text(_t));
         }
 

@@ -23,7 +23,7 @@ namespace Fabx.Ui
         {
             var cells = Entry(e);
             cells[2] = Fmt.FileName(e.ImagePath);
-            return new ListRow(cells, string.IsNullOrWhiteSpace(e.ImagePath) ? null : e.ImagePath);
+            return new ListRow(cells, string.IsNullOrWhiteSpace(e.ImagePath) ? null : Fmt.Visible(e.ImagePath));
         }
 
         /// <summary>Type, detail, date.</summary>
@@ -31,11 +31,11 @@ namespace Fabx.Ui
         {
             var kind = a.Kind switch { ApprovalKind.Network => t.ApprovalNetwork, ApprovalKind.AdminRun => t.ApprovalAdminRun, _ => t.ApprovalResource };
             string detail;
-            if (!string.IsNullOrWhiteSpace(a.Folder)) detail = t.FolderTag + " " + a.Folder;
-            else if (!string.IsNullOrWhiteSpace(a.ExeName)) detail = string.IsNullOrWhiteSpace(a.Signer) ? a.ExeName! : a.ExeName + " (" + a.Signer + ")";
-            else if (!string.IsNullOrWhiteSpace(a.Sha256)) detail = t.LabelHash + " " + a.Sha256;
+            if (!string.IsNullOrWhiteSpace(a.Folder)) detail = t.FolderTag + " " + Fmt.Visible(a.Folder);
+            else if (!string.IsNullOrWhiteSpace(a.ExeName)) detail = string.IsNullOrWhiteSpace(a.Signer) ? Fmt.Visible(a.ExeName) : Fmt.Visible(a.ExeName) + " (" + Fmt.Visible(a.Signer) + ")";
+            else if (!string.IsNullOrWhiteSpace(a.Sha256)) detail = t.LabelHash + " " + Fmt.Visible(a.Sha256);
             else detail = Texts.Dash;
-            if (!string.IsNullOrWhiteSpace(a.Resource)) detail += " → " + a.Resource;
+            if (!string.IsNullOrWhiteSpace(a.Resource)) detail += " → " + Fmt.Visible(a.Resource);
             return new[] { kind, detail, Fmt.IsSet(a.CreatedUtc) ? Fmt.LocalDateTime(a.CreatedUtc) : Texts.Dash };
         }
 

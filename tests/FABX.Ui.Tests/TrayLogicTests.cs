@@ -50,13 +50,21 @@ namespace Fabx.Ui.Tests
         [Theory]
         [InlineData("")]
         [InlineData("a\"b")]
-        [InlineData("a\\b")]
         [InlineData("a\\")]
+        [InlineData(@"C:\x\")]
         [InlineData("a\nb")]
         [InlineData("a\0b")]
         public void Approve_arguments_refuse_ids_that_are_not_one_safe_token(string id)
         {
             Assert.Null(TrayLogic.ApproveArguments("release", id, false));
+        }
+
+        [Fact]
+        public void Approve_arguments_accept_path_keyed_ids_with_inner_backslashes()
+        {
+            Assert.Equal(@"allow-network ""C:\USERS\ANA\TOOL.EXE""", TrayLogic.ApproveArguments("allow-network", @"C:\USERS\ANA\TOOL.EXE", false));
+            Assert.True(TrayLogic.IsSafeId(@"C:\a\b"));
+            Assert.False(TrayLogic.IsSafeId(@"C:\a\b\"));
         }
 
         [Fact]

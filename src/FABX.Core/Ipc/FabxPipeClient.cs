@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.ExceptionServices;
 using System.Security.Principal;
 using System.Text;
 
@@ -33,6 +34,9 @@ namespace Fabx.Core.Ipc
             _extraTrustedOwner = extraTrustedOwner;
         }
 
+        /// <summary>For tests: runs after the checks of the server and before the request is written (a slow client, a server that closes first).</summary>
+        internal Action<NamedPipeClientStream>? BeforeWrite { get; set; }
+
         /// <summary>The usual wait for this request: 35 s for a long poll, 10 s for the rest.</summary>
         public PipeResponse Send(PipeRequest request) =>
             Send(request, request.Op == Ops.Status && request.AfterVersion >= 0 ? LongPollTimeout : DefaultTimeout);
@@ -56,11 +60,26 @@ namespace Fabx.Core.Ipc
             if (owner == null || !(owner == "S-1-5-18" || owner == "S-1-5-32-544" || (_extraTrustedOwner != null && owner == _extraTrustedOwner)))
                 throw new UntrustedServerException("el canal de FABX es de otro usuario: " + (owner ?? "desconocido"));
 
-            var left = deadline - DateTime.UtcNow;
-            PipeFraming.Write(pipe, Messages.Serialize(request), left > TimeSpan.Zero ? left : TimeSpan.FromMilliseconds(1));
-            left = deadline - DateTime.UtcNow;
-            var bytes = PipeFraming.Read(pipe, left > TimeSpan.Zero ? left : TimeSpan.FromMilliseconds(1));
+            BeforeWrite?.Invoke(pipe);
+            // The server may answer and close before reading anything (a client it refuses, or one over its connection limit): then the
+            // write fails, but the answer is already in the pipe. It is read anyway; the write's error counts only if there is none.
+            IOException? writeError = null;
+            try { PipeFraming.Write(pipe, Messages.Serialize(request), Left(deadline)); }
+            catch (IOException e) { writeError = e; }
+            byte[] bytes;
+            try { bytes = PipeFraming.Read(pipe, Left(deadline)); }
+            catch (Exception) when (writeError != null)
+            {
+                ExceptionDispatchInfo.Capture(writeError).Throw();
+                throw;
+            }
             return Messages.ParseResponse(bytes) ?? throw new IOException("respuesta no válida");
+        }
+
+        private static TimeSpan Left(DateTime deadline)
+        {
+            var left = deadline - DateTime.UtcNow;
+            return left > TimeSpan.Zero ? left : TimeSpan.FromMilliseconds(1);
         }
     }
 }

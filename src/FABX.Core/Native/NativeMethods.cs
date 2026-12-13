@@ -466,7 +466,10 @@ namespace Fabx.Core.Native
 
         // ---- Named pipe (the channel between the service and the tray) --------------------
 
+        public const int ERROR_BROKEN_PIPE = 109;
         public const int ERROR_PIPE_BUSY = 231;
+        public const int ERROR_NO_DATA = 232;
+        public const int ERROR_PIPE_NOT_CONNECTED = 233;
         public const uint PIPE_ACCESS_DUPLEX = 0x00000003;
         public const uint FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000;
         public const uint PIPE_TYPE_BYTE = 0x0;
@@ -495,6 +498,11 @@ namespace Fabx.Core.Native
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetNamedPipeServerProcessId(SafeHandle pipe, out uint serverProcessId);
+
+        /// <summary>Bytes waiting to be read; fails (broken pipe) once the other end is closed and nothing is left to read.</summary>
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool PeekNamedPipe(SafeHandle pipe, IntPtr buffer, uint bufferSize, IntPtr bytesRead,
+            out uint totalBytesAvailable, IntPtr bytesLeftThisMessage);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct SID_AND_ATTRIBUTES

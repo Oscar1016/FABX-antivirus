@@ -94,11 +94,55 @@ namespace Fabx.Core.Tests
             var server = StartServer(name, (_, _, _) => { called = true; return Ok(); }, _ => PeerLevel.Refused);
             try
             {
-                var r = TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = -1 }, TimeSpan.FromSeconds(10));
+                // The server answers a refused client before reading anything, and closes. So that the test takes the same path every
+                // time, the client writes only once the answer is there and the server's end is surely closed (Dispose closes every
+                // instance): its write fails, and it still has to read the error.
+                var client = TestClient(name);
+                client.BeforeWrite = pipe =>
+                {
+                    Assert.True(WaitFor(() => BytesWaiting(pipe) > 0, 5000));
+                    server.Dispose();
+                };
+                var r = client.Send(new PipeRequest { Op = Ops.Status, AfterVersion = -1 }, TimeSpan.FromSeconds(10));
                 Assert.False(r.Ok);
                 Assert.Equal("cliente no reconocido", r.Error);
                 Assert.Null(r.Status);
                 Assert.False(called);
+            }
+            finally { server.Dispose(); }
+        }
+
+        [Fact]
+        public void A_client_that_is_slow_to_write_still_gets_the_refusal_sent_before_the_server_closed()
+        {
+            var name = NewName();
+            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Refused);
+            try
+            {
+                var client = TestClient(name);
+                client.BeforeWrite = _ => Thread.Sleep(20);   // a cold start or a busy machine between connecting and writing
+                for (var i = 0; i < 20; i++)
+                {
+                    var r = client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10));
+                    Assert.False(r.Ok);
+                    Assert.Equal("cliente no reconocido", r.Error);
+                }
+            }
+            finally { server.Dispose(); }
+        }
+
+        [Fact]
+        public void When_the_server_closes_without_answering_the_client_fails_with_the_error_of_its_write()
+        {
+            var name = NewName();
+            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray);
+            try
+            {
+                var client = TestClient(name);
+                client.BeforeWrite = _ => server.Dispose();   // every instance closed, nothing written to this client
+                var ex = Record.Exception(() => client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)));
+                Assert.NotNull(ex);
+                Assert.Equal(typeof(IOException), ex!.GetType());   // the write's error, not the end of stream the read then meets
             }
             finally { server.Dispose(); }
         }
@@ -343,6 +387,7 @@ namespace Fabx.Core.Tests
                 Interlocked.Decrement(ref inside);
                 return Ok();
             }, _ => PeerLevel.Tray);
+            server.MaxConnectionsPerClient = 100;   // every test client is this process
             try
             {
                 var results = new PipeResponse?[20];
@@ -474,6 +519,22 @@ namespace Fabx.Core.Tests
                 gate.Set();
                 foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)));
                 lock (pollErrors) Assert.Empty(pollErrors);
+
+                // Once those polls have ended the client's count is back to zero: two new polls are both long polls again.
+                gate.Reset();
+                lock (versions) versions.Clear();
+                threads.Clear();
+                for (var i = 0; i < 2; i++)
+                {
+                    var t = new Thread(() => { try { TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)); } catch (Exception e) { lock (pollErrors) pollErrors.Add(e); } });
+                    threads.Add(t);
+                    t.Start();
+                }
+                Assert.True(WaitFor(() => Volatile.Read(ref waiting) == 4, 10000));
+                lock (versions) Assert.Equal(new long[] { 5, 5 }, versions);
+                gate.Set();
+                foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)));
+                lock (pollErrors) Assert.Empty(pollErrors);
             }
             finally { gate.Set(); server.Dispose(); }
         }
@@ -485,6 +546,7 @@ namespace Fabx.Core.Tests
             var gate = new ManualResetEventSlim(false);
             var inside = 0;
             var server = StartServer(name, (_, _, _) => { Interlocked.Increment(ref inside); gate.Wait(TimeSpan.FromSeconds(20)); return Ok(); }, _ => PeerLevel.Tray);
+            server.MaxConnectionsPerClient = 100;   // every test client is this process
             var stop = false;
             var stolen = 0;
             try
@@ -527,28 +589,104 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
-        public void Clients_that_send_a_request_and_never_read_the_reply_do_not_keep_instances()
+        public void A_client_holds_at_most_four_connections_and_the_next_get_a_short_refusal_at_once()
         {
             var name = NewName();
             var reports = new List<string>();
-            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, reports);
+            var gate = new ManualResetEventSlim(false);
+            var handled = 0;
+            var big = new List<HistoryEntry>();
+            for (var i = 0; i < 500; i++) big.Add(new HistoryEntry { Verdict = "v", Reason = new string('r', 200), TimeUtc = DateTime.UtcNow });
+            var server = StartServer(name, (req, _, _) =>
+            {
+                Interlocked.Increment(ref handled);
+                if (req.Count == 1) gate.Wait(TimeSpan.FromSeconds(20));
+                return new PipeResponse { Ok = true, History = req.Count == 500 ? big : null };
+            }, _ => PeerLevel.Tray, reports);
             var held = new List<NamedPipeClientStream>();
             try
             {
-                for (var i = 0; i < 24; i++)
+                Assert.Equal(4, server.MaxConnectionsPerClient);
+                // Two connections ask for a 500-entry history and never read it; two more wait in the handler.
+                for (var i = 0; i < 4; i++)
                 {
                     var raw = OpenRaw(name);
                     held.Add(raw);
-                    PipeFraming.Write(raw, Messages.Serialize(new PipeRequest { Op = Ops.History, Count = 1 }));   // and never read the reply
+                    PipeFraming.Write(raw, Messages.Serialize(new PipeRequest { Op = Ops.History, Count = i < 2 ? 500 : 1 }));
+                    var expected = i + 1;
+                    Assert.True(WaitFor(() => Volatile.Read(ref handled) == expected, 5000));
                 }
-                var clock = Stopwatch.StartNew();
-                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);
-                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(4), "served at once, took " + clock.Elapsed);
-                // The reply is still readable by a client that comes late.
-                Assert.True(ReadAnswer(held[0]).Ok);
+                Assert.True(WaitFor(() => BytesWaiting(held[0]) > 0 && BytesWaiting(held[1]) > 0, 5000));   // written, and never read
+
+                // Every further connection of this client gets a short refusal at once, before anything is read from it, and is closed.
+                for (var i = 0; i < 20; i++)
+                {
+                    using var raw = OpenRaw(name);
+                    var clock = Stopwatch.StartNew();
+                    var answer = ReadAnswer(raw);
+                    Assert.False(answer.Ok);
+                    Assert.Equal("demasiadas conexiones", answer.Error);
+                    Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), "answered at once, took " + clock.Elapsed);
+                    Assert.Throws<EndOfStreamException>(() => PipeFraming.Read(raw, TimeSpan.FromSeconds(3)));
+                }
+                // The client the tray uses gets the same answer (the server may close before that client writes).
+                var refused = TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10));
+                Assert.False(refused.Ok);
+                Assert.Equal("demasiadas conexiones", refused.Error);
+                Assert.Equal(4, Volatile.Read(ref handled));
+
+                // The four held connections still get their own answers, the unread ones too.
+                gate.Set();
+                for (var i = 0; i < 4; i++)
+                {
+                    var answer = ReadAnswer(held[i]);
+                    Assert.True(answer.Ok);
+                    Assert.Equal(i < 2 ? 500 : 0, answer.History?.Count ?? 0);
+                }
+
+                // Once the client closes them, it is served again.
+                foreach (var h in held) h.Dispose();
+                held.Clear();
+                Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 2 }, TimeSpan.FromSeconds(10)).Ok);
                 lock (reports) Assert.Empty(reports);
             }
-            finally { foreach (var h in held) h.Dispose(); server.Dispose(); }
+            finally { gate.Set(); foreach (var h in held) h.Dispose(); server.Dispose(); }
+        }
+
+        [Fact]
+        public void Requests_in_a_row_are_never_refused_as_too_many_while_the_client_holds_three_connections()
+        {
+            var name = NewName();
+            var gate = new ManualResetEventSlim(false);
+            var waiting = 0;
+            var server = StartServer(name, (req, _, _) =>
+            {
+                if (req.Count == 7) { Interlocked.Increment(ref waiting); gate.Wait(TimeSpan.FromSeconds(30)); }
+                return Ok();
+            }, _ => PeerLevel.Tray);
+            var errors = new List<Exception>();
+            var threads = new List<Thread>();
+            try
+            {
+                for (var i = 0; i < 3; i++)
+                {
+                    var t = new Thread(() => { try { TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 7 }, TimeSpan.FromSeconds(40)); } catch (Exception e) { lock (errors) errors.Add(e); } });
+                    threads.Add(t);
+                    t.Start();
+                }
+                Assert.True(WaitFor(() => Volatile.Read(ref waiting) == 3, 10000));
+                // One connection left: each request has closed its connection before the next one opens, so none is counted twice.
+                var client = TestClient(name);
+                for (var i = 0; i < 100; i++)
+                {
+                    var r = client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10));
+                    Assert.True(r.Ok, "request " + i + ": " + r.Error);
+                }
+                gate.Set();
+                foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)));
+                lock (errors) Assert.Empty(errors);
+            }
+            finally { gate.Set(); server.Dispose(); }
         }
 
         [Fact]
@@ -568,18 +706,33 @@ namespace Fabx.Core.Tests
             {
                 server.MaxPollsPerClient = 10;   // every test client is the same process: let the global cap be the one that applies
                 server.MaxPollsTotal = 3;
+                server.MaxConnectionsPerClient = 10;
                 var errors = new List<Exception>();
                 var threads = new List<Thread>();
-                for (var i = 0; i < 3; i++)
+                void StartPolls(int n)
                 {
-                    var t = new Thread(() => { try { TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)); } catch (Exception e) { lock (errors) errors.Add(e); } });
-                    threads.Add(t);
-                    t.Start();
+                    threads.Clear();
+                    for (var i = 0; i < n; i++)
+                    {
+                        var t = new Thread(() => { try { TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)); } catch (Exception e) { lock (errors) errors.Add(e); } });
+                        threads.Add(t);
+                        t.Start();
+                    }
                 }
+                StartPolls(3);
                 Assert.True(WaitFor(() => Volatile.Read(ref waiting) == 3, 10000));
                 var clock = Stopwatch.StartNew();
                 Assert.True(TestClient(name).Send(new PipeRequest { Op = Ops.Status, AfterVersion = 5 }, TimeSpan.FromSeconds(30)).Ok);
                 Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5));
+                Assert.Equal(1, Volatile.Read(ref immediate));
+                gate.Set();
+                foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)));
+                lock (errors) Assert.Empty(errors);
+
+                // Once those polls have ended the global count is back to zero: three new polls are all long polls again.
+                gate.Reset();
+                StartPolls(3);
+                Assert.True(WaitFor(() => Volatile.Read(ref waiting) == 6, 10000));
                 Assert.Equal(1, Volatile.Read(ref immediate));
                 gate.Set();
                 foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(30)));
@@ -667,6 +820,10 @@ namespace Fabx.Core.Tests
             raw.Connect(5000);
             return raw;
         }
+
+        /// <summary>Bytes the server has written to this client and it has not read yet.</summary>
+        private static uint BytesWaiting(PipeStream pipe) =>
+            NativeMethods.PeekNamedPipe(pipe.SafePipeHandle, IntPtr.Zero, 0, IntPtr.Zero, out var available, IntPtr.Zero) ? available : 0;
 
         private static PipeResponse ReadAnswer(Stream s)
         {

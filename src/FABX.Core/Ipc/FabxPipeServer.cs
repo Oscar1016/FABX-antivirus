@@ -11,16 +11,20 @@ using Microsoft.Win32.SafeHandles;
 namespace Fabx.Core.Ipc
 {
     /// <summary>
-    /// The service's side of the pipe: up to 16 instances, one owned by the acceptor (listening) and up to 15 serving a connection each,
-    /// every one in its own thread. When a client connects, the acceptor keeps that instance while it waits for a serving slot, then
-    /// creates the replacement listener, and only then hands the connected instance to a serving thread. So while the server runs
-    /// the acceptor always owns an instance, and our own instances never make the creation of the next one fail with PIPE_BUSY.
+    /// The service's side of the pipe: up to 16 instances, one owned by the acceptor (listening) and up to 15 others, each holding a
+    /// slot until its handle is closed: a connection being served (in its own thread), or one whose client has its answer and has not
+    /// closed its end yet. When a client connects, the acceptor keeps that instance while it waits for a slot, then creates the
+    /// replacement listener, and only then hands the connected instance to a serving thread. So while the server runs the acceptor
+    /// always owns an instance, and our own instances never make the creation of the next one fail with PIPE_BUSY.
     /// What can still happen: Windows refuses to create an instance (it is reported, and retried), and then the name is held only by
-    /// the instances that are serving. Whenever none of ours is open, the next one is created with FILE_FLAG_FIRST_PIPE_INSTANCE, so
-    /// a name taken by another program is noticed and reported.
-    /// A connection holds its instance only while the request is read (at most 5 s) and the handler runs; the reply goes into the
-    /// outbound buffer (large enough for any reply) and the handle is closed at once, whether or not the client ever reads it, which
-    /// it still can. Long polls are capped per client and in total, so they never take every serving slot.
+    /// the other instances. Whenever none of ours is open, the next one is created with FILE_FLAG_FIRST_PIPE_INSTANCE, so a name taken
+    /// by another program is noticed and reported.
+    /// A client we refuse is answered before anything is read from it, and closed at once. A client we accept may hold
+    /// <see cref="MaxConnectionsPerClient"/> connections, counted until it closes its end; one more gets a short refusal at once.
+    /// Its request is read within 5 s. The handler's answer goes into the outbound buffer (large enough for any answer), so it never
+    /// waits for the client; the instance then stays open, with no thread, until the client closes its end, so the answers a client
+    /// can leave unread in the kernel are bounded. The server's own refusals are short, and written and closed at once.
+    /// Long polls are capped per client and in total, so they never take every slot.
     /// It refuses clients and operations the level does not allow before calling <c>handle</c>, and one bad client never stops it.
     /// </summary>
     public sealed class FabxPipeServer : IDisposable
@@ -31,6 +35,8 @@ namespace Fabx.Core.Ipc
         internal int MaxPollsPerClient = 2;
         /// <summary>Long polls open at once across all clients, so they never take every serving slot. Tests change it.</summary>
         internal int MaxPollsTotal = 10;
+        /// <summary>Connections one client may hold at once, until it closes its end; the next gets a short refusal. Tests change it.</summary>
+        internal int MaxConnectionsPerClient = 4;
         private static readonly TimeSpan ReadDeadline = TimeSpan.FromSeconds(5);
         private static readonly TimeSpan WriteDeadline = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan BusyRetry = TimeSpan.FromMilliseconds(100);
@@ -50,6 +56,8 @@ namespace Fabx.Core.Ipc
         private readonly object _pollsLock = new();
         private readonly System.Collections.Generic.Dictionary<int, int> _polls = new();
         private int _pollsTotal;
+        private readonly object _connectionsLock = new();
+        private readonly System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<Connection>> _connections = new();
         private readonly Thread _acceptor;
         private string _lastReport = "";
         private DateTime _lastReportUtc = DateTime.MinValue;
@@ -198,28 +206,32 @@ namespace Fabx.Core.Ipc
 
         private void StartServing(NamedPipeServerStream pipe, DateTime acceptedUtc)
         {
-            // The serving slot is already taken; the thread gives it back when it ends.
+            // The slot is already taken; it is given back when the instance is closed (by the thread, or when a parked client closes).
             var thread = new Thread(() => Serve(pipe, acceptedUtc)) { IsBackground = true, Name = "FABX pipe client" };
             try
             {
-                // Started and registered under one lock, and the thread removes itself under the same lock: it can neither be left
-                // behind in the set nor be joined by Dispose before it has started.
+                // Registered and started under one lock, and the thread removes itself under the same lock: it can neither be left
+                // behind in the set nor be joined by Dispose before it has started. Nothing can fail once it has started, so the
+                // catch below never gives back a slot the thread will give back too.
                 lock (_threadsLock)
                 {
-                    thread.Start();
                     _threads.Add(thread);
+                    try { thread.Start(); }
+                    catch { _threads.Remove(thread); throw; }
                 }
             }
             catch (Exception e)
             {
                 Report("no se puede atender una conexión del canal de FABX: " + e.GetType().Name + ": " + e.Message);
                 Close(pipe);
-                try { _serving.Release(); } catch (ObjectDisposedException) { }
+                ReleaseSlot();
             }
         }
 
         private void Serve(NamedPipeServerStream pipe, DateTime acceptedUtc)
         {
+            Connection? counted = null;
+            var parked = false;
             try
             {
                 // Who is it, before reading anything: a client we do not trust is answered and dropped at once.
@@ -230,8 +242,22 @@ namespace Fabx.Core.Ipc
                     return;
                 }
 
-                var response = Answer(pipe, client);
-                if (response != null) Send(pipe, response);
+                // A client holds a few connections at most, until it closes them; one more gets a short refusal at once.
+                counted = OpenConnection(client.Pid, pipe);
+                if (counted == null)
+                {
+                    Send(pipe, PipeResponse.Fail("demasiadas conexiones"));
+                    return;
+                }
+
+                var response = Answer(pipe, client, out var fromHandler);
+                if (response == null) return;
+                Send(pipe, response);
+                if (fromHandler)
+                {
+                    Park(counted);
+                    parked = true;
+                }
             }
             catch (Exception e) when (e is IOException || e is TimeoutException || e is ObjectDisposedException || e is InvalidOperationException
                 || e is UnauthorizedAccessException || e is InvalidDataException || e is AggregateException || e is OperationCanceledException)
@@ -244,15 +270,96 @@ namespace Fabx.Core.Ipc
             }
             finally
             {
-                Close(pipe);   // the handle first, then the slot is free again
-                try { _serving.Release(); } catch (ObjectDisposedException) { }
+                // The handle first, then the slot is free again. A counted connection has the slot: it is given back when the connection
+                // ends, here or, for a parked one, when its client closes.
+                if (counted == null) { Close(pipe); ReleaseSlot(); }
+                else if (!parked) End(counted);
                 lock (_threadsLock) _threads.Remove(Thread.CurrentThread);
             }
         }
 
-        /// <summary>The answer to the connection; null when there is nothing to say (the client sent nothing).</summary>
-        private PipeResponse? Answer(NamedPipeServerStream pipe, IdentifiedClient client)
+        private void ReleaseSlot()
         {
+            try { _serving.Release(); } catch (ObjectDisposedException) { }
+        }
+
+        /// <summary>
+        /// A connection counted against its client's limit, from when the client is identified until it closes its end. It holds the
+        /// serving slot of its instance until then.
+        /// </summary>
+        private sealed class Connection
+        {
+            public Connection(NamedPipeServerStream pipe, int pid) { Pipe = pipe; Pid = pid; }
+            public NamedPipeServerStream Pipe { get; }
+            public int Pid { get; }
+            public int Ended;
+        }
+
+        /// <summary>
+        /// Counts one more connection of <paramref name="pid"/>; null when the client already holds <see cref="MaxConnectionsPerClient"/>.
+        /// Before saying no, the connections whose client has closed its end are let go: that close may not have been noticed yet.
+        /// </summary>
+        private Connection? OpenConnection(int pid, NamedPipeServerStream pipe)
+        {
+            lock (_connectionsLock)
+            {
+                if (_connections.TryGetValue(pid, out var held) && held.Count >= MaxConnectionsPerClient)
+                    foreach (var c in held.ToArray())
+                        if (ClientLeft(c.Pipe)) End(c);
+                if (!_connections.TryGetValue(pid, out held)) held = null;
+                if ((held?.Count ?? 0) >= MaxConnectionsPerClient) return null;
+                if (held == null) _connections[pid] = held = new System.Collections.Generic.List<Connection>();
+                var connection = new Connection(pipe, pid);
+                held.Add(connection);
+                return connection;
+            }
+        }
+
+        /// <summary>
+        /// The answer is written: the instance stays open (with its slot, and no thread) until the client closes its end (a pending read
+        /// ends then), so the connections a client keeps, and the answers it leaves unread, count against its limit.
+        /// </summary>
+        private void Park(Connection connection)
+        {
+            System.Threading.Tasks.Task<int> read;
+            try { read = connection.Pipe.ReadAsync(new byte[1], 0, 1); }
+            catch (Exception) { End(connection); return; }
+            read.ContinueWith(t => { _ = t.Exception; End(connection); }, CancellationToken.None,
+                System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously, System.Threading.Tasks.TaskScheduler.Default);
+        }
+
+        /// <summary>Closes a counted connection, stops counting it and gives its slot back; only the first call does anything.</summary>
+        private void End(Connection connection)
+        {
+            if (Interlocked.Exchange(ref connection.Ended, 1) != 0) return;
+            Close(connection.Pipe);
+            lock (_connectionsLock)
+            {
+                if (_connections.TryGetValue(connection.Pid, out var held) && held.Remove(connection) && held.Count == 0)
+                    _connections.Remove(connection.Pid);
+            }
+            ReleaseSlot();
+        }
+
+        /// <summary>Whether the client has closed its end: Windows then says the pipe is broken (or this end is already closed).</summary>
+        private static bool ClientLeft(NamedPipeServerStream pipe)
+        {
+            try
+            {
+                if (NativeMethods.PeekNamedPipe(pipe.SafePipeHandle, IntPtr.Zero, 0, IntPtr.Zero, out _, IntPtr.Zero)) return false;
+                var error = Marshal.GetLastWin32Error();
+                return error == NativeMethods.ERROR_BROKEN_PIPE || error == NativeMethods.ERROR_NO_DATA || error == NativeMethods.ERROR_PIPE_NOT_CONNECTED;
+            }
+            catch (InvalidOperationException) { return true; }   // disposed
+        }
+
+        /// <summary>
+        /// The answer to the connection; null when there is nothing to say (the client sent nothing). <paramref name="fromHandler"/>:
+        /// the answer is the handler's, which can be large; the server's own refusals are short.
+        /// </summary>
+        private PipeResponse? Answer(NamedPipeServerStream pipe, IdentifiedClient client, out bool fromHandler)
+        {
+            fromHandler = false;
             byte[] data;
             try { data = PipeFraming.Read(pipe, ReadDeadline); }
             catch (InvalidDataException) { return PipeResponse.Fail("mensaje no válido"); }
@@ -278,7 +385,13 @@ namespace Fabx.Core.Ipc
                 if (EnterPoll(peer.Pid)) polling = true;
                 else request.AfterVersion = -1;
             }
-            try { return _handle(request, peer, level) ?? PipeResponse.Fail("error interno"); }
+            try
+            {
+                var answer = _handle(request, peer, level);
+                if (answer == null) return PipeResponse.Fail("error interno");
+                fromHandler = true;
+                return answer;
+            }
             catch (Exception e)
             {
                 Report("error al atender «" + request.Op + "»: " + e.GetType().Name + ": " + e.Message);

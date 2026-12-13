@@ -11,7 +11,7 @@ namespace Fabx.Ui
         private readonly TextBox _details;
         private readonly Button _toggle;
 
-        public AlertWindow(AlertView view, Texts texts, Theme? theme = null) : base(texts, theme)
+        public AlertWindow(FreezeAlertView view, Texts texts, Theme? theme = null) : base(texts, theme)
         {
             Text = view.Title;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -28,9 +28,9 @@ namespace Fabx.Ui
             for (var i = 0; i < view.Lines.Count; i++) AddLabel(column, view.Lines[i], bold: i == 0);
             if (view.Warning != null) AddLabel(column, view.Warning, bold: true, color: Colors.Danger);
 
-            _block = MakeButton(view.Block.Text, primary: true);
+            _block = MakeButton(view.Block.Text, primary: true, uac: view.Block.NeedsUac);
             _block.Click += (_, _) => Choose(view.Block.Id);
-            _allow = MakeButton(view.Allow.Text, primary: false);
+            _allow = MakeButton(view.Allow.Text, primary: false, uac: view.Allow.NeedsUac);
             _allow.Click += (_, _) => Choose(view.Allow.Id);
             column.Controls.Add(NewButtonRow(new[] { _block, _allow }));
 
@@ -55,8 +55,12 @@ namespace Fabx.Ui
             column.Controls.Add(_toggle);
             column.Controls.Add(_details);
             Controls.Add(column);
-            ActiveControl = _block;
+            // The first focus is on something harmless: a stray Enter or space must never close or approve a program.
+            ActiveControl = _toggle;
         }
+
+        /// <summary>Esc closes the window without deciding: the program stays frozen and pending.</summary>
+        protected override bool EscapeCloses => true;
 
         /// <summary>Blocks both buttons while the tray calls the service (the answer comes later), so one click is one request.</summary>
         public void SetBusy(bool busy)

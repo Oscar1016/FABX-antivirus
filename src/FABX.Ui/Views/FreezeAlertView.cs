@@ -6,7 +6,7 @@ using Fabx.Core.State;
 namespace Fabx.Ui
 {
     /// <summary>What the big alert for a frozen group shows (diseno 5.4 and 5.6). Pure: no windows.</summary>
-    public sealed record AlertView(
+    public sealed record FreezeAlertView(
         string GroupId,
         FreezeKind Kind,
         string Title,
@@ -16,14 +16,16 @@ namespace Fabx.Ui
         ViewAction Allow,
         string Details)
     {
-        public static AlertView From(FrozenGroupView g, Texts t)
+        public static FreezeAlertView From(FrozenGroupView g, Texts t)
         {
             var culprit = g.Culprit ?? new MemberView();
             var name = Fmt.FileName(culprit.ImagePath);
+            // A browser driven through debugging is the victim: the program to judge is the one that launched it.
+            var subject = g.Kind == FreezeKind.BrowserDebug && g.Launcher != null ? g.Launcher : culprit;
             var lines = new List<string>
             {
-                $"{name}   ({Fmt.Signer(culprit, t)})",
-                Fmt.OrDash(culprit.ImagePath),
+                $"{Fmt.FileName(subject.ImagePath)}   ({Fmt.Signer(subject, t)})",
+                Fmt.OrDash(subject.ImagePath),
             };
             string? warning = null;
             string blockText, allowText;
@@ -52,7 +54,7 @@ namespace Fabx.Ui
                     break;
             }
             if (Fmt.IsSet(g.FrozenUtc)) lines.Add(t.Time(Fmt.LocalTime(g.FrozenUtc)));
-            return new AlertView(
+            return new FreezeAlertView(
                 g.Group, g.Kind, t.AlertTitle, lines, warning,
                 new ViewAction(Actions.Close, blockText, NeedsUac: false),
                 new ViewAction(Actions.Allow, allowText, NeedsUac: true),

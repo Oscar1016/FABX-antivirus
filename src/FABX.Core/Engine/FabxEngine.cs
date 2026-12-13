@@ -101,6 +101,8 @@ namespace Fabx.Core.Engine
         private readonly object _recentGate = new();
         private readonly List<AlertView> _recent = new();
         private long _alertSeq;
+        /// <summary>Made when the engine is built: the tray sees a new value after a service restart (alert numbers start again).</summary>
+        private readonly string _engineId = Guid.NewGuid().ToString("N");
 
         public FabxEngine(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options)
         {
@@ -1338,7 +1340,7 @@ namespace Fabx.Core.Engine
             long version;
             lock (_changed) version = _version;
             var now = DateTime.UtcNow;
-            var status = new EngineStatus { Version = version };
+            var status = new EngineStatus { Version = version, EngineId = _engineId };
             bool Visible(int session) => sessionId is not { } wanted || session == wanted || session == -1;
             var folders = new List<(NetworkNoticeView View, string Path)>();
             lock (_gate)

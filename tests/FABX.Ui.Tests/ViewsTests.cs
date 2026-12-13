@@ -7,7 +7,6 @@ using Fabx.Core.Engine;
 using Fabx.Core.State;
 using Xunit;
 using EngineAlert = Fabx.Core.Engine.AlertView;
-using UiAlert = Fabx.Ui.AlertView;
 
 namespace Fabx.Ui.Tests
 {
@@ -39,7 +38,7 @@ namespace Fabx.Ui.Tests
         [InlineData(FreezeKind.QuarantinedChild)]
         public void Alert_view_per_kind_has_the_designed_buttons(FreezeKind kind)
         {
-            var v = UiAlert.From(Group(kind), Es);
+            var v = FreezeAlertView.From(Group(kind), Es);
             Assert.Equal("He congelado un programa sospechoso", v.Title);
             Assert.Equal(Actions.Close, v.Block.Id);
             Assert.False(v.Block.NeedsUac);
@@ -61,6 +60,10 @@ namespace Fabx.Ui.Tests
                     Assert.Equal(Es.AdminWarning, v.Warning);
                     break;
                 case FreezeKind.BrowserDebug:
+                    // The program to judge is the launcher; the browser is only named in the sentence.
+                    Assert.Contains("Parent.exe", v.Lines[0]);
+                    Assert.DoesNotContain("Hack Launcher.exe", v.Lines[0]);
+                    Assert.Equal(@"C:\Users\Test\Downloads\Parent.exe", v.Lines[1]);
                     Assert.Contains("Parent.exe abrió Hack Launcher.exe oculto para leer tus cookies", body);
                     break;
                 case FreezeKind.QuarantinedChild:
@@ -83,9 +86,9 @@ namespace Fabx.Ui.Tests
         {
             foreach (var kind in new[] { FreezeKind.Decoy, FreezeKind.GuardedFile, FreezeKind.Other, FreezeKind.BrowserDebug })
             {
-                Assert.Equal("Cerrar", UiAlert.From(Group(kind, quarantines: false), Es).Block.Text);
-                Assert.Equal("Close", UiAlert.From(Group(kind, quarantines: false), En).Block.Text);
-                Assert.Equal("Close and quarantine", UiAlert.From(Group(kind, quarantines: true), En).Block.Text);
+                Assert.Equal("Cerrar", FreezeAlertView.From(Group(kind, quarantines: false), Es).Block.Text);
+                Assert.Equal("Close", FreezeAlertView.From(Group(kind, quarantines: false), En).Block.Text);
+                Assert.Equal("Close and quarantine", FreezeAlertView.From(Group(kind, quarantines: true), En).Block.Text);
             }
         }
 
@@ -94,7 +97,7 @@ namespace Fabx.Ui.Tests
         {
             var g = new FrozenGroupView { Group = "x", Kind = FreezeKind.Decoy, QuarantinesFile = true };
             g.Members.Add(new MemberView { Pid = 3, Role = MemberRole.Child });
-            var v = UiAlert.From(g, Es);
+            var v = FreezeAlertView.From(g, Es);
             Assert.Contains("—", v.Lines[0]);
             Assert.Contains("—", v.Details);
             Assert.DoesNotContain(v.Lines, l => l.Contains("Intentó abrir"));
@@ -142,39 +145,85 @@ namespace Fabx.Ui.Tests
             Assert.Contains(v.Actions, a => a.Id == Actions.Close);
         }
 
+        private static string Csv(IEnumerable<HistoryEntry> entries, string user = "xia59", string root = @"C:\Users", string? leaf = null, Func<string, string?>? shortName = null, string[]? others = null)
+        {
+            var writer = new StringWriter();
+            HistoryExport.Write(entries, writer, user, root, Es, leaf, shortName, () => others ?? Array.Empty<string>());
+            return writer.ToString();
+        }
+
         [Fact]
-        public void Export_hides_the_user_name()
+        public void Export_hides_the_user_name_and_keeps_the_root()
         {
             var entries = new[]
             {
                 new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc), Verdict = "Freeze", Reason = @"Abrió C:\Users\XIA59\AppData\x, \y y ""z""", ImagePath = @"c:\users\xia59\Downloads\Hack.exe", Resource = @"C:\Users\xia59\AppData\Local\Google\Chrome\Login Data" },
                 new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 18, 0, 0, DateTimeKind.Utc), Verdict = "AlertOnly", Reason = @"Copia en D:\backup\xia59\datos", ImagePath = @"D:\backup\xia59\a.exe" },
             };
-            var writer = new StringWriter();
-            HistoryExport.Write(entries, writer, "xia59", @"C:\Users");
-            var csv = writer.ToString();
+            var csv = Csv(entries);
             Assert.DoesNotContain("xia59", csv, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains(@"%USERNAME%\Downloads\Hack.exe", csv);
+            Assert.Contains(@"c:\users\%USERNAME%\Downloads\Hack.exe", csv);
+            Assert.Contains(@"C:\Users\%USERNAME%\AppData\Local\Google", csv);
             Assert.Contains(@"D:\backup\%USERNAME%\datos", csv);
-            Assert.Contains("\"Abrió %USERNAME%\\AppData\\x, \\y y \"\"z\"\"\"", csv);   // quoted: comma and quotes
+            Assert.Contains("\"Abrió C:\\Users\\%USERNAME%\\AppData\\x, \\y y \"\"z\"\"\"", csv);   // quoted: comma and quotes
             Assert.Equal(3, csv.TrimEnd().Split('\n').Length);
             var first = csv.Split('\n')[1];
             Assert.StartsWith(entries[0].TimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + ",", first);
         }
 
         [Fact]
+        public void Export_hides_profile_folders_that_differ_from_the_user_name_and_other_users()
+        {
+            var entries = new[]
+            {
+                new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = @"Carpeta ana.PC creada por ana", ImagePath = @"C:\Users\ana.PC\Downloads\x.exe", Resource = @"C:\Users\Bob Smith\Documents\a.txt" },
+                new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = @"C:\Users\carlos\y.exe y C:\Users\Public\z y C:\Users\Default\w", ImagePath = @"C:\Users\ANASTA~1\k.exe" },
+            };
+            var csv = Csv(entries, user: "ana", leaf: "ana.PC", shortName: n => n == "ana.PC" ? "ANASTA~1" : null, others: new[] { "Bob Smith", "Public" });
+            Assert.Contains(@"C:\Users\%USERNAME%\Downloads\x.exe", csv);
+            Assert.Contains(@"C:\Users\%USERNAME%\Documents\a.txt", csv);
+            Assert.Contains(@"C:\Users\%USERNAME%\y.exe", csv);          // another user's profile (not in the list): the generic rule
+            Assert.Contains(@"C:\Users\%USERNAME%\k.exe", csv);          // 8.3 form
+            Assert.Contains(@"C:\Users\Public\z", csv);
+            Assert.Contains(@"C:\Users\Default\w", csv);
+            Assert.Contains("Carpeta %USERNAME% creada por %USERNAME%", csv);   // names inside a reason
+            foreach (var leak in new[] { "ana", "Bob", "Smith", "carlos", "ANASTA" }) Assert.DoesNotContain(leak, csv, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void Export_hides_the_short_form_inside_reasons_and_keeps_longer_words()
+        {
+            var csv = Csv(new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = "dir ANASTA~1 y anabel y ana's", ImagePath = @"C:\Program Files\ana1\a.exe" } },
+                user: "ana", leaf: "Ana Long", shortName: n => n == "Ana Long" ? "ANASTA~1" : null);
+            Assert.Contains("dir %USERNAME% y anabel y %USERNAME%'s", csv);
+            Assert.Contains(@"C:\Program Files\ana1\a.exe", csv);
+        }
+
+        [Fact]
         public void Export_neutralizes_spreadsheet_formulas_and_keeps_names_inside_words()
         {
-            var writer = new StringWriter();
-            HistoryExport.Write(new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = "=cmd|' /C calc'!A0", ImagePath = @"C:\Program Files\xia590\a.exe" } }, writer, "xia59", @"C:\Users");
-            var csv = writer.ToString();
+            var csv = Csv(new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = "=cmd|' /C calc'!A0", ImagePath = @"C:\Program Files\xia590\a.exe" } });
             Assert.Contains(",'=cmd", csv);
             Assert.Contains(@"xia590", csv);
         }
 
-        private static EngineStatus Status(long version, FrozenGroupView[]? groups = null, NetworkNoticeView[]? notices = null, EngineAlert[]? alerts = null, bool propose = false)
+        [Fact]
+        public void Export_writes_the_same_text_the_list_shows()
         {
-            var s = new EngineStatus { Version = version, ProposeFreezing = propose };
+            var entries = new[]
+            {
+                new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "" },
+                new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "motivo", ImagePath = @"C:\a.exe" },
+            };
+            var lines = Csv(entries).TrimEnd().Split(new[] { "\r\n" }, StringSplitOptions.None);
+            foreach (var (entry, line) in entries.Zip(lines.Skip(1), (e, l) => (e, l)))
+                Assert.Equal(string.Join(",", HistoryRows.Entry(entry)), line);
+            Assert.Contains("LogOnly", lines[1]);
+        }
+
+        private static EngineStatus Status(long version, FrozenGroupView[]? groups = null, NetworkNoticeView[]? notices = null, EngineAlert[]? alerts = null, bool propose = false, string engine = "e1")
+        {
+            var s = new EngineStatus { Version = version, ProposeFreezing = propose, EngineId = engine };
             if (groups != null) s.Frozen.AddRange(groups);
             if (notices != null) s.WithoutInternet.AddRange(notices);
             if (alerts != null) s.RecentAlerts.AddRange(alerts);
@@ -253,9 +302,15 @@ namespace Fabx.Ui.Tests
             Assert.Equal(new long[] { 1, 3 }, r.NewAlerts.Select(a => a.Seq));
             Assert.Equal(TrayIconState.Attention, r.Icon);
 
-            // Service restarted: alert numbers start again.
-            var restarted = TrayState.Next(Status(50, alerts: new[] { A(40), A(41) }), Status(3, alerts: new[] { A(1) }));
-            Assert.Equal(new long[] { 1 }, restarted.NewAlerts.Select(a => a.Seq));
+            // Same engine, numbers going back are not a restart: nothing is new.
+            Assert.Empty(TrayState.Next(Status(50, alerts: new[] { A(40), A(41) }), Status(51, alerts: new[] { A(1) })).NewAlerts);
+
+            // A new engine id means the service restarted: its numbers start again, so everything it lists is new.
+            var restarted = TrayState.Next(Status(50, alerts: new[] { A(40), A(41) }), Status(3, alerts: new[] { A(41), A(42) }, engine: "e2"));
+            Assert.Equal(new long[] { 41, 42 }, restarted.NewAlerts.Select(a => a.Seq));
+            // ...and the next status of that engine goes back to the usual rule.
+            var after = TrayState.Next(Status(3, alerts: new[] { A(41), A(42) }, engine: "e2"), Status(4, alerts: new[] { A(41), A(42), A(43) }, engine: "e2"));
+            Assert.Equal(new long[] { 43 }, after.NewAlerts.Select(a => a.Seq));
         }
 
         [Fact]
@@ -263,6 +318,23 @@ namespace Fabx.Ui.Tests
         {
             Assert.True(TrayState.Next(Status(1), Status(2, propose: true)).ProposeFreezing);
             Assert.False(TrayState.Next(Status(2, propose: true), Status(3, propose: true)).ProposeFreezing);
+        }
+
+        [Fact]
+        public void TrayState_snoozed_proposal_does_not_ask_for_attention()
+        {
+            var proposing = Status(2, propose: true);
+            Assert.Equal(TrayIconState.Attention, TrayState.Next(Status(1), proposing).Icon);
+            Assert.True(TrayState.Next(Status(1), proposing).ProposalActive);
+
+            var snoozed = TrayState.Next(Status(1), proposing, freezingProposalSnoozed: true);
+            Assert.Equal(TrayIconState.Normal, snoozed.Icon);
+            Assert.False(snoozed.ProposeFreezing);
+            Assert.False(snoozed.ProposalActive);
+
+            // Snoozed, but something else waits: still attention.
+            var withGroup = Status(2, new[] { Group(FreezeKind.Decoy) }, propose: true);
+            Assert.Equal(TrayIconState.Attention, TrayState.Next(Status(1), withGroup, freezingProposalSnoozed: true).Icon);
         }
 
         [Fact]

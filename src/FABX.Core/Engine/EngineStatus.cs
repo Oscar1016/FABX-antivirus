@@ -14,6 +14,8 @@ namespace Fabx.Core.Engine
     {
         /// <summary>Grows with every change (pendings, notices, approvals, freezing, alerts); see <see cref="FabxEngine.WaitForChange"/>.</summary>
         [DataMember(Name = "version")] public long Version { get; set; }
+        /// <summary>Different for every engine instance (every service start): alert numbers (<see cref="AlertView.Seq"/>) restart with it.</summary>
+        [DataMember(Name = "engineId")] public string EngineId { get; set; } = "";
         [DataMember(Name = "learning")] public bool Learning { get; set; }
         [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get => _LearningEndsUtc; set => _LearningEndsUtc = UtcTime.Of(value); } private DateTime _LearningEndsUtc = UtcTime.Min;
         [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }

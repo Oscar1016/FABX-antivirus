@@ -1279,6 +1279,17 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void Status_carries_an_engine_id_that_is_stable_per_engine_and_new_per_instance()
+        {
+            var (first, _) = NewEngine();
+            var (second, _) = NewEngine();
+            var id = first.Status(null).EngineId;
+            Assert.False(string.IsNullOrEmpty(id));
+            Assert.Equal(id, first.Status(null).EngineId);
+            Assert.NotEqual(id, second.Status(null).EngineId);
+        }
+
+        [Fact]
         public void AllowNetwork_approves_by_hash_unblocks_and_clears_the_notice()
         {
             var (engine, fake) = NewEngine();

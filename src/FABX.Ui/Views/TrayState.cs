@@ -17,6 +17,8 @@ namespace Fabx.Ui
         public IReadOnlyList<EngineAlert> NewAlerts { get; init; } = Array.Empty<EngineAlert>();
         /// <summary>The learning period just ended and freezing is not on: ask the user once.</summary>
         public bool ProposeFreezing { get; init; }
+        /// <summary>The proposal is pending and not snoozed (a level, not an edge): the tray asks again when a snooze runs out.</summary>
+        public bool ProposalActive { get; init; }
     }
 
     /// <summary>The tray's decisions without windows, so they can be tested.</summary>
@@ -28,15 +30,17 @@ namespace Fabx.Ui
         /// <see cref="EngineAlert.Seq"/> above the last seen one. On the first status, pending groups and notices count as new
         /// (they wait for a decision) but old alerts do not. A notice that turns dismissed is never new again. With a
         /// <paramref name="sessionId"/>, items of another Windows session are left to that session's tray (items of unknown
-        /// session, -1, are shown everywhere).
+        /// session, -1, are shown everywhere). A new <see cref="EngineStatus.EngineId"/> means the service restarted: its alert
+        /// numbers start again, so every alert it lists is new. While <paramref name="freezingProposalSnoozed"/> ("Más tarde"), the
+        /// proposal to turn freezing on does not by itself turn the icon to attention.
         /// </summary>
-        public static TrayUpdate Next(EngineStatus? previous, EngineStatus? current, int sessionId = -1)
+        public static TrayUpdate Next(EngineStatus? previous, EngineStatus? current, int sessionId = -1, bool freezingProposalSnoozed = false)
         {
             if (current == null) return new TrayUpdate { Icon = TrayIconState.Offline };
 
             var knownGroups = new HashSet<string>(previous?.Frozen.Select(g => g.Group) ?? Enumerable.Empty<string>());
             var knownNotices = new HashSet<string>(previous?.WithoutInternet.Select(n => n.Id) ?? Enumerable.Empty<string>());
-            var attention = current.Frozen.Count > 0 || current.WithoutInternet.Any(n => !n.Dismissed) || current.ProposeFreezing;
+            var attention = current.Frozen.Count > 0 || current.WithoutInternet.Any(n => !n.Dismissed) || (current.ProposeFreezing && !freezingProposalSnoozed);
 
             return new TrayUpdate
             {
@@ -44,17 +48,17 @@ namespace Fabx.Ui
                 NewGroups = current.Frozen.Where(g => !knownGroups.Contains(g.Group) && Mine(g.SessionId, sessionId)).ToList(),
                 NewNotices = current.WithoutInternet.Where(n => !n.Dismissed && !knownNotices.Contains(n.Id) && Mine(n.SessionId, sessionId)).ToList(),
                 NewAlerts = NewAlertsOf(previous, current).Where(a => Mine(a.SessionId, sessionId)).ToList(),
-                ProposeFreezing = current.ProposeFreezing && !(previous?.ProposeFreezing ?? false),
+                ProposeFreezing = current.ProposeFreezing && !freezingProposalSnoozed && !(previous?.ProposeFreezing ?? false),
+                ProposalActive = current.ProposeFreezing && !freezingProposalSnoozed,
             };
         }
 
         private static IEnumerable<EngineAlert> NewAlertsOf(EngineStatus? previous, EngineStatus current)
         {
             if (previous == null) return Enumerable.Empty<EngineAlert>();
+            // Another engine (the service restarted): its numbers start again, so everything it lists happened after we last looked.
+            if (previous.EngineId != current.EngineId) return current.RecentAlerts;
             var lastSeen = previous.RecentAlerts.Count == 0 ? long.MinValue : previous.RecentAlerts.Max(a => a.Seq);
-            var newest = current.RecentAlerts.Count == 0 ? long.MinValue : current.RecentAlerts.Max(a => a.Seq);
-            // The numbers went back: the service restarted, so everything it lists happened after we last looked.
-            if (newest < lastSeen) return current.RecentAlerts;
             return current.RecentAlerts.Where(a => a.Seq > lastSeen);
         }
 

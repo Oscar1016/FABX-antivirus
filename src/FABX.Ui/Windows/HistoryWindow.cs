@@ -9,9 +9,10 @@ using Fabx.Core.Engine;
 namespace Fabx.Ui
 {
     /// <summary>
-    /// History, approvals (removable) and programs without internet, in one window. It shows what it is given with
-    /// <see cref="SetData"/>; removing an approval raises <c>Chosen("removeApproval:&lt;id&gt;")</c>. Exporting the history writes a CSV
-    /// the user picks (the user name hidden); it touches no pipe.
+    /// History, approvals (removable) and programs without internet (each one actionable), in one window. It shows what it is given
+    /// with <see cref="SetData"/>; the buttons raise <c>Chosen("removeApproval:&lt;approval id&gt;")</c> and
+    /// <c>Chosen("allowInternet|allowFolder|close:&lt;notice id&gt;")</c>. Exporting the history writes a CSV the user picks (the user
+    /// name hidden); it touches no pipe. Esc closes the window.
     /// </summary>
     public sealed class HistoryWindow : ThemedForm
     {
@@ -21,9 +22,16 @@ namespace Fabx.Ui
         private readonly Button[] _tabs;
         private readonly Button _remove;
         private readonly Button _export;
+        private readonly Button _allowInternet;
+        private readonly Button _allowFolder;
+        private readonly Button _closeProgram;
         private List<HistoryEntry> _entries = new();
         private List<ApprovalView> _approvalData = new();
+        private List<NetworkNoticeView> _noticeData = new();
         private int _selectedApproval = -1;
+        private int _selectedNotice = -1;
+
+        protected override bool EscapeCloses => true;
 
         public HistoryWindow(Texts texts, Theme? theme = null) : base(texts, theme)
         {
@@ -32,10 +40,11 @@ namespace Fabx.Ui
             ClientSize = new Size(820, 480);
             MinimumSize = new Size(560, 320);
 
-            _history = NewList(T.ColDate, T.ColWhat, T.ColProgram, T.ColResource);
-            _approvals = NewList(T.ColKind, T.ColDetail, T.ColDate);
-            _notices = NewList(T.ColProgram, T.ColKind, T.ColDate);
+            _history = NewList(140, 280, 220, 160, T.ColDate, T.ColWhat, T.ColProgram, T.ColResource);
+            _approvals = NewList(190, 380, 160, T.ColKind, T.ColDetail, T.ColDate);
+            _notices = NewList(460, 160, 160, T.ColProgram, T.ColKind, T.ColDate);
             _approvals.SelectedIndexChanged += (_, _) => SelectApprovalIndex(_approvals.SelectedIndices.Count > 0 ? _approvals.SelectedIndices[0] : -1);
+            _notices.SelectedIndexChanged += (_, _) => SelectNoticeIndex(_notices.SelectedIndices.Count > 0 ? _notices.SelectedIndices[0] : -1);
 
             var names = new[] { T.TabHistory, T.TabApprovals, T.TabWithoutInternet };
             var lists = new[] { _history, _approvals, _notices };
@@ -58,21 +67,42 @@ namespace Fabx.Ui
             };
             _export = MakeButton(T.Export, primary: false);
             _export.Click += (_, _) => ExportHistory();
+            _allowInternet = NoticeButton(T.AllowInternet, Actions.AllowInternet, uac: true);
+            _allowFolder = NoticeButton(T.AllowFolderAlways, Actions.AllowFolder, uac: true);
+            _closeProgram = NoticeButton(T.CloseProgram, Actions.Close, uac: false);
             var closeButton = MakeButton(T.Close, primary: true);
             closeButton.Click += (_, _) => Close();
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8), BackColor = Color.Transparent };
             bottom.Controls.Add(closeButton);
             bottom.Controls.Add(_export);
             bottom.Controls.Add(_remove);
+            bottom.Controls.Add(_closeProgram);
+            bottom.Controls.Add(_allowFolder);
+            bottom.Controls.Add(_allowInternet);
 
             foreach (var list in lists) { list.Dock = DockStyle.Fill; Controls.Add(list); }
             Controls.Add(bottom);
             Controls.Add(top);
             ShowList(0);
+            UpdateNoticeButtons();
         }
 
-        private ListView NewList(params string[] columns)
+        private Button NoticeButton(string text, string action, bool uac)
         {
+            var button = MakeButton(text, primary: false, uac: uac);
+            button.Enabled = false;
+            button.Click += (_, _) =>
+            {
+                if (_selectedNotice >= 0 && _selectedNotice < _noticeData.Count)
+                    Choose(action + ":" + _noticeData[_selectedNotice].Id);
+            };
+            return button;
+        }
+
+        /// <summary>Column widths are in logical pixels, scaled by the window's DPI. The header is drawn by hand so the dark theme reaches it.</summary>
+        private ListView NewList(params object[] widthsThenNames)
+        {
+            var count = widthsThenNames.Length / 2;
             var list = new ListView
             {
                 View = View.Details,
@@ -83,10 +113,23 @@ namespace Fabx.Ui
                 ForeColor = Colors.Fore,
                 BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable,
+                OwnerDraw = true,
             };
-            foreach (var c in columns) list.Columns.Add(c, 160);
-            if (columns.Length == 4) { list.Columns[0].Width = 140; list.Columns[1].Width = 280; list.Columns[2].Width = 220; list.Columns[3].Width = 160; }
+            for (var i = 0; i < count; i++)
+                list.Columns.Add((string)widthsThenNames[count + i], LogicalToDeviceUnits((int)widthsThenNames[i]));
+            list.DrawColumnHeader += DrawHeader;
+            list.DrawItem += (_, e) => e.DrawDefault = true;
+            list.DrawSubItem += (_, e) => e.DrawDefault = true;
             return list;
+        }
+
+        private void DrawHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+        {
+            using (var back = new SolidBrush(Colors.ButtonBack)) e.Graphics.FillRectangle(back, e.Bounds);
+            using (var line = new Pen(Colors.Border)) e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            var textBounds = Rectangle.Inflate(e.Bounds, -LogicalToDeviceUnits(6), 0);
+            TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? "", BoldFont, textBounds, Colors.Fore,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
         private void ShowList(int index)
@@ -101,6 +144,7 @@ namespace Fabx.Ui
             }
             _export.Visible = index == 0;
             _remove.Visible = index == 1;
+            _allowInternet.Visible = _allowFolder.Visible = _closeProgram.Visible = index == 2;
         }
 
         /// <summary>Replaces what the window shows. Entries come oldest first (as the service gives them); the newest is listed first.</summary>
@@ -108,10 +152,12 @@ namespace Fabx.Ui
         {
             _entries = entries.ToList();
             _approvalData = approvals.ToList();
+            _noticeData = withoutInternet.ToList();
             Fill(_history, Enumerable.Reverse(_entries).Select(HistoryRows.Entry));
             Fill(_approvals, _approvalData.Select(a => HistoryRows.Approval(a, T)));
-            Fill(_notices, withoutInternet.Select(n => HistoryRows.Notice(n, T)));
+            Fill(_notices, _noticeData.Select(n => HistoryRows.Notice(n, T)));
             SelectApprovalIndex(-1);
+            SelectNoticeIndex(-1);
         }
 
         private static void Fill(ListView list, IEnumerable<string[]> rows)
@@ -134,10 +180,36 @@ namespace Fabx.Ui
             SelectApprovalIndex(index);
         }
 
+        /// <summary>Selects the program without internet at this position (the one the notice buttons act on) and shows that list.</summary>
+        public void SelectNotice(int index)
+        {
+            if (index < 0 || index >= _notices.Items.Count) return;
+            ShowList(2);
+            _notices.Items[index].Selected = true;
+            SelectNoticeIndex(index);
+        }
+
         private void SelectApprovalIndex(int index)
         {
             _selectedApproval = index;
             _remove.Enabled = index >= 0;
+        }
+
+        private void SelectNoticeIndex(int index)
+        {
+            _selectedNotice = index;
+            UpdateNoticeButtons();
+        }
+
+        /// <summary>The same buttons the toast offers for that program (dismissed ones too), minus "Mantener bloqueado".</summary>
+        private void UpdateNoticeButtons()
+        {
+            var ids = _selectedNotice >= 0 && _selectedNotice < _noticeData.Count
+                ? NoticeView.From(_noticeData[_selectedNotice], T).Actions.Select(a => a.Id).ToList()
+                : new List<string>();
+            _allowInternet.Enabled = ids.Contains(Actions.AllowInternet);
+            _allowFolder.Enabled = ids.Contains(Actions.AllowFolder);
+            _closeProgram.Enabled = ids.Contains(Actions.Close);
         }
 
         private void ExportHistory()
@@ -146,9 +218,9 @@ namespace Fabx.Ui
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             try
             {
-                var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                var root = string.IsNullOrEmpty(profile) ? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) : Path.GetDirectoryName(profile.TrimEnd('\\')) ?? profile;
-                HistoryExport.WriteFile(dialog.FileName, _entries, Environment.UserName, root, T);
+                var profile = (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) ?? "").TrimEnd('\\', '/');
+                var root = profile.Length == 0 ? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) : Path.GetDirectoryName(profile) ?? profile;
+                HistoryExport.WriteFile(dialog.FileName, _entries, Environment.UserName, root, T, profile.Length == 0 ? null : Path.GetFileName(profile));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

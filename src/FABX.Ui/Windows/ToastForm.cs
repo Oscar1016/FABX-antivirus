@@ -6,18 +6,24 @@ using System.Windows.Forms;
 namespace Fabx.Ui
 {
     /// <summary>
-    /// A notice at the bottom right of the primary screen's working area. It does not take the focus (a keystroke meant for another
-    /// window never lands on it) and hides itself after <see cref="AutoHideAfter"/>.
+    /// A notice at the bottom right of the primary screen's working area (or in a <see cref="ToastStack"/>). It does not take the
+    /// focus (a keystroke meant for another window never lands on it) and hides itself after <see cref="AutoHideAfter"/>.
     /// </summary>
     public abstract class ToastForm : ThemedForm
     {
         private const int WsExToolWindow = 0x00000080;
         private const int WsExNoActivate = 0x08000000;
-        private const int ToastMargin = 16;
+        internal const int ToastMargin = 16;
 
         private Timer? _hideTimer;
 
         public TimeSpan AutoHideAfter { get; set; } = TimeSpan.FromSeconds(20);
+
+        /// <summary>A <see cref="ToastStack"/> places this toast; it does not go to the corner by itself.</summary>
+        internal bool ManagedPlacement { get; set; }
+
+        /// <summary>How many hide timers this toast ever made (showing it again reuses the one it has).</summary>
+        internal int HideTimersCreated { get; private set; }
 
         protected ToastForm(Texts texts, Theme? theme, string title, string? text, IEnumerable<ViewAction> actions) : base(texts, theme)
         {
@@ -38,7 +44,7 @@ namespace Fabx.Ui
             foreach (var action in actions)
             {
                 var id = action.Id;
-                var button = MakeButton(action.Text, primary: first);
+                var button = MakeButton(action.Text, primary: first, uac: action.NeedsUac);
                 button.Click += (_, _) => Choose(id);
                 buttons.Add(button);
                 first = false;
@@ -65,6 +71,7 @@ namespace Fabx.Ui
 
         private void Place()
         {
+            if (ManagedPlacement) return;
             var area = Screen.PrimaryScreen?.WorkingArea ?? SystemInformation.WorkingArea;
             var size = Size.IsEmpty || Width < 10 ? GetPreferredSize(Size.Empty) : Size;
             Location = LocationFor(area, size, LogicalToDeviceUnits(ToastMargin));
@@ -80,8 +87,14 @@ namespace Fabx.Ui
         {
             base.OnShown(e);
             Place();   // the real size is known now
-            _hideTimer = new Timer { Interval = Math.Max(1, (int)AutoHideAfter.TotalMilliseconds) };
-            _hideTimer.Tick += (_, _) => { _hideTimer!.Stop(); Close(); };
+            if (_hideTimer == null)
+            {
+                _hideTimer = new Timer();
+                _hideTimer.Tick += (_, _) => { _hideTimer!.Stop(); Close(); };
+                HideTimersCreated++;
+            }
+            _hideTimer.Stop();
+            _hideTimer.Interval = Math.Max(1, (int)AutoHideAfter.TotalMilliseconds);
             _hideTimer.Start();
         }
 

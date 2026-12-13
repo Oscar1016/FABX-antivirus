@@ -412,6 +412,11 @@ namespace Fabx.Ui.Tests
             Assert.Equal(4, row.Length);
             Assert.Equal("motivo", row[1]);
             Assert.Equal("—", row[2]);
+            var forList = HistoryRows.EntryForList(new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "r", ImagePath = @"C:\Users\ana\Downloads\Hack.exe", Resource = @"C:\x\y.txt" });
+            Assert.Equal("Hack.exe", forList.Cells[2]);
+            Assert.Equal(@"C:\Users\ana\Downloads\Hack.exe", forList.ToolTip);
+            Assert.Equal(@"C:\x\y.txt", forList.Cells[3]);   // the resource keeps its whole path
+            Assert.Equal(Texts.Dash, HistoryRows.EntryForList(new HistoryEntry { Verdict = "x" }).Cells[2]);
             var approval = HistoryRows.Approval(new ApprovalView { Id = "a", Kind = ApprovalKind.Network, Signer = "Acme", ExeName = "tool.exe", CreatedUtc = DateTime.UtcNow }, Es);
             Assert.Contains("Internet", approval[0]);
             Assert.Contains("tool.exe", approval[1]);

@@ -36,18 +36,23 @@ namespace Fabx.Ui.Tests
 
         private static MemberView Member(string path, string? signer = null) => new() { Pid = 4242, ImagePath = path, Signer = signer, Sha256 = "9F2C41D7A0B35E86C1D4F7A92B6E03C85A17D4E9B2F60C38A1D5E7F94B20C6A3", SignatureState = signer == null ? "Unsigned" : "Valid" };
 
-        private static FrozenGroupView Group(FreezeKind kind) => new()
+        private static FrozenGroupView Group(FreezeKind kind)
         {
-            Group = "g-" + kind,
-            Kind = kind,
-            Culprit = Member(@"C:\Users\ana\Downloads\Hack Launcher.exe"),
-            Launcher = kind is FreezeKind.BrowserDebug or FreezeKind.QuarantinedChild ? Member(@"C:\Users\ana\Downloads\Updater.exe") : null,
-            Reason = "Abrió el cebo de contraseñas de Chrome.",
-            ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
-            FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
-            QuarantinesFile = true,
-            Members = { new MemberView { Pid = 4243, ImagePath = @"C:\Windows\System32\conhost.exe", Role = MemberRole.Child } },
-        };
+            var browser = kind == FreezeKind.BrowserDebug;
+            return new FrozenGroupView
+            {
+                Group = "g-" + kind,
+                Kind = kind,
+                // A browser driven through debugging: chrome.exe (signed) was launched by Updater.exe (unsigned, in Downloads).
+                Culprit = browser ? Member(@"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC") : Member(@"C:\Users\ana\Downloads\Hack Launcher.exe"),
+                Launcher = browser ? Member(@"C:\Users\ana\Downloads\Updater.exe") : kind == FreezeKind.QuarantinedChild ? Member(@"C:\Users\ana\Downloads\Updater.exe") : null,
+                Reason = "Abrió el cebo de contraseñas de Chrome.",
+                ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
+                FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
+                QuarantinesFile = true,
+                Members = { new MemberView { Pid = 4243, ImagePath = @"C:\Windows\System32\conhost.exe", Role = MemberRole.Child } },
+            };
+        }
 
         private static NetworkNoticeView Notice(bool enforced, string id = "n1", bool dismissed = false) => new()
         {

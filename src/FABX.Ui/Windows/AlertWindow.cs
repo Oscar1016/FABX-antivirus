@@ -1,19 +1,23 @@
 using System.Drawing;
 using System.Windows.Forms;
+using Fabx.Core.State;
 
 namespace Fabx.Ui
 {
-    /// <summary>The big alert for a frozen group (diseno 5.6): always on top and active, with the two buttons and "Ver detalles".</summary>
+    /// <summary>
+    /// The big alert for a frozen group (diseno 5.6): always on top and active. A warning glyph and the heading, the program, then
+    /// "Ver detalles" at the left and the two decisions (block first, then approve) aligned to the right.
+    /// </summary>
     public sealed class AlertWindow : ThemedForm
     {
         private readonly Button _block;
         private readonly Button _allow;
         private readonly TextBox _details;
-        private readonly Button _toggle;
+        private readonly LinkLabel _toggle;
 
         public AlertWindow(FreezeAlertView view, Texts texts, Theme? theme = null) : base(texts, theme)
         {
-            Text = view.Title;
+            Text = Caption;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -24,7 +28,8 @@ namespace Fabx.Ui
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
             var column = NewColumn();
-            AddLabel(column, view.Title, bold: true);
+            // The admin warning is the serious one: its heading is red.
+            AddHeading(column, view.Title, IconImage(SystemIcons.Warning, 20), view.Kind == FreezeKind.AdminRun ? Colors.Danger : null);
             for (var i = 0; i < view.Lines.Count; i++) AddLabel(column, view.Lines[i], bold: i == 0);
             if (view.Warning != null) AddLabel(column, view.Warning, bold: true, color: Colors.Danger);
 
@@ -32,7 +37,12 @@ namespace Fabx.Ui
             _block.Click += (_, _) => Choose(view.Block.Id);
             _allow = MakeButton(view.Allow.Text, primary: false, uac: view.Allow.NeedsUac);
             _allow.Click += (_, _) => Choose(view.Allow.Id);
-            column.Controls.Add(NewButtonRow(new[] { _block, _allow }));
+            _toggle = MakeLink(T.ViewDetails, ToggleDetails);
+
+            var decisions = NewButtonRow(new[] { _block, _allow });
+            decisions.WrapContents = false;
+            decisions.MaximumSize = Size.Empty;
+            column.Controls.Add(NewSplitRow(_toggle, decisions));
 
             _details = new TextBox
             {
@@ -41,22 +51,21 @@ namespace Fabx.Ui
                 ScrollBars = ScrollBars.Vertical,
                 Text = view.Details,
                 Visible = false,
-                Size = new Size(TextWidth, 150),
+                Size = new Size(ContentWidth, 150),
                 BackColor = Colors.Surface,
                 ForeColor = Colors.Fore,
                 BorderStyle = BorderStyle.FixedSingle,
             };
-            _toggle = MakeButton(T.ViewDetails, primary: false);
-            _toggle.Click += (_, _) =>
-            {
-                _details.Visible = !_details.Visible;
-                _toggle.Text = _details.Visible ? T.HideDetails : T.ViewDetails;
-            };
-            column.Controls.Add(_toggle);
             column.Controls.Add(_details);
             Controls.Add(column);
             // The first focus is on something harmless: a stray Enter or space must never close or approve a program.
             ActiveControl = _toggle;
+        }
+
+        private void ToggleDetails()
+        {
+            _details.Visible = !_details.Visible;
+            _toggle.Text = _details.Visible ? T.HideDetails : T.ViewDetails;
         }
 
         /// <summary>Esc closes the window without deciding: the program stays frozen and pending.</summary>

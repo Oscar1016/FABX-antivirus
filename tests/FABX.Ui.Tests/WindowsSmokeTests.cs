@@ -42,6 +42,13 @@ namespace Fabx.Ui.Tests
         internal static void Click(Button button) =>
             typeof(Button).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(button, new object[] { EventArgs.Empty });
 
+        /// <summary>LinkLabel raises LinkClicked (mouse and keyboard); call it the way the control does.</summary>
+        internal static void ClickLink(LinkLabel link) =>
+            typeof(LinkLabel).GetMethod("OnLinkClicked", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(link, new object[] { new LinkLabelLinkClickedEventArgs(link.Links[0]) });
+
+        internal static int ScreenX(Control c) => c.PointToScreen(Point.Empty).X;
+        internal static int ScreenY(Control c) => c.PointToScreen(Point.Empty).Y;
+
         internal static bool PressEscape(Form form) =>
             (bool)typeof(Form).GetMethod("ProcessDialogKey", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(form, new object[] { Keys.Escape })!;
 
@@ -110,7 +117,7 @@ namespace Fabx.Ui.Tests
             var chosen = new List<string>();
             form.Chosen += chosen.Add;
             _ = form.Handle;
-            var active = Assert.IsType<Button>(form.ActiveControl);
+            var active = Assert.IsType<LinkLabel>(form.ActiveControl);
             Assert.Equal(t.ViewDetails, active.Text);
             Assert.Null(form.AcceptButton);   // Enter cannot close or approve
             Assert.Null(form.CancelButton);
@@ -123,21 +130,146 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void Buttons_that_need_UAC_show_the_shield_style(string culture) => Sta(culture, t =>
+        public void Buttons_that_need_UAC_are_themed_flat_buttons_with_a_shield_image(string culture) => Sta(culture, t =>
         {
-            var alert = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t);
-            Assert.Equal(FlatStyle.System, alert.Descendants<Button>().Single(b => b.Text == t.ItsMine).FlatStyle);
-            Assert.Equal(FlatStyle.Flat, alert.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine).FlatStyle);
+            var alert = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t, Theme.Dark);
+            var allow = alert.Descendants<Button>().Single(b => b.Text == t.ItsMine);
+            Assert.Equal(FlatStyle.Flat, allow.FlatStyle);
+            Assert.NotNull(allow.Image);
+            Assert.Equal(allow.LogicalToDeviceUnits(16), allow.Image!.Width);
+            Assert.Equal(Theme.Dark.ButtonBack, allow.BackColor);
+            Assert.Null(alert.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine).Image);
             _ = alert.Handle;
             alert.Dispose();
 
             var toast = new NetworkToast(NoticeView.From(Notice(), t), t);
-            var styles = toast.Descendants<Button>().ToDictionary(b => b.Text, b => b.FlatStyle);
-            Assert.Equal(FlatStyle.System, styles[t.AllowInternet]);
-            Assert.Equal(FlatStyle.System, styles[t.AllowFolderAlways]);
-            Assert.Equal(FlatStyle.Flat, styles[t.KeepBlocked]);
-            Assert.Equal(FlatStyle.Flat, styles[t.CloseProgram]);
+            var images = toast.Descendants<Button>().ToDictionary(b => b.Text, b => b.Image);
+            Assert.NotNull(images[t.AllowInternet]);
+            Assert.Null(images[t.KeepBlocked]);
+            Assert.Null(images[t.CloseProgram]);
             toast.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void The_highlighted_button_is_never_an_approval(string culture) => Sta(culture, t =>
+        {
+            var toast = new NetworkToast(NoticeView.From(Notice(), t), t, Theme.Light);
+            var texts = toast.Descendants<Button>().Select(b => b.Text).ToList();
+            Assert.Equal(new[] { t.AllowInternet, t.KeepBlocked, t.CloseProgram }, texts);   // the design's order
+            Button B(string text) => toast.Descendants<Button>().Single(b => b.Text == text);
+            Assert.Equal(Theme.Light.ButtonBack, B(t.AllowInternet).BackColor);
+            Assert.Equal(Theme.Light.Accent, B(t.KeepBlocked).BackColor);
+            Assert.Equal(Theme.Light.ButtonBack, B(t.CloseProgram).BackColor);
+            toast.Dispose();
+
+            // Whatever the order, a button that needs UAC is never the primary one.
+            var only = new InfoToast("a", "b", t, "c", theme: Theme.Light);
+            Assert.Equal(Theme.Light.Accent, only.Descendants<Button>().Single().BackColor);   // not an approval: still highlighted
+            only.Dispose();
+
+            var alert = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t, Theme.Light);
+            Assert.Equal(Theme.Light.Accent, alert.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine).BackColor);
+            Assert.Equal(Theme.Light.ButtonBack, alert.Descendants<Button>().Single(b => b.Text == t.ItsMine).BackColor);
+            alert.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void Captions_say_only_FABX_and_headings_are_large_with_a_glyph(string culture) => Sta(culture, t =>
+        {
+            var decoy = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t, Theme.Light);
+            Assert.Equal("FABX", decoy.Text);
+            var heading = decoy.Descendants<Label>().Single(l => l.Text == t.AlertTitle);
+            Assert.Equal(12f, heading.Font.SizeInPoints);
+            Assert.Equal(Theme.Light.Fore, heading.ForeColor);
+            var glyph = decoy.Descendants<PictureBox>().Single();
+            Assert.NotNull(glyph.Image);
+            Assert.Equal(decoy.LogicalToDeviceUnits(20), glyph.Image.Width);
+            Assert.True(ReferenceEquals(glyph.Parent, heading.Parent));
+            decoy.Dispose();
+
+            var admin = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.AdminRun), t), t, Theme.Light);
+            Assert.Equal(Theme.Light.Danger, admin.Descendants<Label>().Single(l => l.Text == t.AlertTitle).ForeColor);
+            admin.Dispose();
+
+            var confirm = new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t, Theme.Light);
+            Assert.Equal("FABX", confirm.Text);
+            var confirmHeading = confirm.Descendants<Label>().Single(l => l.Text == ConfirmView.ForRelease(Group(FreezeKind.Decoy), t).Title);
+            Assert.Equal(12f, confirmHeading.Font.SizeInPoints);
+            Assert.NotNull(confirm.Descendants<PictureBox>().Single().Image);
+            confirm.Dispose();
+
+            var toast = new NetworkToast(NoticeView.From(Notice(), t), t, Theme.Light);
+            Assert.Equal(12f, toast.Descendants<Label>().Single(l => l.Text == "x.exe").Font.SizeInPoints);
+            toast.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void AlertWindow_has_the_details_link_at_the_left_and_the_decisions_right_on_one_row(string culture) => Sta(culture, t =>
+        {
+            var form = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t);
+            ShowOffScreen(form);
+            var link = form.Descendants<LinkLabel>().Single(l => l.Text == t.ViewDetails);
+            var block = form.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine);
+            var allow = form.Descendants<Button>().Single(b => b.Text == t.ItsMine);
+            Assert.True(ScreenX(link) < ScreenX(block));
+            Assert.True(ScreenX(block) < ScreenX(allow));   // blocking first, then the approval
+            Assert.Equal(ScreenY(block), ScreenY(allow));
+            Assert.True(Math.Abs(ScreenY(link) + link.Height / 2 - (ScreenY(block) + block.Height / 2)) <= block.Height / 2);
+            var row = link.Parent;   // the row that holds the link and the buttons
+            var rowRight = ScreenX(row) + row.Width;
+            Assert.True(rowRight - (ScreenX(allow) + allow.Width) <= allow.LogicalToDeviceUnits(16), "the buttons are right aligned");
+
+            // The link still shows and hides the details.
+            var details = form.Descendants<TextBox>().Single();
+            Assert.False(details.Visible);
+            ClickLink(link);
+            Assert.True(details.Visible);
+            Assert.Equal(t.HideDetails, link.Text);
+            form.Close(); form.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void Toasts_have_a_header_row_and_the_close_cross_decides_nothing(string culture) => Sta(culture, t =>
+        {
+            var form = new NetworkToast(NoticeView.From(Notice(), t), t);
+            var chosen = new List<string>();
+            form.Chosen += chosen.Add;
+            Assert.Contains(form.Descendants<Label>(), l => l.Text == "FABX");
+            var shield = form.Descendants<PictureBox>().Single();
+            Assert.Equal(shield.LogicalToDeviceUnits(16), shield.Image.Width);
+            var cross = form.Descendants<Label>().Single(l => l.Text == "\u00D7");
+            ShowOffScreen(form);
+            typeof(Control).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(cross, new object[] { EventArgs.Empty });
+            Application.DoEvents();
+            Assert.True(form.IsDisposed);
+            Assert.Empty(chosen);
+
+            foreach (var other in new ToastForm[] { new InfoToast("a", "b", t), new LearningPrompt(t) })
+            {
+                Assert.Contains(other.Descendants<Label>(), l => l.Text == "FABX");
+                Assert.Contains(other.Descendants<Label>(), l => l.Text == "\u00D7");
+                Assert.Single(other.Descendants<PictureBox>());
+                other.Dispose();
+            }
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void Toast_folder_option_is_a_link_under_the_buttons_only_when_approvable(string culture) => Sta(culture, t =>
+        {
+            var toast = new NetworkToast(NoticeView.From(Notice(), t), t);
+            var link = toast.Descendants<LinkLabel>().Single();
+            Assert.Equal(t.AllowFolderAlways, link.Text);
+            Assert.DoesNotContain(toast.Descendants<Button>(), b => b.Text == t.AllowFolderAlways);
+            ShowOffScreen(toast);
+            var buttons = toast.Descendants<Button>().ToList();
+            Assert.True(buttons.All(b => ScreenY(b) == ScreenY(buttons[0])), "the three buttons share one row");
+            Assert.True(ScreenY(link) > ScreenY(buttons[0]) + buttons[0].Height - 1);
+            toast.Close(); toast.Dispose();
+
+            var noFolder = Notice(); noFolder.FolderApprovable = false;
+            var plain = new NetworkToast(NoticeView.From(noFolder, t), t);
+            Assert.Empty(plain.Descendants<LinkLabel>());
+            plain.Dispose();
         });
 
         [Theory, MemberData(nameof(Cultures))]
@@ -225,8 +357,9 @@ namespace Fabx.Ui.Tests
             form.Chosen += chosen.Add;
             _ = form.Handle;
             foreach (var b in form.Descendants<Button>().ToList()) Click(b);
+            foreach (var l in form.Descendants<LinkLabel>().ToList()) ClickLink(l);
             form.Dispose();
-            Assert.Equal(new[] { Actions.AllowInternet, Actions.AllowFolder, Actions.KeepBlocked, Actions.Close }, chosen);
+            Assert.Equal(new[] { Actions.AllowInternet, Actions.KeepBlocked, Actions.Close, Actions.AllowFolder }, chosen);
         });
 
         [Theory, MemberData(nameof(Cultures))]
@@ -293,16 +426,51 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void HistoryWindow_escape_closes_and_columns_follow_the_dpi(string culture) => Sta(culture, t =>
+        public void HistoryWindow_escape_closes(string culture) => Sta(culture, t =>
         {
             var form = SampleHistory(t);
-            _ = form.Handle;
-            var list = form.Descendants<ListView>().First();
-            Assert.Equal(form.LogicalToDeviceUnits(140), list.Columns[0].Width);
             ShowOffScreen(form);
             Assert.True(PressEscape(form));
             Application.DoEvents();
             Assert.True(form.IsDisposed);
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void HistoryWindow_columns_fit_their_content_and_the_last_one_fills_the_width(string culture) => Sta(culture, t =>
+        {
+            var form = SampleHistory(t);
+            ShowOffScreen(form);
+            var list = form.Descendants<ListView>().First();
+
+            var dateText = TextRenderer.MeasureText("2026-12-08 18:30:00", form.Font).Width;
+            Assert.True(list.Columns[0].Width >= dateText, "the date column shows the whole date");
+            Assert.True(list.Columns[0].Width < form.LogicalToDeviceUnits(200), "...and is not wider than its content needs");
+
+            int Filled() => list.Columns.Cast<ColumnHeader>().Sum(c => c.Width);
+            Assert.True(Math.Abs(Filled() - list.ClientSize.Width) <= 2, $"columns {Filled()} vs list {list.ClientSize.Width}");
+            var before = list.Columns[list.Columns.Count - 1].Width;
+            form.ClientSize = new Size(form.ClientSize.Width + 300, form.ClientSize.Height);
+            Application.DoEvents();
+            Assert.True(list.Columns[list.Columns.Count - 1].Width > before, "the last column grows with the window");
+            Assert.True(Math.Abs(Filled() - list.ClientSize.Width) <= 2);
+
+            foreach (var other in form.Descendants<ListView>().Skip(1))
+                Assert.True(Math.Abs(other.Columns.Cast<ColumnHeader>().Sum(c => c.Width) - other.ClientSize.Width) <= 2 || !other.Visible);
+            form.Close(); form.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void HistoryWindow_shows_file_names_with_the_full_path_as_tooltip(string culture) => Sta(culture, t =>
+        {
+            var form = SampleHistory(t);
+            var list = form.Descendants<ListView>().First();
+            Assert.True(list.ShowItemToolTips);
+            var item = list.Items.Cast<ListViewItem>().Single(i => i.ToolTipText == @"C:\a.exe");
+            Assert.Equal("a.exe", item.SubItems[2].Text);
+            var notices = form.Descendants<ListView>().Last();
+            Assert.Equal("x.exe", notices.Items[0].SubItems[0].Text);
+            Assert.Equal(@"C:\Users\Test\x.exe", notices.Items[0].ToolTipText);
+            form.Dispose();
         });
 
         [Theory, MemberData(nameof(Cultures))]

@@ -16,6 +16,7 @@ namespace Fabx.Ui
         internal const int ToastMargin = 16;
 
         private Timer? _hideTimer;
+        private readonly ToolTip _tip = new();
 
         public TimeSpan AutoHideAfter { get; set; } = TimeSpan.FromSeconds(20);
 
@@ -37,20 +38,77 @@ namespace Fabx.Ui
             Padding = new Padding(1);
 
             var column = NewColumn(Colors.Surface, padding: 12);
-            AddLabel(column, title, bold: true);
+            column.Controls.Add(NewHeader());
+            AddHeading(column, title);
             if (!string.IsNullOrEmpty(text)) AddLabel(column, text!);
+
+            // One row of buttons where it fits; the advanced "whole folder" option is a link under them.
             var buttons = new List<Button>();
+            ViewAction? folder = null;
             var first = true;
             foreach (var action in actions)
             {
+                if (action.Id == Actions.AllowFolder) { folder = action; continue; }
                 var id = action.Id;
-                var button = MakeButton(action.Text, primary: first, uac: action.NeedsUac);
+                // The highlighted button is the first one that does not approve anything (never one that needs UAC).
+                var primary = first && !action.NeedsUac;
+                var button = MakeButton(action.Text, primary, uac: action.NeedsUac);
                 button.Click += (_, _) => Choose(id);
                 buttons.Add(button);
-                first = false;
+                if (primary) first = false;
             }
             if (buttons.Count > 0) column.Controls.Add(NewButtonRow(buttons));
+            if (folder != null)
+            {
+                var id = folder.Id;
+                column.Controls.Add(MakeLink(folder.Text, () => Choose(id)));
+            }
             Controls.Add(column);
+        }
+
+        protected override int ContentWidth => 440;
+
+        /// <summary>The small header: the FABX shield, "FABX" and a cross that closes the toast (no decision: the notice stays pending).</summary>
+        private Control NewHeader()
+        {
+            var shield = MakePicture(ShieldImage(16));
+            shield.Margin = new Padding(0, 0, 6, 0);
+            var name = new Label { Text = Caption, AutoSize = true, Font = BoldFont, ForeColor = Colors.Muted, BackColor = Color.Transparent, Margin = new Padding(0), UseMnemonic = false };
+            var cross = new Label
+            {
+                Text = "\u00D7",
+                AutoSize = true,
+                Font = HeadingFont,
+                ForeColor = Colors.Muted,
+                BackColor = Color.Transparent,
+                Cursor = Cursors.Hand,
+                Margin = new Padding(0, -4, 0, 0),
+                UseMnemonic = false,
+            };
+            cross.MouseEnter += (_, _) => cross.ForeColor = Colors.Fore;
+            cross.MouseLeave += (_, _) => cross.ForeColor = Colors.Muted;
+            cross.Click += (_, _) => Close();
+            _tip.SetToolTip(cross, T.Close);
+
+            var row = new TableLayoutPanel
+            {
+                ColumnCount = 3,
+                RowCount = 1,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(ContentWidth, 0),
+                Margin = new Padding(0, 0, 0, 8),
+                BackColor = Color.Transparent,
+            };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            shield.Anchor = AnchorStyles.Left; name.Anchor = AnchorStyles.Left; cross.Anchor = AnchorStyles.Right;
+            row.Controls.Add(shield, 0, 0);
+            row.Controls.Add(name, 1, 0);
+            row.Controls.Add(cross, 2, 0);
+            return row;
         }
 
         protected override bool ShowWithoutActivation => true;
@@ -100,7 +158,7 @@ namespace Fabx.Ui
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _hideTimer?.Dispose(); _hideTimer = null; }
+            if (disposing) { _hideTimer?.Dispose(); _hideTimer = null; _tip.Dispose(); }
             base.Dispose(disposing);
         }
     }

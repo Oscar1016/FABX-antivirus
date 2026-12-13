@@ -40,9 +40,10 @@ namespace Fabx.Ui
             ClientSize = new Size(820, 480);
             MinimumSize = new Size(560, 320);
 
-            _history = NewList(140, 280, 220, 160, T.ColDate, T.ColWhat, T.ColProgram, T.ColResource);
-            _approvals = NewList(190, 380, 160, T.ColKind, T.ColDetail, T.ColDate);
-            _notices = NewList(460, 160, 160, T.ColProgram, T.ColKind, T.ColDate);
+            // Widths: >0 fixed (logical pixels), 0 fits the content, -1 takes the rest of the width.
+            _history = NewList(new[] { 0, 280, 200, -1 }, T.ColDate, T.ColWhat, T.ColProgram, T.ColResource);
+            _approvals = NewList(new[] { 0, -1, 0 }, T.ColKind, T.ColDetail, T.ColDate);
+            _notices = NewList(new[] { -1, 0, 0 }, T.ColProgram, T.ColKind, T.ColDate);
             _approvals.SelectedIndexChanged += (_, _) => SelectApprovalIndex(_approvals.SelectedIndices.Count > 0 ? _approvals.SelectedIndices[0] : -1);
             _notices.SelectedIndexChanged += (_, _) => SelectNoticeIndex(_notices.SelectedIndices.Count > 0 ? _notices.SelectedIndices[0] : -1);
 
@@ -99,28 +100,59 @@ namespace Fabx.Ui
             return button;
         }
 
-        /// <summary>Column widths are in logical pixels, scaled by the window's DPI. The header is drawn by hand so the dark theme reaches it.</summary>
-        private ListView NewList(params object[] widthsThenNames)
+        private readonly Dictionary<ListView, int[]> _widths = new();
+
+        /// <summary>The header is drawn by hand so the dark theme reaches it; column widths follow <see cref="FitColumns"/>.</summary>
+        private ListView NewList(int[] widths, params string[] names)
         {
-            var count = widthsThenNames.Length / 2;
             var list = new ListView
             {
                 View = View.Details,
                 FullRowSelect = true,
                 HideSelection = false,
                 MultiSelect = false,
+                ShowItemToolTips = true,
                 BackColor = Colors.Surface,
                 ForeColor = Colors.Fore,
                 BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable,
                 OwnerDraw = true,
             };
-            for (var i = 0; i < count; i++)
-                list.Columns.Add((string)widthsThenNames[count + i], LogicalToDeviceUnits((int)widthsThenNames[i]));
+            foreach (var name in names) list.Columns.Add(name, LogicalToDeviceUnits(120));
+            _widths[list] = widths;
             list.DrawColumnHeader += DrawHeader;
             list.DrawItem += (_, e) => e.DrawDefault = true;
             list.DrawSubItem += (_, e) => e.DrawDefault = true;
+            list.SizeChanged += (_, _) => FitColumns(list);
             return list;
+        }
+
+        /// <summary>
+        /// Fixed columns keep their (scaled) width, "content" columns are as wide as their widest text, and the "rest" column takes
+        /// what is left, so the table fills the window and follows its size.
+        /// </summary>
+        private void FitColumns(ListView list)
+        {
+            var widths = _widths[list];
+            var padding = LogicalToDeviceUnits(24);
+            var used = 0;
+            var rest = -1;
+            for (var i = 0; i < widths.Length; i++)
+            {
+                if (widths[i] < 0) { rest = i; continue; }
+                int w;
+                if (widths[i] > 0) w = LogicalToDeviceUnits(widths[i]);
+                else
+                {
+                    w = TextRenderer.MeasureText(list.Columns[i].Text, BoldFont).Width;
+                    foreach (ListViewItem item in list.Items)
+                        w = Math.Max(w, TextRenderer.MeasureText(item.SubItems[i].Text, Font).Width);
+                    w += padding;
+                }
+                list.Columns[i].Width = w;
+                used += w;
+            }
+            if (rest >= 0) list.Columns[rest].Width = Math.Max(LogicalToDeviceUnits(120), list.ClientSize.Width - used);
         }
 
         private void DrawHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
@@ -145,6 +177,7 @@ namespace Fabx.Ui
             _export.Visible = index == 0;
             _remove.Visible = index == 1;
             _allowInternet.Visible = _allowFolder.Visible = _closeProgram.Visible = index == 2;
+            FitColumns(index == 0 ? _history : index == 1 ? _approvals : _notices);
         }
 
         /// <summary>Replaces what the window shows. Entries come oldest first (as the service gives them); the newest is listed first.</summary>
@@ -153,22 +186,23 @@ namespace Fabx.Ui
             _entries = entries.ToList();
             _approvalData = approvals.ToList();
             _noticeData = withoutInternet.ToList();
-            Fill(_history, Enumerable.Reverse(_entries).Select(HistoryRows.Entry));
-            Fill(_approvals, _approvalData.Select(a => HistoryRows.Approval(a, T)));
-            Fill(_notices, _noticeData.Select(n => HistoryRows.Notice(n, T)));
+            Fill(_history, Enumerable.Reverse(_entries).Select(HistoryRows.EntryForList).Select(r => (r.Cells, r.ToolTip)));
+            Fill(_approvals, _approvalData.Select(a => (HistoryRows.Approval(a, T), (string?)null)));
+            Fill(_notices, _noticeData.Select(n => (HistoryRows.Notice(n, T), string.IsNullOrWhiteSpace(n.ImagePath) ? null : n.ImagePath)));
             SelectApprovalIndex(-1);
             SelectNoticeIndex(-1);
         }
 
-        private static void Fill(ListView list, IEnumerable<string[]> rows)
+        private void Fill(ListView list, IEnumerable<(string[] Cells, string? ToolTip)> rows)
         {
             list.BeginUpdate();
             try
             {
                 list.Items.Clear();
-                foreach (var row in rows) list.Items.Add(new ListViewItem(row));
+                foreach (var row in rows) list.Items.Add(new ListViewItem(row.Cells) { ToolTipText = row.ToolTip ?? "" });
             }
             finally { list.EndUpdate(); }
+            FitColumns(list);
         }
 
         /// <summary>Selects the approval at this position (the one the "Quitar aprobación" button acts on) and shows that list.</summary>

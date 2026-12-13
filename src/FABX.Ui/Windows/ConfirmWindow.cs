@@ -11,7 +11,7 @@ namespace Fabx.Ui
     {
         public ConfirmWindow(ConfirmView view, Texts texts, Theme? theme = null) : base(texts, theme)
         {
-            Text = view.Title;
+            Text = Caption;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -21,7 +21,7 @@ namespace Fabx.Ui
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
             var column = NewColumn();
-            AddLabel(column, view.Title, bold: true);
+            AddHeading(column, view.Title, IconImage(SystemIcons.Shield, 20));
             AddField(column, T.LabelProgram, view.ProgramName);
             AddField(column, T.LabelPath, view.ImagePath);
             AddField(column, T.LabelSigner, view.Signer);

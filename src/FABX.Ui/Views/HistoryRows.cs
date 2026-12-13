@@ -15,6 +15,17 @@ namespace Fabx.Ui
             Fmt.OrDash(e.Resource),
         };
 
+        /// <summary>A row of a list: the cells shown and the tooltip (the full path of the program, when it has one).</summary>
+        public sealed record ListRow(string[] Cells, string? ToolTip);
+
+        /// <summary>The history list shows the program's file name; the whole path is the tooltip. The export keeps the whole path (<see cref="Entry"/>).</summary>
+        public static ListRow EntryForList(HistoryEntry e)
+        {
+            var cells = Entry(e);
+            cells[2] = Fmt.FileName(e.ImagePath);
+            return new ListRow(cells, string.IsNullOrWhiteSpace(e.ImagePath) ? null : e.ImagePath);
+        }
+
         /// <summary>Type, detail, date.</summary>
         public static string[] Approval(ApprovalView a, Texts t)
         {
@@ -28,10 +39,10 @@ namespace Fabx.Ui
             return new[] { kind, detail, Fmt.IsSet(a.CreatedUtc) ? Fmt.LocalDateTime(a.CreatedUtc) : Texts.Dash };
         }
 
-        /// <summary>Program, state, date.</summary>
+        /// <summary>Program (file name), state, date.</summary>
         public static string[] Notice(NetworkNoticeView n, Texts t) => new[]
         {
-            Fmt.OrDash(n.ImagePath),
+            Fmt.FileName(n.ImagePath),
             n.Enforced ? t.BlockedTag : t.StillHasInternetTag,
             Fmt.IsSet(n.TimeUtc) ? Fmt.LocalDateTime(n.TimeUtc) : Texts.Dash,
         };

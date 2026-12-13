@@ -38,8 +38,10 @@ namespace Fabx.Ui
         {
             if (current == null) return new TrayUpdate { Icon = TrayIconState.Offline };
 
-            var knownGroups = new HashSet<string>(previous?.Frozen.Select(g => g.Group) ?? Enumerable.Empty<string>());
-            var knownNotices = new HashSet<string>(previous?.WithoutInternet.Select(n => n.Id) ?? Enumerable.Empty<string>());
+            // Another engine (the service restarted): what it lists is new to this tray even if an id was seen before (a closed alert reopens).
+            var seen = previous != null && previous.EngineId == current.EngineId ? previous : null;
+            var knownGroups = new HashSet<string>(seen?.Frozen.Select(g => g.Group) ?? Enumerable.Empty<string>());
+            var knownNotices = new HashSet<string>(seen?.WithoutInternet.Select(n => n.Id) ?? Enumerable.Empty<string>());
             var attention = current.Frozen.Count > 0 || current.WithoutInternet.Any(n => !n.Dismissed) || (current.ProposeFreezing && !freezingProposalSnoozed);
 
             return new TrayUpdate

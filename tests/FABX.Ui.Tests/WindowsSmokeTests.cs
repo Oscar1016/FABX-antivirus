@@ -399,6 +399,31 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
+        public void HistoryWindow_keeps_the_selected_approval_and_notice_when_the_data_is_replaced(string culture) => Sta(culture, t =>
+        {
+            var form = SampleHistory(t);
+            _ = form.Handle;
+            form.SelectApproval(1);
+            form.SelectNotice(0);
+            Assert.Equal("a2", form.SelectedApprovalId);
+            Assert.Equal("n1", form.SelectedNoticeId);
+
+            // The same data again, in another order: the selection follows the ids.
+            form.SetData(new HistoryEntry[0],
+                new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } },
+                new[] { new NetworkNoticeView { Id = "d", ImagePath = @"C:\Users\Test\d.exe", Enforced = true }, Notice(id: "n1") });
+            Assert.Equal("a2", form.SelectedApprovalId);
+            Assert.Equal("n1", form.SelectedNoticeId);
+            Click(form.Descendants<Button>().First(b => b.Text == t.RemoveApproval));
+
+            // What was selected is gone: nothing is selected (never another item).
+            form.SetData(new HistoryEntry[0], new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" } }, new NetworkNoticeView[0]);
+            Assert.Null(form.SelectedApprovalId);
+            Assert.Null(form.SelectedNoticeId);
+            form.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
         public void HistoryWindow_notices_are_actionable_including_dismissed_ones(string culture) => Sta(culture, t =>
         {
             var form = SampleHistory(t);

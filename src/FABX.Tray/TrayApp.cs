@@ -38,6 +38,7 @@ namespace Fabx.Tray
         private readonly NotifyIcon _icon;
         private readonly Dictionary<TrayIconState, Icon> _icons = new();
         private readonly ToastStack _toasts = new();
+        private readonly HashSet<ToastForm> _allToasts = new();
         private readonly AlertBatcher _batcher = new();
         private readonly Timer _timer = new() { Interval = 1000 };
         private readonly StatusLoop _loop;
@@ -91,7 +92,12 @@ namespace Fabx.Tray
 
         // ---- threading helpers ----
 
-        private void Post(Action action) => _ui.Post(_ => { if (!_exiting) Guard(action); }, null);
+        private void Post(Action action)
+        {
+            if (_exiting) return;
+            try { _ui.Post(_ => { if (!_exiting) Guard(action); }, null); }
+            catch (Exception e) when (e is ObjectDisposedException || e is InvalidOperationException) { }   // the context is gone: the tray is leaving
+        }
 
         private static void Guard(Action action)
         {
@@ -107,16 +113,35 @@ namespace Fabx.Tray
             {
                 _online = false;
                 ShowState(TrayIconState.Offline, _t.NotRunning);
+                // Nothing is decided while the service is away: its ids may not exist when it comes back.
+                foreach (var toast in _noticeToasts.Values.ToList()) toast.Close();
+                SetWaiting(true);
                 return;
             }
-            // An action's answer can arrive after a newer status from the long poll: older numbers of the same engine are stale.
-            if (_status != null && _status.EngineId == status.EngineId && status.Version < _status.Version) return;
+            var change = TrayLogic.Classify(_status, status, _online);
+            // Older numbers of the same engine are stale (an action's answer after a newer long poll); the same number while online
+            // is a long poll ending by its cap: nothing changed, so nothing is redrawn and no window loses its selection.
+            if (change != StatusChange.Changed) return;
+            var reloadHistory = TrayLogic.NeedsHistoryRefresh(_status, status);
 
             var update = TrayState.Next(_status, status, _session, Snoozed);
             _status = status;
             _online = true;
             ShowState(update.Icon, TooltipFor(status, update.Icon));
             Reconcile(status, update);
+            SetWaiting(false);
+            if (_history != null && reloadHistory) RefreshHistory();
+        }
+
+        /// <summary>While the service is away its alert windows wait: no button works and the caption says why.</summary>
+        private void SetWaiting(bool waiting)
+        {
+            foreach (var window in _alertWindows.Values)
+            {
+                if (window.IsDisposed) continue;
+                window.SetBusy(waiting);
+                window.Text = waiting ? ThemedForm.Caption + " — " + _t.NotRunning : ThemedForm.Caption;
+            }
         }
 
         private bool Snoozed => DateTime.UtcNow < _snoozedUntilUtc;
@@ -151,8 +176,6 @@ namespace Fabx.Tray
 
             if (!status.ProposeFreezing) _learning?.Close();
             else if (update.ProposeFreezing) ShowLearning();
-
-            if (_history != null) RefreshHistory();
         }
 
         // ---- timer ----
@@ -165,7 +188,8 @@ namespace Fabx.Tray
                 _snoozedUntilUtc = DateTime.MinValue;
                 if (_online && _status != null && _status.ProposeFreezing)
                 {
-                    ShowState(TrayState.Next(_status, _status, _session, false).Icon, TooltipFor(_status, TrayIconState.Attention));
+                    var icon = TrayState.Next(_status, _status, _session, false).Icon;
+                    ShowState(icon, TooltipFor(_status, icon));
                     ShowLearning();
                 }
             }
@@ -208,7 +232,7 @@ namespace Fabx.Tray
                 RunAction(new PipeRequest { Op = Ops.CloseGroup, Id = group }, ok =>
                 {
                     if (window.IsDisposed) return;
-                    if (ok) window.Close(); else window.SetBusy(false);
+                    if (ok) window.Close(); else window.SetBusy(!_online);
                 });
             }
             else if (action == Actions.Allow) Approve("release", group, folder: false);
@@ -226,7 +250,7 @@ namespace Fabx.Tray
                 if (_noticeToasts.TryGetValue(id, out var current) && ReferenceEquals(current, toast)) _noticeToasts.Remove(id);
                 toast.Dispose();
             };
-            _toasts.Add(toast);
+            AddToast(toast);
         }
 
         private void OnNoticeChosen(ToastForm toast, string id, string action)
@@ -245,8 +269,10 @@ namespace Fabx.Tray
             if (_learning != null && !_learning.IsDisposed) return;
             var prompt = new LearningPrompt(_t, _theme) { ActivateOnShow = false, AutoHideAfter = TimeSpan.FromMinutes(2) };
             _learning = prompt;
+            var chosen = false;
             prompt.Chosen += action => Guard(() =>
             {
+                chosen = true;
                 prompt.Close();
                 if (action == Actions.Enable) EnableFreezing();
                 else if (action == Actions.Later) Snooze();
@@ -255,15 +281,26 @@ namespace Fabx.Tray
             {
                 if (ReferenceEquals(_learning, prompt)) _learning = null;
                 prompt.Dispose();
+                // It went away by itself (auto-hide, the cross): offer it again in 24 hours, like "Más tarde".
+                if (!chosen && !_exiting && _online && _status != null && _status.ProposeFreezing && !Snoozed) Snooze();
             };
-            _toasts.Add(prompt);
+            AddToast(prompt);
         }
 
         /// <summary>"Más tarde": ask again after 24 hours (in memory: a restart of the tray asks again).</summary>
         private void Snooze()
         {
             _snoozedUntilUtc = DateTime.UtcNow + SnoozeFor;
-            if (_status != null && _online) ShowState(TrayState.Next(_status, _status, _session, true).Icon, TooltipFor(_status, TrayState.Next(_status, _status, _session, true).Icon));
+            if (_status == null || !_online) return;
+            var icon = TrayState.Next(_status, _status, _session, true).Icon;
+            ShowState(icon, TooltipFor(_status, icon));
+        }
+
+        private void AddToast(ToastForm toast)
+        {
+            _allToasts.Add(toast);
+            toast.FormClosed += (_, _) => _allToasts.Remove(toast);
+            _toasts.Add(toast);
         }
 
         private void ShowInfo(string title, string text)
@@ -271,18 +308,18 @@ namespace Fabx.Tray
             var toast = new InfoToast(title, text, _t, _t.Understood, Actions.Close, _theme) { ActivateOnShow = false };
             toast.Chosen += _ => Guard(toast.Close);
             toast.FormClosed += (_, _) => toast.Dispose();
-            _toasts.Add(toast);
+            AddToast(toast);
         }
 
         private void ShowPendingAlerts()
         {
-            if (_status == null) return;
+            if (_status == null || !_online) return;
             foreach (var group in _status.Frozen) OpenAlert(group, activate: true);
         }
 
         private void ShowPendingNotices()
         {
-            if (_status == null) return;
+            if (_status == null || !_online) return;
             foreach (var notice in _status.WithoutInternet.Where(n => !n.Dismissed)) ShowNoticeToast(notice);
         }
 
@@ -297,9 +334,9 @@ namespace Fabx.Tray
             var frozen = _status?.Frozen.Count ?? 0;
             var notices = _status?.WithoutInternet.Count(n => !n.Dismissed) ?? 0;
             _miAlerts.Text = _t.MenuPendingAlerts(frozen);
-            _miAlerts.Enabled = frozen > 0;
+            _miAlerts.Enabled = _online && frozen > 0;
             _miNotices.Text = _t.MenuWithoutInternet(notices);
-            _miNotices.Enabled = notices > 0;
+            _miNotices.Enabled = _online && notices > 0;
             _miHistory.Enabled = _online;
             _miEnable.Visible = _online && _status != null && _status.ProposeFreezing;
         }
@@ -323,9 +360,8 @@ namespace Fabx.Tray
                 if (ReferenceEquals(_history, window)) _history = null;
                 window.Dispose();
             };
-            window.SetData(_historyEntries, _status?.Approvals ?? new List<ApprovalView>(), _status?.WithoutInternet ?? new List<NetworkNoticeView>());
             window.Show();
-            RefreshHistory();
+            RefreshHistory();   // fills the window (once) when the history arrives
         }
 
         private void RefreshHistory()
@@ -370,6 +406,12 @@ namespace Fabx.Tray
         /// <summary>A tray-level call to the service, off the UI thread. One at a time per operation and id (a double click is one request).</summary>
         private void RunAction(PipeRequest request, Action<bool>? done = null)
         {
+            if (!_online)
+            {
+                ShowInfo(ThemedForm.Caption, _t.NotRunning);
+                done?.Invoke(false);
+                return;
+            }
             var key = request.Op + "|" + request.Id;
             if (!_busy.Add(key)) return;
             Task.Run(() =>
@@ -395,7 +437,9 @@ namespace Fabx.Tray
         /// </summary>
         private void Approve(string verb, string id, bool folder)
         {
-            if (id.Length == 0 || id.Any(c => c == '"' || char.IsControl(c)))
+            if (!_online) { ShowInfo(ThemedForm.Caption, _t.NotRunning); return; }
+            var arguments = TrayLogic.ApproveArguments(verb, id, folder);
+            if (arguments == null)
             {
                 ShowInfo(ThemedForm.Caption, _t.ApproveLaunchFailed);
                 return;
@@ -407,7 +451,7 @@ namespace Fabx.Tray
             void Release() { if (released) return; released = true; Post(() => _busy.Remove(key)); }
             try
             {
-                var info = new ProcessStartInfo(Path.Combine(_folder, ApproveExe), verb + " \"" + id + "\"" + (folder ? " --folder" : ""))
+                var info = new ProcessStartInfo(Path.Combine(_folder, ApproveExe), arguments)
                 {
                     UseShellExecute = true,
                     WorkingDirectory = _folder,
@@ -446,6 +490,7 @@ namespace Fabx.Tray
             _icon.Dispose();
             foreach (var window in _alertWindows.Values.ToList()) window.Close();
             foreach (var toast in _noticeToasts.Values.ToList()) toast.Close();
+            foreach (var toast in _allToasts.ToList()) toast.Close();
             _learning?.Close();
             _history?.Close();
             ExitThread();

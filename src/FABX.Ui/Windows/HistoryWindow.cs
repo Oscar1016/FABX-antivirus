@@ -180,9 +180,21 @@ namespace Fabx.Ui
             FitColumns(index == 0 ? _history : index == 1 ? _approvals : _notices);
         }
 
-        /// <summary>Replaces what the window shows. Entries come oldest first (as the service gives them); the newest is listed first.</summary>
+        /// <summary>The id of the approval selected in the list (null when none); the button "Quitar aprobación" acts on it.</summary>
+        public string? SelectedApprovalId => _selectedApproval >= 0 && _selectedApproval < _approvalData.Count ? _approvalData[_selectedApproval].Id : null;
+
+        /// <summary>The id of the program without internet selected in the list (null when none).</summary>
+        public string? SelectedNoticeId => _selectedNotice >= 0 && _selectedNotice < _noticeData.Count ? _noticeData[_selectedNotice].Id : null;
+
+        /// <summary>
+        /// Replaces what the window shows. Entries come oldest first (as the service gives them); the newest is listed first.
+        /// The selected approval and program (by id) stay selected if they are still there, and the lists keep their scroll position.
+        /// </summary>
         public void SetData(IEnumerable<HistoryEntry> entries, IEnumerable<ApprovalView> approvals, IEnumerable<NetworkNoticeView> withoutInternet)
         {
+            var keepApproval = SelectedApprovalId;
+            var keepNotice = SelectedNoticeId;
+            var tops = new[] { TopIndex(_history), TopIndex(_approvals), TopIndex(_notices) };
             _entries = entries.ToList();
             _approvalData = approvals.ToList();
             _noticeData = withoutInternet.ToList();
@@ -191,6 +203,27 @@ namespace Fabx.Ui
             Fill(_notices, _noticeData.Select(n => (HistoryRows.Notice(n, T), string.IsNullOrWhiteSpace(n.ImagePath) ? null : n.ImagePath)));
             SelectApprovalIndex(-1);
             SelectNoticeIndex(-1);
+            var a = keepApproval == null ? -1 : _approvalData.FindIndex(x => x.Id == keepApproval);
+            if (a >= 0) { _approvals.Items[a].Selected = true; SelectApprovalIndex(a); }
+            var n = keepNotice == null ? -1 : _noticeData.FindIndex(x => x.Id == keepNotice);
+            if (n >= 0) { _notices.Items[n].Selected = true; SelectNoticeIndex(n); }
+            RestoreTop(_history, tops[0]);
+            RestoreTop(_approvals, tops[1]);
+            RestoreTop(_notices, tops[2]);
+        }
+
+        private static int TopIndex(ListView list) => list.IsHandleCreated && list.TopItem != null ? list.TopItem.Index : 0;
+
+        private static void RestoreTop(ListView list, int top)
+        {
+            if (!list.IsHandleCreated || top <= 0 || list.Items.Count == 0) return;
+            try
+            {
+                // Scroll to the end of the page and back to its first row: that row ends up at the top.
+                list.EnsureVisible(Math.Min(list.Items.Count - 1, top + Math.Max(1, list.ClientSize.Height / Math.Max(1, list.Font.Height + 4))));
+                list.EnsureVisible(Math.Min(top, list.Items.Count - 1));
+            }
+            catch (ArgumentOutOfRangeException) { }
         }
 
         private void Fill(ListView list, IEnumerable<(string[] Cells, string? ToolTip)> rows)

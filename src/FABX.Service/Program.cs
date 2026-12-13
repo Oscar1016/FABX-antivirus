@@ -22,7 +22,7 @@ namespace Fabx.Service
 
         /// <summary>
         /// No arguments: run as the Windows service. <c>--console [--config &lt;file&gt;] [--state &lt;folder&gt;]
-        /// [--firewall-group FABX-Test-… [--only-descendants-of &lt;pid&gt;]]</c>: run in this window (as administrator,
+        /// [--firewall-group FABX-Test-… [--only-descendants-of &lt;pid&gt;] [--trusted-clients &lt;folder&gt;]]</c>: run in this window (as administrator,
         /// one at a time, never with the service running) until Enter or Ctrl+C; tests give their own firewall group so
         /// they never touch FABX's rules, and their own process so FABX acts only on the programs the test starts.
         /// <c>--retire-decoys [--state &lt;folder&gt;]</c>: remove every decoy FABX created (as administrator, with the
@@ -62,6 +62,17 @@ namespace Fabx.Service
                 }
                 scope = pid;
             }
+            string? trusted = null;
+            if (ArgValue(args, "--trusted-clients") is { } trustedFolder)
+            {
+                // Tests only: the tray's trusted folder is the service's own, never one a user chose.
+                if (!group.StartsWith(WindowsFirewallQuarantine.TestGroupPrefix, StringComparison.Ordinal) || !Directory.Exists(trustedFolder))
+                {
+                    Console.Error.WriteLine($"--trusted-clients es solo para pruebas: necesita una carpeta que exista y --firewall-group {WindowsFirewallQuarantine.TestGroupPrefix}…");
+                    return 1;
+                }
+                trusted = Path.GetFullPath(trustedFolder);
+            }
             if (ServiceIsRunning())
             {
                 Console.Error.WriteLine("Para el servicio FABX antes de usar el modo consola: cada uno vería los cebos del otro");
@@ -74,18 +85,20 @@ namespace Fabx.Service
                 return 2;
             }
 
-            FabxEngine engine;
-            try { engine = EngineHost.Start(config, state, ConsoleFileSession, ConsoleProcessSession, group, scope); }
+            RunningFabx running;
+            try { running = EngineHost.Start(config, state, ConsoleFileSession, ConsoleProcessSession, group, scope, trusted); }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 Console.Error.WriteLine($"FABX no pudo arrancar: {e.Message}");
                 return 1;
             }
 
-            using (engine)
+            using (running)
             using (var stop = new ManualResetEventSlim())
             {
                 Console.WriteLine("FABX en marcha");   // tests wait for this exact line
+                if (running.Server.WaitUntilListening(TimeSpan.FromSeconds(10))) Console.WriteLine("Canal de la bandeja listo");   // so does the tray's test
+                else Console.WriteLine("Aviso: el canal de la bandeja no está listo (otro programa ocupa su nombre)");
                 if (!guarded) Console.WriteLine("Aviso: este Windows no ofrece la protección contra enlaces de carpeta (Redirection Guard)");
                 Console.WriteLine("Pulsa Enter o Ctrl+C para parar. Los procesos congelados seguirán congelados.");
                 Console.Out.Flush();

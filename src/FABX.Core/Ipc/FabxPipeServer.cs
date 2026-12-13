@@ -52,6 +52,7 @@ namespace Fabx.Core.Ipc
         private readonly TimeSpan _retry;
         private readonly string _sddl;
         private readonly ManualResetEventSlim _stop = new(false);
+        private readonly ManualResetEventSlim _listening = new(false);   // never disposed: a late wait must not throw
         private readonly CancellationTokenSource _cancel = new();
         private readonly SemaphoreSlim _serving = new(MaxServing, MaxServing);
         private readonly ConcurrentDictionary<NamedPipeServerStream, byte> _open = new();
@@ -88,6 +89,9 @@ namespace Fabx.Core.Ipc
             _acceptor.Start();
         }
 
+        /// <summary>Waits until the server has its first instance (clients can connect); false when the time runs out.</summary>
+        public bool WaitUntilListening(TimeSpan timeout) => _listening.Wait(timeout);
+
         private void AcceptLoop()
         {
             NamedPipeServerStream? listener = null;
@@ -103,6 +107,7 @@ namespace Fabx.Core.Ipc
                             if (listener == null) { _stop.Wait(wait); continue; }
                         }
 
+                        _listening.Set();
                         BeforeWaitForConnection?.Invoke();
                         var connected = true;
                         try { listener.WaitForConnection(); }

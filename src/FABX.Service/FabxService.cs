@@ -10,7 +10,7 @@ namespace Fabx.Service
     {
         public const string Name = "FABX";
 
-        private FabxEngine? _engine;
+        private RunningFabx? _running;
 
         public FabxService()
         {
@@ -21,13 +21,13 @@ namespace Fabx.Service
         }
 
         protected override void OnStart(string[] args) =>
-            _engine = EngineHost.Start(EngineHost.DefaultConfigPath, ServiceDirectories.DefaultStateDirectory,
+            _running = EngineHost.Start(EngineHost.DefaultConfigPath, ServiceDirectories.DefaultStateDirectory,
                 FileOpenWatcher.DefaultSessionName, ProcessStartWatcher.DefaultSessionName);
 
         protected override void OnStop()
         {
-            _engine?.Dispose();
-            _engine = null;
+            _running?.Dispose();
+            _running = null;
         }
 
         protected override void OnShutdown() => OnStop();

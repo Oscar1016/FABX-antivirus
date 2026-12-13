@@ -75,6 +75,20 @@ namespace Fabx.Service.Tests
             Assert.Contains("--only-descendants-of", output);
         }
 
+        [Theory] // the tray's trusted folder is replaced only by tests: with their own firewall group and a folder that exists
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        public void Console_mode_refuses_trusted_clients_outside_tests(bool testGroup, bool folderExists)
+        {
+            var folder = folderExists ? TempFiles.NewDir("trusted") : Path.Combine(Path.GetTempPath(), "fabx-no-such-" + Guid.NewGuid().ToString("N"));
+            var args = testGroup
+                ? new[] { "--console", "--firewall-group", NewFirewallGroup(), "--trusted-clients", folder }
+                : new[] { "--console", "--trusted-clients", folder };
+            var (code, output) = RunServiceExe(args);
+            Assert.Equal(1, code);
+            Assert.Contains("--trusted-clients", output);
+        }
+
         [Fact] // two console FABX take each other's ETW sessions and freeze each other's programs
         public void Console_mode_refuses_to_start_while_another_console_fabx_runs()
         {

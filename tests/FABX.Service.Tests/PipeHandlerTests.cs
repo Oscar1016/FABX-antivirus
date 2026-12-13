@@ -1,0 +1,185 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Fabx.Core.Config;
+using Fabx.Core.Engine;
+using Fabx.Core.Identity;
+using Fabx.Core.Ipc;
+using Fabx.Core.Network;
+using Fabx.Core.Quarantine;
+using Fabx.Core.State;
+using Fabx.Core.Tests;
+using Xunit;
+
+namespace Fabx.Service.Tests
+{
+    /// <summary>The pipe handler over a real engine that is built but never started (starting needs administrator rights).</summary>
+    public class PipeHandlerTests
+    {
+        private const int MySession = 1;
+        private const int OtherSession = 2;
+        private static readonly DateTime Start = new(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+
+        private static readonly PeerInfo Tray = new(100, @"C:\Program Files\FABX\FABX.Tray.exe", MySession, false);
+        private static readonly PeerInfo Approver = new(101, @"C:\Program Files\FABX\FABX.Approve.exe", MySession, true);
+
+        private sealed class Stub : IEngineActions
+        {
+            public readonly List<string> Calls = new();
+            public bool Freeze(IReadOnlyList<int> pids) { Calls.Add("freeze"); return true; }
+            public bool Resume(int pid) { Calls.Add("resume " + pid); return true; }
+            public bool ResumeFully(int pid, DateTime startUtc) { Calls.Add("resumefully " + pid); return true; }
+            public bool Kill(int pid, DateTime startUtc) { Calls.Add("kill " + pid); return true; }
+            public FileQuarantineOutcome QuarantineFile(string path, string sha256) => new(QuarantineFileResult.Failed);
+            public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => NetworkQuarantineResult.Blocked;
+            public bool Unblock(string imagePath) { Calls.Add("unblock " + imagePath); return true; }
+            public IReadOnlyList<string> BlockedPaths() => Array.Empty<string>();
+            public void Alert(EngineAlert alert) { }
+            public SelfCheckResult SelfCheck(IReadOnlyCollection<string> runningQuarantined) => new(null, Array.Empty<EngineAlert>());
+        }
+
+        private sealed class Fixture : IDisposable
+        {
+            public FabxEngine Engine = null!;
+            public History History = null!;
+            public Stub Actions = new();
+            public void Dispose() => Engine.Dispose();
+        }
+
+        private static PendingFreeze Pending(int pid, string group, int session) => new()
+        {
+            Pid = pid, StartTimeUtc = Start.AddSeconds(pid), ImagePath = @"C:\Users\x\AppData\Local\Temp\p" + pid + ".exe", Reason = "abrió un cebo",
+            FrozenUtc = Start.AddMinutes(pid), Group = group, Kind = FreezeKind.Decoy, Role = MemberRole.Culprit, Sha256 = new string('a', 63) + pid % 10, SessionId = session,
+        };
+
+        private static NetworkNotice Notice(string id, int session) => new()
+        {
+            Id = id, ImagePath = @"C:\Users\x\AppData\Local\Temp\" + id + ".exe", Paths = { @"C:\Users\x\AppData\Local\Temp\" + id + ".exe" },
+            Sha256 = id.ToUpperInvariant().PadRight(64, '0'), SignatureState = "Unsigned", Reason = "sin internet", TimeUtc = Start, SessionId = session,
+        };
+
+        /// <summary>A state with a group and a notice in each of two sessions and one approval, written before the engine reads it.</summary>
+        private static Fixture NewFixture()
+        {
+            var dir = TempFiles.NewDir("state");
+            var store = new StateStore(dir);
+            var state = store.Load();
+            state.InstalledUtc = DateTime.UtcNow.AddDays(-30);
+            state.Pending.Add(Pending(901, "g-mine", MySession));
+            state.Pending.Add(Pending(902, "g-other", OtherSession));
+            state.NetworkNotices.Add(Notice("n-mine", MySession));
+            state.NetworkNotices.Add(Notice("n-other", OtherSession));
+            state.Approvals.Add(new Approval { Id = "ap-1", Kind = ApprovalKind.AdminRun, Sha256 = new string('b', 64), CreatedUtc = Start });
+            store.Save(state);
+            var f = new Fixture { History = new History(dir) };
+            var config = FabxConfig.SafeDefault();
+            config.LearningDays = 0;
+            f.Engine = new FabxEngine(config, new StateStore(dir), f.Actions,
+                new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"), Array.Empty<UserProfile>()));
+            return f;
+        }
+
+        private static PipeResponse Ask(Fixture f, PeerInfo peer, PeerLevel level, string op, string? id = null, bool whole = false, int count = 0, long after = -1) =>
+            PipeHandler.Handle(f.Engine, f.History, new PipeRequest { Op = op, Id = id, WholeFolder = whole, Count = count, AfterVersion = after }, peer, level);
+
+        [Fact]
+        public void Each_op_calls_the_engine()
+        {
+            using var f = NewFixture();
+
+            var status = Ask(f, Approver, PeerLevel.Elevated, Ops.Status);
+            Assert.True(status.Ok);
+            Assert.Equal(2, status.Status!.Frozen.Count);
+            Assert.Equal(2, status.Status.WithoutInternet.Count);
+
+            f.History.Append(new EngineAlert(Verdict.LogOnly, "algo pasó", null, null, DateTime.UtcNow));
+            var history = Ask(f, Tray, PeerLevel.Tray, Ops.History, count: 10);
+            Assert.True(history.Ok);
+            Assert.Contains(history.History!, e => e.Reason == "algo pasó");
+
+            var close = Ask(f, Tray, PeerLevel.Tray, Ops.CloseGroup, "g-mine");
+            Assert.True(close.Ok, close.Error);
+            Assert.DoesNotContain(close.Status!.Frozen, g => g.Group == "g-mine");
+
+            var release = Ask(f, Approver, PeerLevel.Elevated, Ops.ReleaseGroup, "g-other");
+            Assert.True(release.Ok, release.Error);
+            Assert.Empty(release.Status!.Frozen);
+
+            var keep = Ask(f, Tray, PeerLevel.Tray, Ops.KeepBlocked, "n-mine");
+            Assert.True(keep.Ok, keep.Error);
+            Assert.True(keep.Status!.WithoutInternet.Single(n => n.Id == "n-mine").Dismissed);
+
+            var allow = Ask(f, Approver, PeerLevel.Elevated, Ops.AllowNetwork, "n-other");
+            Assert.True(allow.Ok, allow.Error);
+            Assert.Contains(f.Actions.Calls, c => c.StartsWith("unblock "));
+            Assert.DoesNotContain(allow.Status!.WithoutInternet, n => n.Id == "n-other");
+
+            var closeProgram = Ask(f, Tray, PeerLevel.Tray, Ops.CloseProgram, "n-mine");
+            Assert.True(closeProgram.Ok, closeProgram.Error);
+            Assert.Empty(closeProgram.Status!.WithoutInternet);
+
+            var remove = Ask(f, Tray, PeerLevel.Tray, Ops.RemoveApproval, "ap-1");
+            Assert.True(remove.Ok, remove.Error);
+            Assert.DoesNotContain(remove.Status!.Approvals, a => a.Id == "ap-1");
+
+            var freezing = Ask(f, Tray, PeerLevel.Tray, Ops.EnableFreezing);
+            Assert.True(freezing.Ok);
+            Assert.True(freezing.Status!.FreezingEnabled);
+
+            Assert.False(Ask(f, Tray, PeerLevel.Tray, "nope").Ok);
+        }
+
+        [Fact]
+        public void Status_of_a_tray_client_is_its_session()
+        {
+            using var f = NewFixture();
+
+            var mine = Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!;
+            Assert.Equal("g-mine", Assert.Single(mine.Frozen).Group);
+            Assert.Equal("n-mine", Assert.Single(mine.WithoutInternet).Id);
+
+            var all = Ask(f, Approver, PeerLevel.Elevated, Ops.Status).Status!;
+            Assert.Equal(2, all.Frozen.Count);
+            Assert.Equal(2, all.WithoutInternet.Count);
+        }
+
+        [Fact]
+        public void A_tray_client_cannot_decide_what_it_cannot_see()
+        {
+            using var f = NewFixture();
+
+            foreach (var (op, id) in new[] { (Ops.CloseGroup, "g-other"), (Ops.KeepBlocked, "n-other"), (Ops.CloseProgram, "n-other"), (Ops.CloseGroup, "nothing") })
+            {
+                var r = Ask(f, Tray, PeerLevel.Tray, op, id);
+                Assert.False(r.Ok, op);
+                Assert.Equal("no encontrado", r.Error);
+            }
+            Assert.Empty(f.Actions.Calls);
+            Assert.Equal(2, Ask(f, Approver, PeerLevel.Elevated, Ops.Status).Status!.Frozen.Count);
+        }
+
+        [Fact]
+        public void History_count_is_clamped()
+        {
+            using var f = NewFixture();
+            for (var i = 0; i < 3; i++) f.History.Append(new EngineAlert(Verdict.LogOnly, "línea " + i, null, null, DateTime.UtcNow));
+
+            Assert.Single(Ask(f, Tray, PeerLevel.Tray, Ops.History, count: 0).History!);
+            Assert.True(Ask(f, Tray, PeerLevel.Tray, Ops.History, count: 100000).Ok);
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task A_status_poll_returns_when_the_engine_changes()
+        {
+            using var f = NewFixture();
+            var version = Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!.Version;
+            var poll = System.Threading.Tasks.Task.Run(() => Ask(f, Tray, PeerLevel.Tray, Ops.Status, after: version));
+            await System.Threading.Tasks.Task.Delay(200);
+            Assert.False(poll.IsCompleted);
+            f.Engine.EnableFreezing();
+            var done = await System.Threading.Tasks.Task.WhenAny(poll, System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(10)));
+            Assert.Same(poll, done);
+            Assert.True((await poll).Status!.Version > version);
+        }
+    }
+}

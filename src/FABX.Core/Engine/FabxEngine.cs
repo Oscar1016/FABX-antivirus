@@ -1100,13 +1100,18 @@ namespace Fabx.Core.Engine
             return done;
         }
 
-        /// <summary>"Mantener bloqueado": the rule stays and the notice is remembered as decided (listed, no new warning). False when it already was.</summary>
-        public bool KeepBlocked(string noticeId)
+        /// <summary>
+        /// "Mantener bloqueado": the rule stays and the notice is remembered as decided (listed, no new warning). False when it already was,
+        /// there is no such notice, or, with a <paramref name="sessionId"/>, it belongs to another Windows session (one whose session
+        /// is unknown, -1, is any session's); null is any session.
+        /// </summary>
+        public bool KeepBlocked(string noticeId, int? sessionId = null)
         {
             ProcessIdentity identity;
             lock (_gate)
             {
                 if (FindNotice(noticeId) is not { } notice || notice.Dismissed) return false;
+                if (sessionId is { } wanted && notice.SessionId != wanted && notice.SessionId != -1) return false;
                 notice.Dismissed = true;
                 identity = IdentityOf(notice);
                 Save();

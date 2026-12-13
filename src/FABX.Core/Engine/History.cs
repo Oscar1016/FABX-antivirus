@@ -64,20 +64,68 @@ namespace Fabx.Core.Engine
         /// <summary>
         /// The last <paramref name="n"/> entries that can be read, oldest first. A line that is not a history entry (cut by a
         /// crash, edited by hand) is skipped and does not count. The newest file is read first; an older one only when more
-        /// entries are needed. Each file is read under the lock, parsed outside it.
+        /// entries are needed. Each file is read backwards from its end in chunks of <see cref="ChunkBytes"/>, each chunk under the
+        /// lock, only as far as the entries need; the lines are parsed outside it.
         /// </summary>
         public IReadOnlyList<HistoryEntry> ReadLastEntries(int n)
         {
             var entries = new List<HistoryEntry>();
             for (var file = 0; file < KeptFiles && entries.Count < n; file++)
-            {
-                List<string> lines;
-                lock (_gate) lines = ReadLines(FilePath(file)).ToList();
-                for (var k = lines.Count - 1; k >= 0 && entries.Count < n; k--)
-                    if (ParseEntry(lines[k]) is { } entry) entries.Add(entry);
-            }
+                foreach (var line in LinesBackwards(FilePath(file)))
+                {
+                    if (ParseEntry(line) is { } entry) entries.Add(entry);
+                    if (entries.Count >= n) break;
+                }
             entries.Reverse();
             return entries;
+        }
+
+        private const int ChunkBytes = 64 * 1024;
+
+        /// <summary>
+        /// The lines of the file, last first, read from the end in chunks. The file stays open between chunks (a rotation moves it, it
+        /// does not break the read); what is appended meanwhile is simply not seen.
+        /// </summary>
+        private IEnumerable<string> LinesBackwards(string path)
+        {
+            FileStream? stream;
+            lock (_gate)
+                stream = File.Exists(path) ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete) : null;
+            if (stream == null) yield break;
+            using (stream)
+            {
+                var position = stream.Length;
+                var carry = Array.Empty<byte>();   // the start of a line whose beginning is in an earlier chunk
+                while (position > 0)
+                {
+                    var size = (int)Math.Min(ChunkBytes, position);
+                    position -= size;
+                    var buffer = new byte[size + carry.Length];
+                    lock (_gate)
+                    {
+                        stream.Position = position;
+                        var read = 0;
+                        while (read < size)
+                        {
+                            var got = stream.Read(buffer, read, size - read);
+                            if (got <= 0) break;
+                            read += got;
+                        }
+                        if (read < size) yield break;   // the file shrank under us
+                    }
+                    Array.Copy(carry, 0, buffer, size, carry.Length);
+                    var end = buffer.Length;
+                    for (var i = buffer.Length - 1; i >= 0; i--)
+                    {
+                        if (buffer[i] != (byte)'\n') continue;
+                        if (end > i + 1) yield return Utf8.GetString(buffer, i + 1, end - i - 1);
+                        end = i;
+                    }
+                    carry = new byte[end];
+                    Array.Copy(buffer, carry, end);
+                }
+                if (carry.Length > 0) yield return Utf8.GetString(carry);
+            }
         }
 
         private static HistoryEntry? ParseEntry(string line)

@@ -464,6 +464,36 @@ namespace Fabx.Core.Native
         [DllImport("wintrust.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern bool CryptCATCatalogInfoFromContext(IntPtr catInfo, ref CATALOG_INFO info, uint flags);
 
+        // ---- Paths --------------------------------------------------------------------------
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint length);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetShortPathName(string longPath, StringBuilder shortPath, uint length);
+
+        /// <summary>The path with 8.3 names expanded; null when it does not exist or cannot be converted.</summary>
+        public static string? LongPath(string path) => Convert(GetLongPathName, path);
+
+        /// <summary>The 8.3 form of an existing path; null when it cannot be converted.</summary>
+        public static string? ShortPath(string path) => Convert(GetShortPathName, path);
+
+        private delegate uint PathConversion(string from, StringBuilder to, uint length);
+
+        private static string? Convert(PathConversion conversion, string path)
+        {
+            var buffer = new StringBuilder(512);
+            var length = conversion(path, buffer, (uint)buffer.Capacity);
+            if (length == 0) return null;
+            if (length > buffer.Capacity)
+            {
+                buffer = new StringBuilder((int)length + 1);
+                length = conversion(path, buffer, (uint)buffer.Capacity);
+                if (length == 0 || length > buffer.Capacity) return null;
+            }
+            return buffer.ToString();
+        }
+
         // ---- Named pipe (the channel between the service and the tray) --------------------
 
         public const int ERROR_BROKEN_PIPE = 109;

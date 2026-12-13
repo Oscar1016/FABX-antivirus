@@ -5,6 +5,7 @@ using System.ServiceProcess;
 using System.Threading;
 using Fabx.Core.Decoys;
 using Fabx.Core.Engine;
+using Fabx.Core.Ipc;
 using Fabx.Core.Native;
 using Fabx.Core.Network;
 using Fabx.Core.State;
@@ -71,7 +72,7 @@ namespace Fabx.Service
                     Console.Error.WriteLine($"--trusted-clients es solo para pruebas: necesita una carpeta que exista y --firewall-group {WindowsFirewallQuarantine.TestGroupPrefix}…");
                     return 1;
                 }
-                trusted = Path.GetFullPath(trustedFolder);
+                trusted = FolderAccess.LongPath(Path.GetFullPath(trustedFolder));
             }
             if (ServiceIsRunning())
             {
@@ -96,14 +97,18 @@ namespace Fabx.Service
             using (running)
             using (var stop = new ManualResetEventSlim())
             {
+                // Ctrl+C is registered first, so it also works while the pipe is being awaited.
+                try { Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); }; }
+                catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { /* started without a console: Enter still works */ }
                 Console.WriteLine("FABX en marcha");   // tests wait for this exact line
-                if (running.Server.WaitUntilListening(TimeSpan.FromSeconds(10))) Console.WriteLine("Canal de la bandeja listo");   // so does the tray's test
-                else Console.WriteLine("Aviso: el canal de la bandeja no está listo (otro programa ocupa su nombre)");
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                var listening = false;
+                while (!stop.IsSet && !(listening = running.Server.WaitUntilListening(TimeSpan.FromMilliseconds(100))) && waited.Elapsed < TimeSpan.FromSeconds(10)) { }
+                if (listening) Console.WriteLine("Canal de la bandeja listo");   // the tray's tests wait for this line
+                else if (!stop.IsSet) Console.WriteLine("Aviso: el canal de la bandeja no está listo");
                 if (!guarded) Console.WriteLine("Aviso: este Windows no ofrece la protección contra enlaces de carpeta (Redirection Guard)");
                 Console.WriteLine("Pulsa Enter o Ctrl+C para parar. Los procesos congelados seguirán congelados.");
                 Console.Out.Flush();
-                try { Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); }; }
-                catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { /* started without a console: Enter still works */ }
                 var input = new Thread(() =>
                 {
                     try { Console.ReadLine(); }

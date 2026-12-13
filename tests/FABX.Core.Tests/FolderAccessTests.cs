@@ -15,6 +15,17 @@ namespace Fabx.Core.Tests
             new FileSystemAccessRule(new SecurityIdentifier(sid), rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, propagation, type);
 
         [Fact]
+        public void A_short_8_3_folder_name_is_expanded_to_the_long_one()
+        {
+            var dir = TempFiles.NewDir("a-folder-with-a-long-name");
+            var shortForm = Fabx.Core.Native.NativeMethods.ShortPath(dir);
+            if (shortForm == null || string.Equals(shortForm, dir, StringComparison.OrdinalIgnoreCase)) return;   // this volume has no 8.3 names
+            Assert.Equal(dir, FolderAccess.LongPath(shortForm), ignoreCase: true);
+            Assert.Equal(dir, FolderAccess.LongPath(dir), ignoreCase: true);
+            Assert.Equal(@"C:\no\such\folder", FolderAccess.LongPath(@"C:\no\such\folder"));   // what does not exist stays as it is
+        }
+
+        [Fact]
         public void A_temp_folder_the_user_can_write_is_not_trusted()
         {
             var dir = TempFiles.NewDir("folder-access");

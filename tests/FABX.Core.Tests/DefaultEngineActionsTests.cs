@@ -95,6 +95,31 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void The_last_entries_of_a_large_file_are_read_without_the_older_files_or_the_whole_file()
+        {
+            var dir = TempFiles.NewDir("h");
+            var probeDir = TempFiles.NewDir("h-probe");
+            var probe = new History(probeDir);
+            probe.Append(new EngineAlert(Verdict.LogOnly, new string('x', 200), null, null, new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc)));
+            var line = System.IO.File.ReadAllLines(System.IO.Path.Combine(probeDir, "history.jsonl"))[0];
+            var big = System.IO.Path.Combine(dir, "history.jsonl");
+            using (var writer = new System.IO.StreamWriter(big, false, new System.Text.UTF8Encoding(false)))
+                for (var i = 0; i < 20000; i++) writer.Write(line + "\n");   // about 5 MB
+            Assert.True(new System.IO.FileInfo(big).Length > 4_000_000);
+            var history = new History(dir, long.MaxValue);
+            for (var i = 0; i < 5; i++)
+                history.Append(new EngineAlert(Verdict.LogOnly, "último " + i, null, null, new DateTime(2026, 12, 2, 10, i, 0, DateTimeKind.Utc)));
+            var older = System.IO.Path.Combine(dir, "history.1.jsonl");
+            System.IO.File.WriteAllText(older, "no es historia\n");
+            using (new System.IO.FileStream(older, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None))   // opening it would fail
+            {
+                var last = history.ReadLastEntries(5);
+                Assert.Equal(Enumerable.Range(0, 5).Select(i => "último " + i), last.Select(e => e.Reason));
+                Assert.Equal(25, history.ReadLastEntries(25).Count);
+            }
+        }
+
+        [Fact]
         public void History_entries_reach_into_older_files_only_when_they_are_needed()
         {
             var dir = TempFiles.NewDir("h");

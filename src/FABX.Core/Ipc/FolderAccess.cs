@@ -21,6 +21,12 @@ namespace Fabx.Core.Ipc
             FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership |
             (FileSystemRights)0x40000000 /* GenericWrite */ | (FileSystemRights)0x10000000 /* GenericAll */;
 
+        /// <summary>
+        /// The path with its 8.3 short names expanded, so it compares equal to the image paths Windows reports; the path itself when it
+        /// does not exist or cannot be expanded.
+        /// </summary>
+        public static string LongPath(string path) => Native.NativeMethods.LongPath(path) ?? path;
+
         internal static bool IsTrustedSid(string sid) => Trusted.Contains(sid);
 
         /// <summary>

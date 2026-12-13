@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Threading;
 using Fabx.Core.Config;
 using Fabx.Core.Engine;
 using Fabx.Core.Ipc;
@@ -11,10 +13,14 @@ namespace Fabx.Service
     /// <summary>The engine and the pipe it serves. Disposing stops the pipe first, then the engine.</summary>
     internal sealed class RunningFabx : IDisposable
     {
-        public RunningFabx(FabxEngine engine, FabxPipeServer server)
+        private readonly CancellationTokenSource _stopping;
+
+        /// <param name="stopping">Cancelled first when this is disposed, so a long poll in flight ends before the server waits for it.</param>
+        public RunningFabx(FabxEngine engine, FabxPipeServer server, CancellationTokenSource stopping)
         {
             Engine = engine;
             Server = server;
+            _stopping = stopping;
         }
 
         public FabxEngine Engine { get; }
@@ -22,8 +28,14 @@ namespace Fabx.Service
 
         public void Dispose()
         {
+            try { _stopping.Cancel(); }
+            catch (ObjectDisposedException) { }
             try { Server.Dispose(); }
-            finally { Engine.Dispose(); }
+            finally
+            {
+                Engine.Dispose();
+                _stopping.Dispose();
+            }
         }
     }
 
@@ -49,14 +61,21 @@ namespace Fabx.Service
                 new EngineOptions(fileSession, processSession, UserProfiles.Enumerate(), loaded.Error, onlyDescendantsOf));
             try { engine.Start(); }
             catch { engine.Dispose(); throw; }
+            var stopping = new CancellationTokenSource();
+            var stopToken = stopping.Token;   // read once: the source is disposed with the service
             try
             {
                 var server = new FabxPipeServer(PipeNames.Main,
-                    (request, peer, level) => PipeHandler.Handle(engine, history, request, peer, level),
+                    (request, peer, level) => PipeHandler.Handle(engine, history, request, peer, level, stopToken),
                     LevelFunction(trustedClients, history), message => Report(history, message));
-                return new RunningFabx(engine, server);
+                return new RunningFabx(engine, server, stopping);
             }
-            catch { engine.Dispose(); throw; }
+            catch
+            {
+                engine.Dispose();
+                stopping.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -65,20 +84,26 @@ namespace Fabx.Service
         /// </summary>
         private static Func<PeerInfo, PeerLevel> LevelFunction(string? trustedClients, History history)
         {
-            if (trustedClients is not null) return peer => Authorization.LevelOf(peer, trustedClients);
-            var folder = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\', '/');
+            // Windows reports image paths with long names: a folder given with 8.3 names would never match.
+            if (trustedClients is not null)
+            {
+                var trusted = FolderAccess.LongPath(Path.GetFullPath(trustedClients));
+                return peer => Authorization.LevelOf(peer, trusted);
+            }
+            var folder = FolderAccess.LongPath(Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory)).TrimEnd('\\', '/');
             var gate = new object();
-            var checkedUtc = DateTime.MinValue;
+            var clock = Stopwatch.StartNew();   // monotonic: a changed system clock never keeps an old check alive
+            TimeSpan? checkedAt = null;
             var safe = false;
             var said = false;
             return peer =>
             {
                 lock (gate)
                 {
-                    if (DateTime.UtcNow - checkedUtc > FolderCheckLife)
+                    if (checkedAt is not { } at || clock.Elapsed - at > FolderCheckLife)
                     {
                         safe = FolderAccess.OnlyAdminsCanWrite(folder);
-                        checkedUtc = DateTime.UtcNow;
+                        checkedAt = clock.Elapsed;
                     }
                     if (!safe && !said)
                     {

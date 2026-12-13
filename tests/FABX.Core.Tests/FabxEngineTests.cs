@@ -1376,6 +1376,19 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void KeepBlocked_with_a_session_only_decides_notices_of_that_session()
+        {
+            var (engine, _) = NewEngine();
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = @"C:\Users\ana\Downloads\x.exe", Sha256 = ShaA, SessionId = 5, TimeUtc = DateTime.UtcNow });
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaB, ImagePath = @"C:\Users\ana\Downloads\y.exe", Sha256 = ShaB, SessionId = -1, TimeUtc = DateTime.UtcNow });
+            Assert.False(engine.KeepBlocked(ShaA, 6));                       // another session's notice is not theirs
+            Assert.False(engine.CurrentState.NetworkNotices.First(n => n.Id == ShaA).Dismissed);
+            Assert.True(engine.KeepBlocked(ShaA, 5));
+            Assert.True(engine.KeepBlocked(ShaB, 5));                        // a notice with no known session is visible to every session
+            Assert.True(engine.CurrentState.NetworkNotices.All(n => n.Dismissed));
+        }
+
+        [Fact]
         public void KeepBlocked_keeps_the_rule_and_remembers_the_decision()
         {
             var (engine, fake) = NewEngine();

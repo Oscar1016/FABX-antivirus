@@ -79,8 +79,9 @@ namespace Fabx.Service.Tests
             return f;
         }
 
-        private static PipeResponse Ask(Fixture f, PeerInfo peer, PeerLevel level, string op, string? id = null, bool whole = false, int count = 0, long after = -1) =>
-            PipeHandler.Handle(f.Engine, f.History, new PipeRequest { Op = op, Id = id, WholeFolder = whole, Count = count, AfterVersion = after }, peer, level);
+        private static PipeResponse Ask(Fixture f, PeerInfo peer, PeerLevel level, string op, string? id = null, bool whole = false, int count = 0, long after = -1,
+            System.Threading.CancellationToken stop = default) =>
+            PipeHandler.Handle(f.Engine, f.History, new PipeRequest { Op = op, Id = id, WholeFolder = whole, Count = count, AfterVersion = after }, peer, level, stop);
 
         [Fact]
         public void Each_op_calls_the_engine()
@@ -180,6 +181,56 @@ namespace Fabx.Service.Tests
             var done = await System.Threading.Tasks.Task.WhenAny(poll, System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(10)));
             Assert.Same(poll, done);
             Assert.True((await poll).Status!.Version > version);
+        }
+
+        [Fact]
+        public void Keeping_a_notice_blocked_twice_is_not_an_error_and_a_notice_that_is_gone_is_not_found()
+        {
+            using var f = NewFixture();
+            Assert.True(Ask(f, Tray, PeerLevel.Tray, Ops.KeepBlocked, "n-mine").Ok);
+            var again = Ask(f, Tray, PeerLevel.Tray, Ops.KeepBlocked, "n-mine");
+            Assert.True(again.Ok, again.Error);
+            Assert.True(again.Status!.WithoutInternet.Single(n => n.Id == "n-mine").Dismissed);
+
+            Assert.True(Ask(f, Tray, PeerLevel.Tray, Ops.CloseProgram, "n-mine").Ok);
+            var gone = Ask(f, Tray, PeerLevel.Tray, Ops.CloseProgram, "n-mine");
+            Assert.False(gone.Ok);
+            Assert.Equal("no encontrado", gone.Error);
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task A_status_poll_ends_at_once_when_the_service_is_stopping()
+        {
+            using var f = NewFixture();
+            var version = Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!.Version;
+            using var stop = new System.Threading.CancellationTokenSource();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var poll = System.Threading.Tasks.Task.Run(() => Ask(f, Tray, PeerLevel.Tray, Ops.Status, after: version, stop: stop.Token));
+            await System.Threading.Tasks.Task.Delay(300);
+            Assert.False(poll.IsCompleted);
+            stop.Cancel();
+            var done = await System.Threading.Tasks.Task.WhenAny(poll, System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(5)));
+            Assert.Same(poll, done);
+            Assert.True((await poll).Ok);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task Stopping_with_a_long_poll_in_flight_is_quick()
+        {
+            using var f = NewFixture();
+            var version = Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!.Version;
+            var stop = new System.Threading.CancellationTokenSource();
+            var server = new FabxPipeServer("FABX-Test-" + Guid.NewGuid().ToString("N"),
+                (r, p, l) => PipeHandler.Handle(f.Engine, f.History, r, p, l, stop.Token), _ => PeerLevel.Tray, _ => { });
+            var running = new RunningFabx(f.Engine, server, stop);
+            var poll = System.Threading.Tasks.Task.Run(() => Ask(f, Tray, PeerLevel.Tray, Ops.Status, after: version, stop: stop.Token));
+            await System.Threading.Tasks.Task.Delay(300);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            running.Dispose();
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
+            Assert.Same(poll, await System.Threading.Tasks.Task.WhenAny(poll, System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(2))));
+            Assert.True(stop.IsCancellationRequested);
         }
     }
 }

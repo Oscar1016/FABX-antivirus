@@ -690,6 +690,144 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void Connections_whose_client_gave_up_are_let_go_when_the_client_reaches_its_limit()
+        {
+            var name = NewName();
+            var gate = new ManualResetEventSlim(false);
+            var waiting = 0;
+            var server = StartServer(name, (req, _, _) =>
+            {
+                if (req.Count == 7) { Interlocked.Increment(ref waiting); gate.Wait(TimeSpan.FromSeconds(30)); }
+                return Ok();
+            }, _ => PeerLevel.Tray);
+            try
+            {
+                // Four requests the handler holds; each client gives up after 1 s and closes its end, while its connection is still served.
+                var errors = new Exception?[4];
+                var threads = new List<Thread>();
+                for (var i = 0; i < 4; i++)
+                {
+                    var n = i;
+                    var t = new Thread(() => errors[n] = Record.Exception(() => TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 7 }, TimeSpan.FromSeconds(1))));
+                    threads.Add(t);
+                    t.Start();
+                }
+                foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(10)));
+                foreach (var e in errors) Assert.IsType<TimeoutException>(e);
+                Assert.Equal(4, Volatile.Read(ref waiting));
+
+                // The handler still holds all four (the gate is closed), yet the same client is served: at its limit, the connections
+                // whose client has closed its end are let go first.
+                var r = TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10));
+                Assert.True(r.Ok, r.Error);
+            }
+            finally { gate.Set(); server.Dispose(); }
+        }
+
+        [Fact]
+        public void A_client_that_writes_more_after_its_request_loses_its_unread_answer_and_its_place()
+        {
+            var name = NewName();
+            var reports = new List<string>();
+            var handled = 0;
+            var big = new List<HistoryEntry>();
+            for (var i = 0; i < 500; i++) big.Add(new HistoryEntry { Verdict = "v", Reason = new string('r', 200), TimeUtc = DateTime.UtcNow });
+            var server = StartServer(name, (_, _, _) => { Interlocked.Increment(ref handled); return new PipeResponse { Ok = true, History = big }; },
+                _ => PeerLevel.Tray, reports);
+            var held = new List<NamedPipeClientStream>();
+            try
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    var raw = OpenRaw(name);
+                    held.Add(raw);   // never closed until the end
+                    PipeFraming.Write(raw, Messages.Serialize(new PipeRequest { Op = Ops.History, Count = 500 }));
+                    var expected = i + 1;
+                    Assert.True(WaitFor(() => Volatile.Read(ref handled) == expected, 5000), "round " + i + " was not served");
+                    Assert.True(WaitFor(() => BytesWaiting(raw) > 0, 5000));
+                    raw.WriteByte(0);   // one byte more than its request
+                    raw.Flush();
+                    Assert.True(WaitFor(() => BytesWaiting(raw) == 0, 5000), "round " + i + ": the unread answer is still in the pipe");
+                    Assert.IsAssignableFrom<IOException>(Record.Exception(() => PipeFraming.Read(raw, TimeSpan.FromSeconds(3))));
+                }
+                lock (reports) Assert.Empty(reports);
+            }
+            finally { foreach (var h in held) h.Dispose(); server.Dispose(); }
+        }
+
+        [Fact]
+        public void A_client_that_leaves_before_being_connected_while_every_slot_is_held_never_frees_the_name()
+        {
+            var name = NewName();
+            var reports = new List<string>();
+            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, reports);
+            server.MaxConnectionsPerClient = 100;   // every test client is this process
+            // The acceptor stops before waiting on the listener it creates once every slot is held (its 16th wait).
+            var waits = 0;
+            var atWait = new ManualResetEventSlim(false);
+            var go = new ManualResetEventSlim(false);
+            server.BeforeWaitForConnection = () =>
+            {
+                if (Interlocked.Increment(ref waits) != FabxPipeServer.MaxInstances) return;
+                atWait.Set();
+                go.Wait(TimeSpan.FromSeconds(30));
+            };
+            var parked = new List<NamedPipeClientStream>();
+            var stop = false;
+            var stolen = 0;
+            Thread? squatter = null;
+            try
+            {
+                // Every slot held by a client that has its answer and keeps its end open.
+                for (var i = 0; i < FabxPipeServer.MaxInstances - 1; i++)
+                {
+                    var raw = OpenRaw(name);
+                    parked.Add(raw);
+                    PipeFraming.Write(raw, Messages.Serialize(new PipeRequest { Op = Ops.History, Count = 1 }));
+                    Assert.True(WaitFor(() => BytesWaiting(raw) > 0, 5000));
+                }
+                Assert.True(atWait.Wait(5000));
+
+                // A client connects to the new listener before the acceptor waits on it, and leaves.
+                OpenRaw(name).Dispose();
+
+                // A foreign program tries, over and over, to be the first instance of the name. The acceptor's wait fails; with every slot
+                // held, the replacement cannot be created yet; and right then every parked client closes at once.
+                squatter = new Thread(() =>
+                {
+                    while (!Volatile.Read(ref stop))
+                    {
+                        var sa = new NativeMethods.SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<NativeMethods.SECURITY_ATTRIBUTES>() };
+                        var h = NativeMethods.CreateNamedPipe(@"\\.\pipe\" + name, NativeMethods.PIPE_ACCESS_DUPLEX | NativeMethods.FILE_FLAG_FIRST_PIPE_INSTANCE,
+                            NativeMethods.PIPE_TYPE_BYTE | NativeMethods.PIPE_WAIT, 1, 4096, 4096, 0, ref sa);
+                        if (h != NativeMethods.InvalidHandleValue) { Interlocked.Increment(ref stolen); NativeMethods.CloseHandle(h); }
+                    }
+                });
+                squatter.Start();
+                go.Set();
+                Thread.Sleep(20);   // the acceptor's wait has failed by now (the outcome does not depend on it)
+                foreach (var p in parked) p.Dispose();
+                parked.Clear();
+
+                var r = TestClient(name).Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10));
+                Assert.True(r.Ok, r.Error);
+                Thread.Sleep(300);
+                Volatile.Write(ref stop, true);
+                squatter.Join();
+                Assert.Equal(0, stolen);
+                lock (reports) Assert.Empty(reports);
+            }
+            finally
+            {
+                Volatile.Write(ref stop, true);
+                squatter?.Join();
+                go.Set();
+                foreach (var p in parked) p.Dispose();
+                server.Dispose();
+            }
+        }
+
+        [Fact]
         public void Long_polls_are_capped_across_all_clients_and_the_rest_are_answered_at_once()
         {
             var name = NewName();

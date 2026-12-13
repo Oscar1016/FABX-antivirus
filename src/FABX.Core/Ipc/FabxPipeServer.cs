@@ -11,19 +11,21 @@ using Microsoft.Win32.SafeHandles;
 namespace Fabx.Core.Ipc
 {
     /// <summary>
-    /// The service's side of the pipe: up to 16 instances, one owned by the acceptor (listening) and up to 15 others, each holding a
-    /// slot until its handle is closed: a connection being served (in its own thread), or one whose client has its answer and has not
-    /// closed its end yet. When a client connects, the acceptor keeps that instance while it waits for a slot, then creates the
-    /// replacement listener, and only then hands the connected instance to a serving thread. So while the server runs the acceptor
-    /// always owns an instance, and our own instances never make the creation of the next one fail with PIPE_BUSY.
-    /// What can still happen: Windows refuses to create an instance (it is reported, and retried), and then the name is held only by
-    /// the other instances. Whenever none of ours is open, the next one is created with FILE_FLAG_FIRST_PIPE_INSTANCE, so a name taken
-    /// by another program is noticed and reported.
+    /// The service's side of the pipe: up to 16 instances, one owned by the acceptor and up to 15 others, each holding a slot until its
+    /// handle is closed: a connection being served (in its own thread), or one whose client has its answer and has not closed its end
+    /// yet. When a client connects, the acceptor keeps that instance while it waits for a slot, then creates the replacement listener
+    /// (with that slot taken, our own instances cannot make this fail with PIPE_BUSY), and only then hands the connected instance to a
+    /// serving thread. When a client leaves before its connection is made, the acceptor keeps the failed instance until its replacement
+    /// exists (with every slot held, that waits for one of them to close). So while the server runs the acceptor always owns an
+    /// instance, except when the replacement of a connected instance cannot be created for another reason, or after an unexpected error
+    /// (both reported, and retried): then the name is held only by the other instances. Whenever none of ours is open, the next one is
+    /// created with FILE_FLAG_FIRST_PIPE_INSTANCE, so a name taken by another program is noticed and reported.
     /// A client we refuse is answered before anything is read from it, and closed at once. A client we accept may hold
     /// <see cref="MaxConnectionsPerClient"/> connections, counted until it closes its end; one more gets a short refusal at once.
     /// Its request is read within 5 s. The handler's answer goes into the outbound buffer (large enough for any answer), so it never
-    /// waits for the client; the instance then stays open, with no thread, until the client closes its end, so the answers a client
-    /// can leave unread in the kernel are bounded. The server's own refusals are short, and written and closed at once.
+    /// waits for the client; the instance then stays open, with no thread, until the client closes its end or writes anything more
+    /// (then the unread answer is thrown away), so the answers a client can leave unread in the kernel are bounded. The server's own
+    /// refusals are short, and written and closed at once.
     /// Long polls are capped per client and in total, so they never take every slot.
     /// It refuses clients and operations the level does not allow before calling <c>handle</c>, and one bad client never stops it.
     /// </summary>
@@ -37,6 +39,8 @@ namespace Fabx.Core.Ipc
         internal int MaxPollsTotal = 10;
         /// <summary>Connections one client may hold at once, until it closes its end; the next gets a short refusal. Tests change it.</summary>
         internal int MaxConnectionsPerClient = 4;
+        /// <summary>For tests: runs in the acceptor just before it waits for a client on a new listening instance.</summary>
+        internal Action? BeforeWaitForConnection;
         private static readonly TimeSpan ReadDeadline = TimeSpan.FromSeconds(5);
         private static readonly TimeSpan WriteDeadline = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan BusyRetry = TimeSpan.FromMilliseconds(100);
@@ -99,6 +103,7 @@ namespace Fabx.Core.Ipc
                             if (listener == null) { _stop.Wait(wait); continue; }
                         }
 
+                        BeforeWaitForConnection?.Invoke();
                         var connected = true;
                         try { listener.WaitForConnection(); }
                         catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is InvalidOperationException || e is OperationCanceledException)
@@ -112,10 +117,16 @@ namespace Fabx.Core.Ipc
                         TimeSpan wait2;
                         if (!connected)
                         {
-                            // The client left before the connection was made: the replacement first, then the failed instance is closed.
-                            listener = Create(out wait2);
+                            // The client left before the connection was made. The failed instance stays open, and keeps the name, until
+                            // its replacement exists (with every slot held, that waits for one of them to close); only then is it closed.
+                            var replacement = Create(out wait2);
+                            while (replacement == null && !_stop.IsSet)
+                            {
+                                _stop.Wait(wait2);
+                                if (!_stop.IsSet) replacement = Create(out wait2);
+                            }
+                            listener = replacement;
                             Close(current);
-                            if (listener == null) _stop.Wait(wait2);
                             continue;
                         }
 
@@ -324,7 +335,14 @@ namespace Fabx.Core.Ipc
             System.Threading.Tasks.Task<int> read;
             try { read = connection.Pipe.ReadAsync(new byte[1], 0, 1); }
             catch (Exception) { End(connection); return; }
-            read.ContinueWith(t => { _ = t.Exception; End(connection); }, CancellationToken.None,
+            // Whatever ended the read (the client closed, or wrote more than its one request), the unread answer is thrown away first:
+            // a client that keeps its end open must not keep an answer in the kernel once it no longer counts.
+            read.ContinueWith(t =>
+            {
+                _ = t.Exception;
+                try { connection.Pipe.Disconnect(); } catch (Exception) { }
+                End(connection);
+            }, CancellationToken.None,
                 System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously, System.Threading.Tasks.TaskScheduler.Default);
         }
 

@@ -95,6 +95,7 @@ namespace Fabx.Ui.Tests
             Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.AdminRun), t), t, theme), folder, $"{prefix}-confirm-admin");
             Shoot(new ConfirmWindow(ConfirmView.ForNetwork(Notice(true), wholeFolder: false, t), t, theme), folder, $"{prefix}-confirm-network");
             Shoot(new ConfirmWindow(ConfirmView.ForNetwork(Notice(true), wholeFolder: true, t), t, theme), folder, $"{prefix}-confirm-network-folder");
+            Shoot(new MessageWindow(t.ApproveNotPending, t, theme), folder, $"{prefix}-message");
         }
 
         private static void Shoot(Form form, string folder, string name)

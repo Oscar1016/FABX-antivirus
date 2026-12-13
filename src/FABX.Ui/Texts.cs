@@ -117,6 +117,14 @@ namespace Fabx.Ui
         public string ActionFailed => Get();
         public string ApproveLaunchFailed => Get();
 
+        // Approval helper messages
+        public string ApproveNotPending => Get();
+        public string ApproveBadArguments => Get();
+        public string ApproveNotElevated => Get();
+        public string ApproveNotApprovable => Get();
+        public string ApproveFolderNotApprovable => Get();
+        public string ApproveFailedFormat => Get();
+
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
         public string NetworkNotice(string program) => F(NetworkNoticeFormat, program);
@@ -131,6 +139,7 @@ namespace Fabx.Ui
         public string TrayAttention(int count) => count == 1 ? TrayAttentionOne : F(TrayAttentionFormat, count);
         public string MenuPendingAlerts(int count) => F(MenuPendingAlertsFormat, count);
         public string MenuWithoutInternet(int count) => F(MenuWithoutInternetFormat, count);
+        public string ApproveFailed(string reason) => F(ApproveFailedFormat, reason);
 
         private static readonly Dictionary<string, string> EsMap = new()
         {
@@ -213,6 +222,12 @@ namespace Fabx.Ui
             ["MenuExit"] = "Salir de la bandeja",
             ["ActionFailed"] = "No se pudo hacer. Mira el historial o inténtalo de nuevo.",
             ["ApproveLaunchFailed"] = "No se pudo abrir el ayudante de aprobación (FABX.Approve.exe). Reinstala FABX.",
+            ["ApproveNotPending"] = "Ya no está pendiente.",
+            ["ApproveBadArguments"] = "El ayudante de aprobación solo se abre desde la bandeja de FABX. No se ha hecho nada.",
+            ["ApproveNotElevated"] = "El ayudante de aprobación necesita permisos de administrador. No se ha hecho nada.",
+            ["ApproveNotApprovable"] = "FABX no puede recordar este programa (no tiene huella ni firma válida). Sigue sin internet.",
+            ["ApproveFolderNotApprovable"] = "Esta carpeta es demasiado general para permitirla entera. Sigue sin internet.",
+            ["ApproveFailedFormat"] = "No se pudo hacer: {0}",
         };
 
         private static readonly Dictionary<string, string> EnMap = new()
@@ -296,6 +311,12 @@ namespace Fabx.Ui
             ["MenuExit"] = "Exit the tray",
             ["ActionFailed"] = "That could not be done. Check the history or try again.",
             ["ApproveLaunchFailed"] = "The approval helper (FABX.Approve.exe) could not be opened. Reinstall FABX.",
+            ["ApproveNotPending"] = "It is no longer pending.",
+            ["ApproveBadArguments"] = "The approval helper only opens from the FABX tray. Nothing was done.",
+            ["ApproveNotElevated"] = "The approval helper needs administrator rights. Nothing was done.",
+            ["ApproveNotApprovable"] = "FABX cannot remember this program (it has no hash or valid signature). It stays without internet.",
+            ["ApproveFolderNotApprovable"] = "This folder is too general to allow as a whole. It stays without internet.",
+            ["ApproveFailedFormat"] = "That could not be done: {0}",
         };
 
         // After the maps: static initializers run in textual order.

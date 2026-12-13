@@ -499,6 +499,23 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
+        public void MessageWindow_shows_the_message_and_closes_with_its_one_button(string culture) => Sta(culture, t =>
+        {
+            var form = new MessageWindow(t.ApproveNotPending, t);
+            var chosen = new List<string>();
+            form.Chosen += chosen.Add;
+            _ = form.Handle;
+            Assert.Equal("FABX", form.Text);
+            Assert.Contains(form.Descendants<Label>(), l => l.Text == t.ApproveNotPending);
+            var ok = form.Descendants<Button>().Single();
+            Assert.Equal(t.Understood, ok.Text);
+            Assert.Same(ok, form.AcceptButton);
+            Click(ok);
+            Assert.Equal(new[] { Actions.Close }, chosen);
+            form.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
         public void ConfirmWindow_cancel_is_the_default_button(string culture) => Sta(culture, t =>
         {
             var view = ConfirmView.ForRelease(Group(FreezeKind.AdminRun), t);
@@ -569,6 +586,7 @@ namespace Fabx.Ui.Tests
                 ("learning", () => new LearningPrompt(t)),
                 ("history", () => SampleHistory(t)),
                 ("confirm", () => new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t)),
+                ("message", () => new MessageWindow(t.ApproveNotPending, t)),
             };
             using var process = Process.GetCurrentProcess();
             foreach (var f in factories) ShowOffScreenAndClose(f.Make());   // warm up: caches, themes

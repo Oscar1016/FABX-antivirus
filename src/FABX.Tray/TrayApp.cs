@@ -1,0 +1,469 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Fabx.Core.Engine;
+using Fabx.Core.Ipc;
+using Fabx.Ui;
+using Timer = System.Windows.Forms.Timer;
+
+namespace Fabx.Tray
+{
+    /// <summary>
+    /// The tray: the icon, its menu and the windows of <see cref="Fabx.Ui"/>, wired to the service's pipe. Everything that touches
+    /// the pipe runs off the UI thread and comes back through the UI synchronization context; what lets something pass (UAC) is
+    /// done by <c>FABX.Approve.exe</c>, never here.
+    /// </summary>
+    internal sealed class TrayApp : ApplicationContext
+    {
+        private const string NotFound = "no encontrado";
+        private const int UacCancelled = 1223;
+        private const string ApproveExe = "FABX.Approve.exe";
+        private static readonly TimeSpan ActionTimeout = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan SnoozeFor = TimeSpan.FromHours(24);
+
+        private readonly Texts _t = Texts.Current;
+        private readonly Theme _theme = Theme.Detect();
+        private readonly string _folder;
+        private readonly FabxPipeClient _client;
+        private readonly int _session;
+        private readonly Control _marshal = new();
+        private readonly SynchronizationContext _ui;
+        private readonly NotifyIcon _icon;
+        private readonly Dictionary<TrayIconState, Icon> _icons = new();
+        private readonly ToastStack _toasts = new();
+        private readonly AlertBatcher _batcher = new();
+        private readonly Timer _timer = new() { Interval = 1000 };
+        private readonly StatusLoop _loop;
+        private readonly Dictionary<string, AlertWindow> _alertWindows = new();
+        private readonly Dictionary<string, NetworkToast> _noticeToasts = new();
+        private readonly HashSet<string> _busy = new();
+        private readonly ToolStripMenuItem _miAlerts;
+        private readonly ToolStripMenuItem _miNotices;
+        private readonly ToolStripMenuItem _miHistory;
+        private readonly ToolStripMenuItem _miEnable;
+        private ToastForm? _learning;
+        private HistoryWindow? _history;
+        private List<HistoryEntry> _historyEntries = new();
+        private EngineStatus? _status;
+        private bool _online;
+        private TrayIconState? _shown;
+        private DateTime _snoozedUntilUtc = DateTime.MinValue;
+        private bool _exiting;
+
+        public TrayApp()
+        {
+            _folder = Path.GetDirectoryName(Path.GetFullPath(Application.ExecutablePath)) ?? AppDomain.CurrentDomain.BaseDirectory;
+            _client = new FabxPipeClient(PipeNames.Main, Path.Combine(_folder, "FABX.Service.exe"));
+            _session = Process.GetCurrentProcess().SessionId;
+
+            _ = _marshal.Handle;   // makes the WinForms synchronization context for this thread
+            _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+
+            var iconSize = Math.Max(16, SystemInformation.SmallIconSize.Width);
+            foreach (TrayIconState state in Enum.GetValues(typeof(TrayIconState))) _icons[state] = TrayIcons.Create(state, iconSize);
+
+            var menu = new ContextMenuStrip();
+            _miAlerts = new ToolStripMenuItem(_t.MenuPendingAlerts(0), null, (_, _) => ShowPendingAlerts());
+            _miNotices = new ToolStripMenuItem(_t.MenuWithoutInternet(0), null, (_, _) => ShowPendingNotices());
+            _miHistory = new ToolStripMenuItem(_t.MenuHistory, null, (_, _) => OpenHistory());
+            _miEnable = new ToolStripMenuItem(_t.MenuEnableFullProtection, null, (_, _) => EnableFreezing()) { Visible = false };
+            var miExit = new ToolStripMenuItem(_t.MenuExit, null, (_, _) => ExitTray());
+            menu.Items.AddRange(new ToolStripItem[] { _miAlerts, _miNotices, _miHistory, _miEnable, new ToolStripSeparator(), miExit });
+            menu.Opening += (_, _) => RefreshMenu();
+
+            _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
+            _icon.DoubleClick += (_, _) => OnDoubleClick();
+            ShowState(TrayIconState.Offline, _t.NotRunning);
+
+            _timer.Tick += (_, _) => Guard(Tick);
+            _timer.Start();
+
+            _loop = new StatusLoop(request => _client.Send(request), status => Post(() => Apply(status)));
+            _loop.Start();
+        }
+
+        // ---- threading helpers ----
+
+        private void Post(Action action) => _ui.Post(_ => { if (!_exiting) Guard(action); }, null);
+
+        private static void Guard(Action action)
+        {
+            try { action(); }
+            catch (Exception e) { Trace.WriteLine("FABX tray: " + e); }
+        }
+
+        // ---- status ----
+
+        private void Apply(EngineStatus? status)
+        {
+            if (status == null)
+            {
+                _online = false;
+                ShowState(TrayIconState.Offline, _t.NotRunning);
+                return;
+            }
+            // An action's answer can arrive after a newer status from the long poll: older numbers of the same engine are stale.
+            if (_status != null && _status.EngineId == status.EngineId && status.Version < _status.Version) return;
+
+            var update = TrayState.Next(_status, status, _session, Snoozed);
+            _status = status;
+            _online = true;
+            ShowState(update.Icon, TooltipFor(status, update.Icon));
+            Reconcile(status, update);
+        }
+
+        private bool Snoozed => DateTime.UtcNow < _snoozedUntilUtc;
+
+        private string TooltipFor(EngineStatus status, TrayIconState icon)
+        {
+            if (icon != TrayIconState.Attention) return _t.TrayProtected;
+            var count = PendingCount(status);
+            return count == 0 ? _t.TrayLearningOver : _t.TrayAttention(count);
+        }
+
+        private static int PendingCount(EngineStatus status) => status.Frozen.Count + status.WithoutInternet.Count(n => !n.Dismissed);
+
+        private void ShowState(TrayIconState state, string tooltip)
+        {
+            if (_shown != state) { _icon.Icon = _icons[state]; _shown = state; }
+            _icon.Text = tooltip.Length > 63 ? tooltip.Substring(0, 63) : tooltip;
+        }
+
+        private void Reconcile(EngineStatus status, TrayUpdate update)
+        {
+            // Windows and toasts of things that are gone (decided elsewhere, process ended) close by themselves.
+            var groups = new HashSet<string>(status.Frozen.Select(g => g.Group));
+            foreach (var id in _alertWindows.Keys.Where(id => !groups.Contains(id)).ToList()) _alertWindows[id].Close();
+            var pending = new HashSet<string>(status.WithoutInternet.Where(n => !n.Dismissed).Select(n => n.Id));
+            foreach (var id in _noticeToasts.Keys.Where(id => !pending.Contains(id)).ToList()) _noticeToasts[id].Close();
+
+            foreach (var group in update.NewGroups) OpenAlert(group, activate: true);
+            foreach (var notice in update.NewNotices) ShowNoticeToast(notice);
+            foreach (var alert in update.NewAlerts) _batcher.Add(alert);
+            PumpAlerts();
+
+            if (!status.ProposeFreezing) _learning?.Close();
+            else if (update.ProposeFreezing) ShowLearning();
+
+            if (_history != null) RefreshHistory();
+        }
+
+        // ---- timer ----
+
+        private void Tick()
+        {
+            PumpAlerts();
+            if (_snoozedUntilUtc != DateTime.MinValue && DateTime.UtcNow >= _snoozedUntilUtc)
+            {
+                _snoozedUntilUtc = DateTime.MinValue;
+                if (_online && _status != null && _status.ProposeFreezing)
+                {
+                    ShowState(TrayState.Next(_status, _status, _session, false).Icon, TooltipFor(_status, TrayIconState.Attention));
+                    ShowLearning();
+                }
+            }
+        }
+
+        private void PumpAlerts()
+        {
+            var batch = _batcher.Poll(DateTime.UtcNow);
+            if (batch == null) return;
+            var program = string.IsNullOrWhiteSpace(batch.Alert.ImagePath) ? "" : Path.GetFileName(batch.Alert.ImagePath);
+            ShowInfo(program.Length > 0 ? program : ThemedForm.Caption, batch.Text(_t));
+        }
+
+        // ---- windows and toasts ----
+
+        private void OpenAlert(FrozenGroupView group, bool activate)
+        {
+            if (_alertWindows.TryGetValue(group.Group, out var existing) && !existing.IsDisposed)
+            {
+                if (activate) { if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal; existing.Activate(); }
+                return;
+            }
+            var window = new AlertWindow(FreezeAlertView.From(group, _t), _t, _theme);
+            _alertWindows[group.Group] = window;
+            var id = group.Group;
+            window.Chosen += action => Guard(() => OnAlertChosen(window, id, action));
+            window.FormClosed += (_, _) =>
+            {
+                if (_alertWindows.TryGetValue(id, out var current) && ReferenceEquals(current, window)) _alertWindows.Remove(id);
+                window.Dispose();
+            };
+            window.Show();
+        }
+
+        private void OnAlertChosen(AlertWindow window, string group, string action)
+        {
+            if (action == Actions.Close)
+            {
+                window.SetBusy(true);
+                RunAction(new PipeRequest { Op = Ops.CloseGroup, Id = group }, ok =>
+                {
+                    if (window.IsDisposed) return;
+                    if (ok) window.Close(); else window.SetBusy(false);
+                });
+            }
+            else if (action == Actions.Allow) Approve("release", group, folder: false);
+        }
+
+        private void ShowNoticeToast(NetworkNoticeView notice)
+        {
+            if (_noticeToasts.TryGetValue(notice.Id, out var existing) && !existing.IsDisposed) return;
+            var toast = new NetworkToast(NoticeView.From(notice, _t), _t, _theme) { ActivateOnShow = false };
+            var id = notice.Id;
+            _noticeToasts[id] = toast;
+            toast.Chosen += action => Guard(() => OnNoticeChosen(toast, id, action));
+            toast.FormClosed += (_, _) =>
+            {
+                if (_noticeToasts.TryGetValue(id, out var current) && ReferenceEquals(current, toast)) _noticeToasts.Remove(id);
+                toast.Dispose();
+            };
+            _toasts.Add(toast);
+        }
+
+        private void OnNoticeChosen(ToastForm toast, string id, string action)
+        {
+            switch (action)
+            {
+                case Actions.AllowInternet: Approve("allow-network", id, folder: false); break;
+                case Actions.AllowFolder: Approve("allow-network", id, folder: true); break;
+                case Actions.KeepBlocked: RunAction(new PipeRequest { Op = Ops.KeepBlocked, Id = id }, ok => { if (ok) toast.Close(); }); break;
+                case Actions.Close: RunAction(new PipeRequest { Op = Ops.CloseProgram, Id = id }, ok => { if (ok) toast.Close(); }); break;
+            }
+        }
+
+        private void ShowLearning()
+        {
+            if (_learning != null && !_learning.IsDisposed) return;
+            var prompt = new LearningPrompt(_t, _theme) { ActivateOnShow = false, AutoHideAfter = TimeSpan.FromMinutes(2) };
+            _learning = prompt;
+            prompt.Chosen += action => Guard(() =>
+            {
+                prompt.Close();
+                if (action == Actions.Enable) EnableFreezing();
+                else if (action == Actions.Later) Snooze();
+            });
+            prompt.FormClosed += (_, _) =>
+            {
+                if (ReferenceEquals(_learning, prompt)) _learning = null;
+                prompt.Dispose();
+            };
+            _toasts.Add(prompt);
+        }
+
+        /// <summary>"Más tarde": ask again after 24 hours (in memory: a restart of the tray asks again).</summary>
+        private void Snooze()
+        {
+            _snoozedUntilUtc = DateTime.UtcNow + SnoozeFor;
+            if (_status != null && _online) ShowState(TrayState.Next(_status, _status, _session, true).Icon, TooltipFor(_status, TrayState.Next(_status, _status, _session, true).Icon));
+        }
+
+        private void ShowInfo(string title, string text)
+        {
+            var toast = new InfoToast(title, text, _t, _t.Understood, Actions.Close, _theme) { ActivateOnShow = false };
+            toast.Chosen += _ => Guard(toast.Close);
+            toast.FormClosed += (_, _) => toast.Dispose();
+            _toasts.Add(toast);
+        }
+
+        private void ShowPendingAlerts()
+        {
+            if (_status == null) return;
+            foreach (var group in _status.Frozen) OpenAlert(group, activate: true);
+        }
+
+        private void ShowPendingNotices()
+        {
+            if (_status == null) return;
+            foreach (var notice in _status.WithoutInternet.Where(n => !n.Dismissed)) ShowNoticeToast(notice);
+        }
+
+        private void OnDoubleClick()
+        {
+            if (!_online) { ShowInfo(ThemedForm.Caption, _t.NotRunning); return; }
+            if (_status != null && _status.Frozen.Count > 0) ShowPendingAlerts(); else OpenHistory();
+        }
+
+        private void RefreshMenu()
+        {
+            var frozen = _status?.Frozen.Count ?? 0;
+            var notices = _status?.WithoutInternet.Count(n => !n.Dismissed) ?? 0;
+            _miAlerts.Text = _t.MenuPendingAlerts(frozen);
+            _miAlerts.Enabled = frozen > 0;
+            _miNotices.Text = _t.MenuWithoutInternet(notices);
+            _miNotices.Enabled = notices > 0;
+            _miHistory.Enabled = _online;
+            _miEnable.Visible = _online && _status != null && _status.ProposeFreezing;
+        }
+
+        // ---- history ----
+
+        private void OpenHistory()
+        {
+            if (_history != null && !_history.IsDisposed)
+            {
+                if (_history.WindowState == FormWindowState.Minimized) _history.WindowState = FormWindowState.Normal;
+                _history.Activate();
+                RefreshHistory();
+                return;
+            }
+            var window = new HistoryWindow(_t, _theme);
+            _history = window;
+            window.Chosen += action => Guard(() => OnHistoryChosen(action));
+            window.FormClosed += (_, _) =>
+            {
+                if (ReferenceEquals(_history, window)) _history = null;
+                window.Dispose();
+            };
+            window.SetData(_historyEntries, _status?.Approvals ?? new List<ApprovalView>(), _status?.WithoutInternet ?? new List<NetworkNoticeView>());
+            window.Show();
+            RefreshHistory();
+        }
+
+        private void RefreshHistory()
+        {
+            Task.Run(() =>
+            {
+                List<HistoryEntry>? entries = null;
+                try
+                {
+                    var response = _client.Send(new PipeRequest { Op = Ops.History, Count = 500 }, TimeSpan.FromSeconds(15));
+                    if (response.Ok) entries = response.History;
+                }
+                catch (Exception e) { Trace.WriteLine("FABX tray: history: " + e.Message); }
+                Post(() =>
+                {
+                    if (_history == null || _history.IsDisposed) return;
+                    if (entries != null) _historyEntries = entries;
+                    _history.SetData(_historyEntries, _status?.Approvals ?? new List<ApprovalView>(), _status?.WithoutInternet ?? new List<NetworkNoticeView>());
+                });
+            });
+        }
+
+        private void OnHistoryChosen(string chosen)
+        {
+            var colon = chosen.IndexOf(':');
+            if (colon <= 0) return;
+            var action = chosen.Substring(0, colon);
+            var id = chosen.Substring(colon + 1);
+            switch (action)
+            {
+                case Actions.RemoveApproval: RunAction(new PipeRequest { Op = Ops.RemoveApproval, Id = id }); break;
+                case Actions.AllowInternet: Approve("allow-network", id, folder: false); break;
+                case Actions.AllowFolder: Approve("allow-network", id, folder: true); break;
+                case Actions.Close: RunAction(new PipeRequest { Op = Ops.CloseProgram, Id = id }); break;
+            }
+        }
+
+        // ---- actions ----
+
+        private void EnableFreezing() => RunAction(new PipeRequest { Op = Ops.EnableFreezing });
+
+        /// <summary>A tray-level call to the service, off the UI thread. One at a time per operation and id (a double click is one request).</summary>
+        private void RunAction(PipeRequest request, Action<bool>? done = null)
+        {
+            var key = request.Op + "|" + request.Id;
+            if (!_busy.Add(key)) return;
+            Task.Run(() =>
+            {
+                PipeResponse? response = null;
+                try { response = _client.Send(request, ActionTimeout); }
+                catch (Exception e) { Trace.WriteLine("FABX tray: " + request.Op + ": " + e.Message); }
+                Post(() =>
+                {
+                    _busy.Remove(key);
+                    var ok = response != null && response.Ok;
+                    if (ok && response!.Status != null) Apply(response.Status);
+                    // "no encontrado": it is already gone, the next status says so.
+                    else if (!ok && response?.Error != NotFound) ShowInfo(ThemedForm.Caption, _t.ActionFailed);
+                    done?.Invoke(ok);
+                });
+            });
+        }
+
+        /// <summary>
+        /// What lets something pass is done by the helper, which asks Windows (UAC) and then asks the user. This only starts it;
+        /// when it ends, the next status carries the change.
+        /// </summary>
+        private void Approve(string verb, string id, bool folder)
+        {
+            if (id.Length == 0 || id.Any(c => c == '"' || char.IsControl(c)))
+            {
+                ShowInfo(ThemedForm.Caption, _t.ApproveLaunchFailed);
+                return;
+            }
+            // One helper at a time per request: a double click must not open two UAC prompts.
+            var key = "approve|" + verb + "|" + id + "|" + folder;
+            if (!_busy.Add(key)) return;
+            var released = false;
+            void Release() { if (released) return; released = true; Post(() => _busy.Remove(key)); }
+            try
+            {
+                var info = new ProcessStartInfo(Path.Combine(_folder, ApproveExe), verb + " \"" + id + "\"" + (folder ? " --folder" : ""))
+                {
+                    UseShellExecute = true,
+                    WorkingDirectory = _folder,
+                };
+                var process = Process.Start(info);
+                if (process == null) { Release(); return; }
+                try
+                {
+                    process.EnableRaisingEvents = true;
+                    process.Exited += (_, _) => { Release(); process.Dispose(); };
+                    if (process.HasExited) { Release(); process.Dispose(); }
+                }
+                catch (Exception) { Release(); }
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == UacCancelled)
+            {
+                Release();
+            }
+            catch (Exception e)
+            {
+                Trace.WriteLine("FABX tray: " + e.Message);
+                Release();
+                ShowInfo(ThemedForm.Caption, _t.ApproveLaunchFailed);
+            }
+        }
+
+        // ---- exit ----
+
+        private void ExitTray()
+        {
+            if (_exiting) return;
+            _exiting = true;
+            _loop.Stop();
+            _timer.Stop();
+            _icon.Visible = false;   // no ghost icon
+            _icon.Dispose();
+            foreach (var window in _alertWindows.Values.ToList()) window.Close();
+            foreach (var toast in _noticeToasts.Values.ToList()) toast.Close();
+            _learning?.Close();
+            _history?.Close();
+            ExitThread();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _exiting = true;
+                _loop.Stop();
+                _timer.Dispose();
+                _icon.Visible = false;
+                _icon.Dispose();
+                foreach (var icon in _icons.Values) icon.Dispose();
+                _marshal.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

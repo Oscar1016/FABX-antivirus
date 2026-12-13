@@ -105,6 +105,17 @@ namespace Fabx.Ui
         public string ConsequenceBrowserFormat => Get();
         public string ConsequenceNetwork => Get();
         public string ConsequenceFolderFormat => Get();
+        public string TrayProtected => Get();
+        public string TrayAttentionOne => Get();
+        public string TrayAttentionFormat => Get();
+        public string TrayLearningOver => Get();
+        public string MenuPendingAlertsFormat => Get();
+        public string MenuWithoutInternetFormat => Get();
+        public string MenuHistory => Get();
+        public string MenuEnableFullProtection => Get();
+        public string MenuExit => Get();
+        public string ActionFailed => Get();
+        public string ApproveLaunchFailed => Get();
 
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
@@ -117,6 +128,9 @@ namespace Fabx.Ui
         public string MoreAlerts(int count) => count == 1 ? MoreAlertsOne : F(MoreAlertsFormat, count);
         public string ConsequenceBrowser(string launcher, string browser) => F(ConsequenceBrowserFormat, launcher, browser);
         public string ConsequenceFolder(string folder) => F(ConsequenceFolderFormat, folder);
+        public string TrayAttention(int count) => count == 1 ? TrayAttentionOne : F(TrayAttentionFormat, count);
+        public string MenuPendingAlerts(int count) => F(MenuPendingAlertsFormat, count);
+        public string MenuWithoutInternet(int count) => F(MenuWithoutInternetFormat, count);
 
         private static readonly Dictionary<string, string> EsMap = new()
         {
@@ -188,6 +202,17 @@ namespace Fabx.Ui
             ["ConsequenceBrowserFormat"] = "{0} podrá seguir controlando {1}. Si no es tuyo, puede leer tus cookies y contraseñas.",
             ["ConsequenceNetwork"] = "Si es un ladrón, podrá enviar tus datos por internet.",
             ["ConsequenceFolderFormat"] = "Si es un ladrón, podrá enviar tus datos por internet. Valdrá para cada programa que haya en {0}, también los que se añadan después.",
+            ["TrayProtected"] = "FABX — protegido",
+            ["TrayAttentionOne"] = "FABX — 1 aviso",
+            ["TrayAttentionFormat"] = "FABX — {0} avisos",
+            ["TrayLearningOver"] = "FABX — ha terminado el aprendizaje",
+            ["MenuPendingAlertsFormat"] = "Avisos pendientes ({0})",
+            ["MenuWithoutInternetFormat"] = "Programas sin internet ({0})",
+            ["MenuHistory"] = "Historial y aprobaciones",
+            ["MenuEnableFullProtection"] = "Activar la protección completa",
+            ["MenuExit"] = "Salir de la bandeja",
+            ["ActionFailed"] = "No se pudo hacer. Mira el historial o inténtalo de nuevo.",
+            ["ApproveLaunchFailed"] = "No se pudo abrir el ayudante de aprobación (FABX.Approve.exe). Reinstala FABX.",
         };
 
         private static readonly Dictionary<string, string> EnMap = new()
@@ -260,6 +285,17 @@ namespace Fabx.Ui
             ["ConsequenceBrowserFormat"] = "{0} will keep controlling {1}. If it is not yours, it can read your cookies and passwords.",
             ["ConsequenceNetwork"] = "If it is a thief, it will be able to send your data over the internet.",
             ["ConsequenceFolderFormat"] = "If it is a thief, it will be able to send your data over the internet. It applies to every program in {0}, including ones added later.",
+            ["TrayProtected"] = "FABX — protected",
+            ["TrayAttentionOne"] = "FABX — 1 alert",
+            ["TrayAttentionFormat"] = "FABX — {0} alerts",
+            ["TrayLearningOver"] = "FABX — learning period is over",
+            ["MenuPendingAlertsFormat"] = "Pending alerts ({0})",
+            ["MenuWithoutInternetFormat"] = "Programs without internet ({0})",
+            ["MenuHistory"] = "History and approvals",
+            ["MenuEnableFullProtection"] = "Turn on full protection",
+            ["MenuExit"] = "Exit the tray",
+            ["ActionFailed"] = "That could not be done. Check the history or try again.",
+            ["ApproveLaunchFailed"] = "The approval helper (FABX.Approve.exe) could not be opened. Reinstall FABX.",
         };
 
         // After the maps: static initializers run in textual order.

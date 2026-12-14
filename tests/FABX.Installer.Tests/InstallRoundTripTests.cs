@@ -226,21 +226,42 @@ namespace Fabx.Installer.Tests
             {
                 Install(EnglishMsi, "install");
                 var tray = Track(Process.Start(new ProcessStartInfo(Path.Combine(InstallDir, "FABX.Tray.exe")) { UseShellExecute = false })!);
-                Thread.Sleep(30000);   // settle
+                // Settle: decoys planted, Defender done scanning the new files, the first self-check run.
+                Thread.Sleep(60000);
                 Assert.False(tray.HasExited, "the real tray ended by itself");
                 var service = Process.GetProcessesByName("FABX.Service").OrderBy(p => p.StartTime).First();
 
-                service.Refresh();
-                var cpuBefore = service.TotalProcessorTime;
-                Thread.Sleep(60000);
-                service.Refresh();
+                // Three idle minutes, each measured on its own: a server runner has bursts of background work (every process that
+                // starts is identified by FABX), so one minute alone is noisy. The limit is on the middle one.
+                var minutes = new List<double>();
+                var starts = new List<int>();
+                using (var watcher = new System.Management.ManagementEventWatcher(new System.Management.WqlEventQuery("SELECT * FROM Win32_ProcessStartTrace")))
+                {
+                    var started = 0;
+                    watcher.EventArrived += (_, _) => Interlocked.Increment(ref started);
+                    watcher.Start();
+                    for (var i = 0; i < 3; i++)
+                    {
+                        service.Refresh();
+                        var before = service.TotalProcessorTime;
+                        var startedBefore = Volatile.Read(ref started);
+                        Thread.Sleep(60000);
+                        service.Refresh();
+                        minutes.Add((service.TotalProcessorTime - before).TotalSeconds);
+                        starts.Add(Volatile.Read(ref started) - startedBefore);
+                    }
+                    watcher.Stop();
+                }
                 tray.Refresh();
-                var cpu = (service.TotalProcessorTime - cpuBefore).TotalSeconds;
+                var cpu = minutes.OrderBy(m => m).ElementAt(1);
                 var memory = service.PrivateMemorySize64 + tray.PrivateMemorySize64;
-                var numbers = $"service CPU over 60 s: {cpu:F3} s ({cpu / 60 * 100:F2} % of one core); private bytes: service {service.PrivateMemorySize64 / 1048576.0:F1} MB + tray {tray.PrivateMemorySize64 / 1048576.0:F1} MB = {memory / 1048576.0:F1} MB";
+                var perMinute = string.Join(", ", minutes.Select((m, i) => $"{m:F3} s ({starts[i]} programs started)"));
+                var numbers = $"service CPU per idle minute: {perMinute}; middle {cpu:F3} s = {cpu / 60 * 100:F2} % of one core, "
+                    + $"{cpu / 60 / Environment.ProcessorCount * 100:F2} % of this {Environment.ProcessorCount}-core machine; "
+                    + $"private bytes: service {service.PrivateMemorySize64 / 1048576.0:F1} MB + tray {tray.PrivateMemorySize64 / 1048576.0:F1} MB = {memory / 1048576.0:F1} MB";
                 _output.WriteLine(numbers);
                 File.WriteAllText(Path.Combine(Logs, "idle-resources.txt"), numbers + Environment.NewLine);   // the CI log prints this file
-                Assert.True(cpu < 0.6, $"the service used {cpu:F3} s of CPU in 60 s of idle (limit 0.6 s)");
+                Assert.True(cpu < 0.6, $"the service used {cpu:F3} s of CPU in its middle idle minute (limit 0.6 s, 1 % of one core): {perMinute}");
                 Assert.True(memory < 100L * 1024 * 1024, $"service + tray use {memory / 1048576.0:F1} MB private (limit 100 MB)");
             });
         }

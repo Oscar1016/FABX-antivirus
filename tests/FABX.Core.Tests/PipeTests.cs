@@ -93,7 +93,7 @@ namespace Fabx.Core.Tests
             var called = 0;
             var checks = 0;
             var server = new FabxPipeServer(name, (_, _, _) => { called++; return Ok(); }, _ => PeerLevel.Elevated, _ => { }, TimeSpan.FromSeconds(1), SddlForTests,
-                null, _ => { checks++; return ModuleCheck.Refusal; });
+                null, (_, _) => { checks++; return ModuleCheck.Refusal; });
             try
             {
                 var client = TestClient(name);

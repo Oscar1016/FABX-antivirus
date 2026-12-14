@@ -38,6 +38,10 @@ namespace Fabx.Core.Ipc
             return new IdentifiedClient((int)pid, name.ToString(), (int)session, processElevated);
         }
 
+        /// <summary>True when the process started after the connection was accepted (its pid was reused), or its start time cannot be read.</summary>
+        public static bool StartedAfter(Microsoft.Win32.SafeHandles.SafeProcessHandle process, DateTime acceptedUtc) =>
+            !NativeMethods.GetProcessTimes(process, out var creation, out _, out _, out _) || DateTime.FromFileTimeUtc(creation) > acceptedUtc;
+
         /// <summary>
         /// The client of a connection, with the facts of the connection's own token. Call it after reading the request (impersonation
         /// needs a read first). Null when the token cannot be read or its session is not the process's.

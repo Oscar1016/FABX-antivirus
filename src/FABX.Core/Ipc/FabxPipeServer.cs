@@ -52,7 +52,7 @@ namespace Fabx.Core.Ipc
         private readonly Func<PeerInfo, PeerLevel> _level;
         private readonly Action<string> _report;
         /// <summary>For an Elevated client about to do something only Elevated may: null to go on, or the text of the refusal. Checked on every such request, never cached.</summary>
-        private readonly Func<PeerInfo, string?>? _elevatedCheck;
+        private readonly Func<PeerInfo, DateTime, string?>? _elevatedCheck;
         private readonly TimeSpan _retry;
         private readonly string _sddl;
         private readonly ManualResetEventSlim _stop = new(false);
@@ -78,7 +78,7 @@ namespace Fabx.Core.Ipc
 
         /// <summary>As above, with a check run when an Elevated client asks for something only Elevated may do (the service checks the helper's modules).</summary>
         public FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
-            Func<PeerInfo, PeerLevel> level, Action<string> report, Func<PeerInfo, string?> elevatedCheck)
+            Func<PeerInfo, PeerLevel> level, Action<string> report, Func<PeerInfo, DateTime, string?> elevatedCheck)
             : this(pipeName, handle, level, report, null, null, null, elevatedCheck) { }
 
         /// <summary>
@@ -88,7 +88,7 @@ namespace Fabx.Core.Ipc
         /// </summary>
         internal FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
             Func<PeerInfo, PeerLevel> level, Action<string> report, TimeSpan? retryInterval, string? sddl, Action? beforeWaitForConnection = null,
-            Func<PeerInfo, string?>? elevatedCheck = null)
+            Func<PeerInfo, DateTime, string?>? elevatedCheck = null)
         {
             _elevatedCheck = elevatedCheck;
             _beforeWaitForConnection = beforeWaitForConnection;
@@ -279,7 +279,7 @@ namespace Fabx.Core.Ipc
                     return;
                 }
 
-                var response = Answer(pipe, client, out var fromHandler);
+                var response = Answer(pipe, client, acceptedUtc, out var fromHandler);
                 if (response == null) return;
                 Send(pipe, response);
                 if (fromHandler)
@@ -394,7 +394,7 @@ namespace Fabx.Core.Ipc
         /// The answer to the connection; null when there is nothing to say (the client sent nothing). <paramref name="fromHandler"/>:
         /// the answer is the handler's, which can be large; the server's own refusals are short.
         /// </summary>
-        private PipeResponse? Answer(NamedPipeServerStream pipe, IdentifiedClient client, out bool fromHandler)
+        private PipeResponse? Answer(NamedPipeServerStream pipe, IdentifiedClient client, DateTime acceptedUtc, out bool fromHandler)
         {
             fromHandler = false;
             byte[] data;
@@ -414,7 +414,7 @@ namespace Fabx.Core.Ipc
             var level = _level(peer);
             if (level == PeerLevel.Refused) return PipeResponse.Fail(Ops.NotRecognizedError);
             if (!Authorization.Allows(level, request.Op)) return PipeResponse.Fail("necesita confirmación de Windows");
-            if (level == PeerLevel.Elevated && Ops.MinLevel(request.Op) == PeerLevel.Elevated && _elevatedCheck?.Invoke(peer) is { } refusal)
+            if (level == PeerLevel.Elevated && Ops.MinLevel(request.Op) == PeerLevel.Elevated && _elevatedCheck?.Invoke(peer, acceptedUtc) is { } refusal)
                 return PipeResponse.Fail(refusal);
 
             var polling = false;

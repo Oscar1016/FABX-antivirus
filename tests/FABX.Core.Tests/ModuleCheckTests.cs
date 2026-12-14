@@ -61,16 +61,35 @@ namespace Fabx.Core.Tests
             Assert.Contains(modules!, m => m.EndsWith("ntdll.dll", StringComparison.OrdinalIgnoreCase));
         }
 
+        [Fact]
+        public void A_process_that_does_not_exist_is_refused()
+        {
+            var dead = Process.Start(new ProcessStartInfo("cmd.exe", "/c exit") { CreateNoWindow = true, UseShellExecute = false })!;
+            dead.WaitForExit();
+            var pid = dead.Id;
+            dead.Dispose();
+            Assert.Null(ModuleCheck.ModulesOf(pid));
+            Assert.Equal(ModuleCheck.Refusal, ModuleCheck.RefusalFor(pid, Trusted));
+            Assert.Single(ModuleCheck.Offenders(pid, Trusted));
+        }
+
+        [Fact]
+        public void A_pid_reused_after_the_connection_is_refused()
+        {
+            var self = Process.GetCurrentProcess().Id;
+            Assert.Equal(ModuleCheck.Refusal, ModuleCheck.RefusalFor(self, Trusted, DateTime.UtcNow.AddDays(-1)));
+            Assert.NotNull(ModuleCheck.ModulesOf(self, DateTime.UtcNow.AddMinutes(1)));
+        }
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr LoadLibraryW(string path);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool FreeLibrary(IntPtr module);
 
-        [Fact, Trait("Category", "RequiresAdmin")]
+        [Fact]
         public void A_dll_loaded_from_a_temp_folder_is_reported_for_the_own_process()
         {
-            Elevation.RequireAdmin();
             var folder = Path.Combine(Path.GetTempPath(), "FABX-Test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             var copy = Path.Combine(folder, "version.dll");
@@ -90,7 +109,7 @@ namespace Fabx.Core.Tests
             finally
             {
                 if (module != IntPtr.Zero) FreeLibrary(module);
-                try { Directory.Delete(folder, true); } catch (IOException) { }
+                try { Directory.Delete(folder, true); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             }
         }
     }

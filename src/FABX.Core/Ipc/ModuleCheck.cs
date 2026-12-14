@@ -44,12 +44,14 @@ namespace Fabx.Core.Ipc
         }
 
         /// <summary>
-        /// Every module loaded in the process (all of them, including 32-bit ones), as the process reports them; null when they cannot be read.
+        /// Every module loaded in the process (all of them, including 32-bit ones), as the process reports them; null when they cannot be
+        /// read, or when the process started after <paramref name="acceptedUtc"/> (its pid was reused by another program).
         /// </summary>
-        public static IReadOnlyList<string>? ModulesOf(int pid)
+        public static IReadOnlyList<string>? ModulesOf(int pid, DateTime? acceptedUtc = null)
         {
             using var process = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_INFORMATION | NativeMethods.PROCESS_VM_READ, false, pid);
             if (process.IsInvalid) return null;
+            if (acceptedUtc is { } accepted && PipePeers.StartedAfter(process, accepted)) return null;
             var handles = new IntPtr[1024];
             for (var attempt = 0; attempt < 8; attempt++)
             {
@@ -63,24 +65,33 @@ namespace Fabx.Core.Ipc
                 var count = needed / IntPtr.Size;
                 if (count > handles.Length) { handles = new IntPtr[count + 64]; continue; }
                 var paths = new List<string>(count);
-                for (var i = 0; i < count; i++)
+                var complete = true;
+                for (var i = 0; i < count && complete; i++)
                 {
                     var name = new StringBuilder(1024);
                     var length = NativeMethods.GetModuleFileNameEx(process, handles[i], name, name.Capacity);
-                    if (length <= 0) { paths.Add(""); continue; }   // unreadable: counts as foreign
-                    paths.Add(name.ToString());
+                    if (length <= 0) complete = false;   // freed between the list and the lookup: list again
+                    else paths.Add(name.ToString());
                 }
-                return paths;
+                if (complete) return paths;
+                Thread.Sleep(20);
             }
             return null;
         }
 
-        /// <summary>Null when every module of the process is acceptable (or an empty folder says "not checked"); otherwise the refusal text.</summary>
-        public static string? RefusalFor(int pid, string trustedFolder)
+        /// <summary>
+        /// What is wrong with the process's modules: empty when all are acceptable; otherwise the offending paths, or one line saying
+        /// that the modules could not be read (including a pid that now belongs to a program that started after the connection).
+        /// </summary>
+        public static IReadOnlyList<string> Offenders(int pid, string trustedFolder, DateTime? acceptedUtc = null)
         {
-            var modules = ModulesOf(pid);
-            if (modules == null) return Refusal;
-            return ForeignModules(modules, trustedFolder).Count == 0 ? null : Refusal;
+            var modules = ModulesOf(pid, acceptedUtc);
+            if (modules == null) return new[] { "(no se pueden leer los módulos del proceso)" };
+            return ForeignModules(modules, trustedFolder);
         }
+
+        /// <summary>Null when every module of the process is acceptable; otherwise the refusal text.</summary>
+        public static string? RefusalFor(int pid, string trustedFolder, DateTime? acceptedUtc = null) =>
+            Offenders(pid, trustedFolder, acceptedUtc).Count == 0 ? null : Refusal;
     }
 }

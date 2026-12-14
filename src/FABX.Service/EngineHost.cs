@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Fabx.Core.Config;
 using Fabx.Core.Engine;
@@ -67,7 +68,7 @@ namespace Fabx.Service
             {
                 var server = new FabxPipeServer(PipeNames.Main,
                     (request, peer, level) => PipeHandler.Handle(engine, history, request, peer, level, stopToken),
-                    LevelFunction(trustedClients, history), message => Report(history, message), ElevatedCheck(trustedClients));
+                    LevelFunction(trustedClients, history), message => Report(history, message), ElevatedCheck(trustedClients, history));
                 return new RunningFabx(engine, server, stopping);
             }
             catch
@@ -115,11 +116,20 @@ namespace Fabx.Service
             };
         }
 
-        /// <summary>The helper that asks for approvals must have loaded only Windows, Program Files and FABX code (a profiler from a user folder shows up here).</summary>
-        private static Func<PeerInfo, string?> ElevatedCheck(string? trustedClients)
+        /// <summary>
+        /// The helper that asks for approvals must have loaded only code from Windows, Program Files and FABX (a profiler from a user
+        /// folder shows up here). A refusal writes the first two offending paths to the history, so it can be explained.
+        /// </summary>
+        private static Func<PeerInfo, DateTime, string?> ElevatedCheck(string? trustedClients, History history)
         {
             var folder = FolderAccess.LongPath(Path.GetFullPath(trustedClients ?? AppDomain.CurrentDomain.BaseDirectory)).TrimEnd('\\', '/');
-            return peer => ModuleCheck.RefusalFor(peer.Pid, folder);
+            return (peer, accepted) =>
+            {
+                var offenders = ModuleCheck.Offenders(peer.Pid, folder, accepted);
+                if (offenders.Count == 0) return null;
+                Report(history, ModuleCheck.Refusal + ": " + string.Join("; ", offenders.Take(2)));
+                return ModuleCheck.Refusal;
+            };
         }
 
         private static void Report(History history, string message)

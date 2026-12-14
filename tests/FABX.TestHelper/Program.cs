@@ -31,11 +31,15 @@ namespace Fabx.TestHelper
 
         // pipe <expectedServerImage> <op> [id] [--folder] [--expected <path>]: one request on FABX's pipe, as this program's image
         // (a test copies it as FABX.Tray.exe or FABX.Approve.exe). Prints the response JSON; exit 0 if Ok, 1 if not, 2 on an exception, 3 on a usage error.
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr LoadLibraryW(string path);
+
         private static int Pipe(string[] args)
         {
             try
             {
                 var request = new PipeRequest { Op = args[2] };
+                string? loadDll = null;
                 for (var i = 3; i < args.Length; i++)
                 {
                     if (args[i] == "--folder") request.WholeFolder = true;
@@ -44,10 +48,17 @@ namespace Fabx.TestHelper
                         if (i + 1 >= args.Length) return UsageError("--expected needs a path");
                         request.ExpectedPath = args[++i];
                     }
+                    else if (args[i] == "--load-dll")
+                    {
+                        if (i + 1 >= args.Length) return UsageError("--load-dll needs a path");
+                        loadDll = args[++i];
+                    }
                     else if (args[i].StartsWith("--", StringComparison.Ordinal)) return UsageError("unknown option " + args[i]);
                     else if (request.Id == null) request.Id = args[i];
                     else return UsageError("too many arguments");
                 }
+                // Tests only: a DLL (a copy of a Windows one, in a temp folder) loaded before connecting, as a profiler would be.
+                if (loadDll != null && LoadLibraryW(loadDll) == IntPtr.Zero) return UsageError("cannot load " + loadDll);
                 var response = new FabxPipeClient(PipeNames.Main, args[1]).Send(request);
                 var bytes = Messages.Serialize(response);
                 using (var stdout = Console.OpenStandardOutput()) stdout.Write(bytes, 0, bytes.Length);

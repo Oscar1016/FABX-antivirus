@@ -114,6 +114,35 @@ namespace Fabx.Service.Tests
             Assert.DoesNotContain(rig.Status().WithoutInternet, n => n.Id == notice.Id);
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Allow_network_is_refused_when_the_helper_has_a_module_from_a_temp_folder()
+        {
+            Elevation.RequireAdmin();
+            using var rig = new Rig(withDecoy: false, stealerKeepsInternet: false);
+            rig.StartStealerWaiting();
+            var firewall = new WindowsFirewallQuarantine(rig.Group);
+            Assert.True(Rig.PollUntil(() => firewall.BlockedPaths()?.Contains(rig.StealerExe, StringComparer.OrdinalIgnoreCase) == true, 20000),
+                "the program was not left without internet");
+            var notice = rig.WaitForNotice();
+
+            var folder = Path.Combine(Path.GetTempPath(), "FABX-Test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                var copy = Path.Combine(folder, "version.dll");
+                File.Copy(Path.Combine(Environment.SystemDirectory, "version.dll"), copy);
+                var answer = rig.Pipe(Rig.Approve, Ops.AllowNetwork, notice.Id, expected: notice.ImagePath, loadDll: copy);
+                Assert.False(answer.Response?.Ok ?? true, answer.Describe());
+                Assert.Equal(ModuleCheck.Refusal, answer.Response?.Error);
+                Assert.Contains(rig.StealerExe, firewall.BlockedPaths()!, StringComparer.OrdinalIgnoreCase);   // still without internet
+            }
+            finally
+            {
+                // The helper has exited by now, so the copy is no longer loaded.
+                try { Directory.Delete(folder, true); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            }
+        }
+
         /// <summary>One console FABX with its clients and its stealer; everything it started is undone on dispose.</summary>
         private sealed class Rig : IDisposable
         {
@@ -286,11 +315,12 @@ namespace Fabx.Service.Tests
             }
 
             /// <summary>One request on the pipe, made by a copy of the test helper that runs as <paramref name="client"/> (in the trusted folder).</summary>
-            public PipeAnswer Pipe(string client, string op, string? id, string? expected = null)
+            public PipeAnswer Pipe(string client, string op, string? id, string? expected = null, string? loadDll = null)
             {
                 var args = new List<string> { "pipe", _serviceExe, op };
                 if (id != null) args.Add(id);
                 if (expected != null) { args.Add("--expected"); args.Add(expected); }
+                if (loadDll != null) { args.Add("--load-dll"); args.Add(loadDll); }
                 var psi = new ProcessStartInfo(Path.Combine(ClientsDir, client), string.Join(" ", args.Select(a => "\"" + a + "\"")))
                 {
                     UseShellExecute = false,

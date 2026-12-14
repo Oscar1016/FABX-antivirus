@@ -39,7 +39,8 @@ namespace Fabx.Service.Tests
             Assert.True(answer.Response?.Ok, answer.Describe());
 
             var stored = Path.Combine(rig.State, "quarantine", rig.StealerSha + ".bin");
-            Assert.True(SpinWait.SpinUntil(() => File.Exists(stored), 10000), "the program was not moved to " + stored);
+            Assert.True(Rig.PollUntil(() => File.Exists(stored), 10000), "the program was not moved to " + stored);
+            Assert.Equal(rig.StealerSha, ProcessIdentity.Sha256Of(stored), ignoreCase: true);
             Assert.False(File.Exists(rig.StealerExe), "the program is still in its folder");
             Assert.True(rig.StealerProcess!.WaitForExit(10000), "the program is still running");
             Assert.DoesNotContain(rig.Status().Frozen, g => g.Group == group.Group);
@@ -59,13 +60,19 @@ namespace Fabx.Service.Tests
             Assert.Contains("necesita confirmación de Windows", refused.Response?.Error ?? "");
             Assert.True(IsSuspended(rig.StealerProcess!), "the tray must not release anything");
 
+            var members = group.Members.Select(m => (m.Pid, m.StartTimeUtc)).ToList();
             var done = rig.Pipe(Rig.Approve, Ops.ReleaseGroup, group.Group, expected: shown);
             Assert.True(done.Response?.Ok, done.Describe());
             Assert.True(rig.StealerProcess!.WaitForExit(15000), "the released program did not go on to finish: some thread is still frozen");
             Assert.True(File.Exists(rig.StealerResult), "the released program never ran on");
-            Assert.False(File.Exists(rig.Decoy), "the decoy was not retired");
-            Assert.True(SpinWait.SpinUntil(() => !new StateStore(rig.State).Load().Inventory.Any(i => string.Equals(i.Path, rig.Decoy, StringComparison.OrdinalIgnoreCase)), 5000),
-                "the decoy is still in the inventory");
+            foreach (var (pid, start) in members)
+            {
+                if (ProcessIdentity.StartTimeOf(pid) is not { } live || (live - start).Duration() > TimeSpan.FromSeconds(1)) continue;   // gone or another process
+                using var member = Process.GetProcessById(pid);
+                Assert.False(Suspension.HasSuspendedThread(member), $"member {pid} still has a suspended thread");
+            }
+            // Read from the state inventory: this test host touching the decoy (even File.Exists) would be a decoy open.
+            Assert.True(Rig.PollUntil(() => !rig.DecoyInInventory(), 5000), "the decoy is still in the inventory");
             Assert.DoesNotContain(rig.Status().Frozen, g => g.Group == group.Group);
         }
 
@@ -86,7 +93,7 @@ namespace Fabx.Service.Tests
             Thread.Sleep(500);
             Assert.True(IsSuspended(rig.StealerProcess!), "a refused release must leave the program frozen");
             Assert.Contains(rig.Status().Frozen, g => g.Group == group.Group);
-            Assert.True(File.Exists(rig.Decoy), "a refused release must not retire the decoy");
+            Assert.True(rig.DecoyInInventory(), "a refused release must not retire the decoy");
         }
 
         [Fact, Trait("Category", "RequiresAdmin")]
@@ -96,7 +103,7 @@ namespace Fabx.Service.Tests
             using var rig = new Rig(withDecoy: false, stealerKeepsInternet: false);   // it runs elevated (allowed) but has no internet
             rig.StartStealerWaiting();
             var firewall = new WindowsFirewallQuarantine(rig.Group);
-            Assert.True(SpinWait.SpinUntil(() => firewall.BlockedPaths().Contains(rig.StealerExe, StringComparer.OrdinalIgnoreCase), 20000),
+            Assert.True(Rig.PollUntil(() => firewall.BlockedPaths().Contains(rig.StealerExe, StringComparer.OrdinalIgnoreCase), 20000),
                 "the program was not left without internet");
             var notice = rig.WaitForNotice();
             Assert.Equal(rig.StealerSha, notice.Id, ignoreCase: true);
@@ -110,6 +117,26 @@ namespace Fabx.Service.Tests
         /// <summary>One console FABX with its clients and its stealer; everything it started is undone on dispose.</summary>
         private sealed class Rig : IDisposable
         {
+            /// <summary>Like SpinWait.SpinUntil, but pauses 200 ms between looks (each look may start a process or call COM).</summary>
+            public static bool PollUntil(Func<bool> condition, int timeoutMs)
+            {
+                var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+                while (true)
+                {
+                    if (condition()) return true;
+                    if (DateTime.UtcNow >= deadline) return false;
+                    Thread.Sleep(200);
+                }
+            }
+
+            public bool DecoyInInventory()
+            {
+                var store = new StateStore(State);
+                var state = store.Load();
+                Assert.Null(store.LastLoadError);   // an unreadable state must not read as "not in the inventory"
+                return state.Inventory.Any(i => string.Equals(i.Path, Decoy, StringComparison.OrdinalIgnoreCase));
+            }
+
             public const string Tray = "FABX.Tray.exe";
             public const string Approve = "FABX.Approve.exe";
 
@@ -126,7 +153,7 @@ namespace Fabx.Service.Tests
             public string Decoy { get; }
             public string StealerResult { get; } = TempFiles.NewPath("ladron-resultado.txt");
             public Process? StealerProcess { get; private set; }
-            private readonly string _serviceExe = Path.GetFullPath(ServiceExe);
+            private readonly string _serviceExe = Fabx.Core.Ipc.FolderAccess.LongPath(Path.GetFullPath(ServiceExe));
 
             public Rig(bool withDecoy, bool stealerKeepsInternet)
             {
@@ -142,11 +169,15 @@ namespace Fabx.Service.Tests
                     Assert.NotEqual(ProcessIdentity.Sha256Of(Path.Combine(ClientsDir, Tray)), StealerSha);
 
                     var root = TempFiles.NewPath("Exodus");
+                    OwnFolderOf(root);
+                    OwnFolderOf(StealerResult);
                     Decoy = Path.Combine(root, @"exodus.wallet\seed.seco");
                     var config = withDecoy
                         ? WriteConfig(new DecoySpec { Path = Decoy, Root = root, Content = "binary", Label = "cartera de prueba" })
                         : WriteConfig();
+                    OwnFolderOf(config);
                     State = TempFiles.NewDir("state");
+                    OwnFolderOf(State);
                     // The tray and the helper (same bytes: one hash) and the stealer start elevated, like this test: they may run elevated,
                     // and the clients keep their internet. The stealer keeps it only when the test says so.
                     var tray = Path.Combine(ClientsDir, Tray);
@@ -166,10 +197,13 @@ namespace Fabx.Service.Tests
                 }
             }
 
+            /// <summary>TempFiles puts everything in a folder of its own per call: that folder is this test's to delete.</summary>
+            private void OwnFolderOf(string path) => _folders.Add(Path.GetDirectoryName(path)!);
+
             private string NewFolder(string name)
             {
                 var dir = TempFiles.NewDir(name);
-                _folders.Add(dir);
+                OwnFolderOf(dir);
                 return dir;
             }
 
@@ -208,19 +242,19 @@ namespace Fabx.Service.Tests
             public FrozenGroupView WaitForFrozenGroup()
             {
                 FrozenGroupView? found = null;
-                Assert.True(SpinWait.SpinUntil(() =>
+                Assert.True(Rig.PollUntil(() =>
                 {
                     found = Status().Frozen.FirstOrDefault(g => string.Equals(g.Culprit.Sha256, StealerSha, StringComparison.OrdinalIgnoreCase));
                     return found != null;
                 }, 30000), "the status never showed the frozen stealer");
-                Assert.True(SpinWait.SpinUntil(() => IsSuspended(StealerProcess!), 10000), "the stealer is not frozen");
+                Assert.True(Rig.PollUntil(() => IsSuspended(StealerProcess!), 10000), "the stealer is not frozen");
                 return found!;
             }
 
             public NetworkNoticeView WaitForNotice()
             {
                 NetworkNoticeView? found = null;
-                Assert.True(SpinWait.SpinUntil(() =>
+                Assert.True(Rig.PollUntil(() =>
                 {
                     found = Status().WithoutInternet.FirstOrDefault(n => string.Equals(n.Sha256, StealerSha, StringComparison.OrdinalIgnoreCase));
                     return found != null;
@@ -261,8 +295,14 @@ namespace Fabx.Service.Tests
                 using var p = Process.Start(psi)!;
                 var error = p.StandardError.ReadToEndAsync();
                 using var output = new MemoryStream();
-                p.StandardOutput.BaseStream.CopyTo(output);
-                if (!p.WaitForExit(40000)) { p.Kill(); throw new TimeoutException("the pipe client did not finish"); }
+                var copy = p.StandardOutput.BaseStream.CopyToAsync(output);
+                if (!p.WaitForExit(40000))
+                {
+                    try { p.Kill(); } catch (InvalidOperationException) { }
+                    p.WaitForExit(5000);
+                    throw new TimeoutException("the pipe client did not finish");
+                }
+                copy.Wait(10000);
                 var bytes = output.ToArray();
                 return new PipeAnswer(p.ExitCode, bytes.Length > 0 ? Messages.ParseResponse(bytes) : null, error.Result);
             }
@@ -275,14 +315,18 @@ namespace Fabx.Service.Tests
                     {
                         try { _service.StandardInput.WriteLine(); } catch (IOException) { }
                         if (!_service.WaitForExit(5000)) _service.Kill();
+                        _service.WaitForExit(10000);
                     }
                 }
                 finally
                 {
+                    // A killed FABX leaves its ETW sessions: stop them (only console sessions, and only now that the service is gone).
+                    foreach (var name in Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSessionNames().Where(n => n.StartsWith("FABX-Console-", StringComparison.Ordinal)).ToList())
+                        try { Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSession(name)?.Stop(); } catch (Exception e) when (e is InvalidOperationException || e is System.ComponentModel.Win32Exception) { }
                     // The helpers' console hosts were frozen too: undo every freeze FABX recorded, then end what this test started.
                     if (State != null) ResumeEverythingFrozen(State);
                     foreach (var p in _started)
-                        try { if (!p.HasExited) p.Kill(); } catch (InvalidOperationException) { }
+                        try { if (!p.HasExited) p.Kill(); p.WaitForExit(5000); } catch (InvalidOperationException) { }
                     new WindowsFirewallQuarantine(Group).RemoveAll();
                     _service?.Dispose();
                     foreach (var folder in _folders)

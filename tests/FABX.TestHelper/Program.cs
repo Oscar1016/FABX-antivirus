@@ -30,7 +30,7 @@ namespace Fabx.TestHelper
         }
 
         // pipe <expectedServerImage> <op> [id] [--folder] [--expected <path>]: one request on FABX's pipe, as this program's image
-        // (a test copies it as FABX.Tray.exe or FABX.Approve.exe). Prints the response JSON; exit 0 if Ok, 1 if not, 2 on an exception.
+        // (a test copies it as FABX.Tray.exe or FABX.Approve.exe). Prints the response JSON; exit 0 if Ok, 1 if not, 2 on an exception, 3 on a usage error.
         private static int Pipe(string[] args)
         {
             try
@@ -39,9 +39,14 @@ namespace Fabx.TestHelper
                 for (var i = 3; i < args.Length; i++)
                 {
                     if (args[i] == "--folder") request.WholeFolder = true;
-                    else if (args[i] == "--expected" && i + 1 < args.Length) request.ExpectedPath = args[++i];
+                    else if (args[i] == "--expected")
+                    {
+                        if (i + 1 >= args.Length) return UsageError("--expected needs a path");
+                        request.ExpectedPath = args[++i];
+                    }
+                    else if (args[i].StartsWith("--", StringComparison.Ordinal)) return UsageError("unknown option " + args[i]);
                     else if (request.Id == null) request.Id = args[i];
-                    else return Usage();
+                    else return UsageError("too many arguments");
                 }
                 var response = new FabxPipeClient(PipeNames.Main, args[1]).Send(request);
                 var bytes = Messages.Serialize(response);
@@ -132,6 +137,12 @@ namespace Fabx.TestHelper
             catch (IOException) { }
             log.WriteLine("closed");
             return 0;
+        }
+
+        private static int UsageError(string message)
+        {
+            Console.Error.WriteLine("pipe: " + message);
+            return 3;
         }
 
         private static int Usage()

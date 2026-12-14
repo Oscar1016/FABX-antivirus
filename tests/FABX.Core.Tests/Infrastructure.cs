@@ -23,6 +23,13 @@ namespace Fabx.Core.Tests
             return threads.Count > 0 && threads.All(id => SuspendCount(id) > 0);
         }
 
+        /// <summary>Whether any thread of the process is suspended.</summary>
+        public static bool HasSuspendedThread(Process p)
+        {
+            p.Refresh();
+            return p.Threads.Cast<ProcessThread>().Any(t => SuspendCount(t.Id) > 0);
+        }
+
         private static long SuspendCount(int threadId)
         {
             var handle = OpenThread(ThreadQueryLimitedInformation, false, threadId);

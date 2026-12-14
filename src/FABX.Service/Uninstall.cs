@@ -32,6 +32,8 @@ namespace Fabx.Service
         public Func<bool> ServiceRunning { get; set; } = Program.ServiceIsRunning;
         /// <summary>Takes <c>Global\FABX-Console</c> for the whole cleanup, so no console FABX starts meanwhile; null when one runs (or holds it).</summary>
         public Func<IDisposable?> TakeConsoleLock { get; set; } = Program.TakeConsoleMutex;
+        /// <summary>Whether a FABX.Service.exe other than this process is running (a console FABX).</summary>
+        public Func<bool> OtherFabxRunning { get; set; } = Uninstall.OtherFabxProcessRuns;
         public Func<bool> IsElevated { get; set; } = Uninstall.IsAdministrator;
         public Func<string, bool> IsTrustedFolder { get; set; } = ServiceDirectories.IsTrusted;
         public Func<int, DateTime, bool> Resume { get; set; } = ProcessFreezer.ResumeFully;
@@ -59,8 +61,8 @@ namespace Fabx.Service
 
         /// <summary>
         /// Writes a JSON array of the frozen programs that wait for a decision and are still the same process (pid, start time ±1 s):
-        /// <c>[{"pid":…,"startTimeUtc":"…","imagePath":"…","name":"…","kind":"…"}]</c>, plain ASCII. Only reads (what
-        /// <see cref="StateStore.Load"/> does with a damaged file aside). Exit 0 only when the state was read: 3 (and a Spanish line on the
+        /// <c>[{"pid":…,"startTimeUtc":"…","imagePath":"…","name":"…","kind":"…"}]</c>, plain ASCII. Only reads: nothing is moved or written, not
+        /// even a damaged state file. Exit 0 only when the state was read: 3 (and a Spanish line on the
         /// error output, nothing on the output) when it cannot know: not an administrator, a folder that cannot be read, a damaged state file.
         /// An empty array is never a guess.
         /// </summary>
@@ -75,14 +77,12 @@ namespace Fabx.Service
             try
             {
                 var folder = Path.GetFullPath(stateFolder);
-                if (Directory.Exists(folder)) _ = Directory.EnumerateFileSystemEntries(folder).Any();
-                var store = new StateStore(folder);
-                state = store.Load();
-                if (store.LastLoadError is { } problem)
+                if (!ReadState(folder, out var read, out var problem))
                 {
                     error.WriteLine($"No se puede saber qué programas esperan: {problem}");
                     return 3;
                 }
+                state = read ?? new FabxState();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
@@ -105,6 +105,29 @@ namespace Fabx.Service
             }
             output.WriteLine(json.Append(']').ToString());
             return 0;
+        }
+
+        /// <summary>
+        /// Reads the state folder without changing anything (see <see cref="StateStore.TryReadOnly"/>). False, with a Spanish reason,
+        /// when FABX cannot know what it froze or created: the folder cannot be listed, state.json cannot be read or parsed, or
+        /// there is no state.json but a damaged copy (<c>state.corrupt-*.json</c>) from an earlier run. A folder that does not exist, or
+        /// holds no state at all, gives a null state (nothing tracked).
+        /// </summary>
+        internal static bool ReadState(string folder, out FabxState? state, out string? problem)
+        {
+            state = null;
+            problem = null;
+            if (!Directory.Exists(folder)) return true;
+            var corrupt = Directory.EnumerateFiles(folder, "state.corrupt-*.json").FirstOrDefault();
+            if (!File.Exists(Path.Combine(folder, "state.json")))
+            {
+                if (corrupt is null) return true;
+                problem = $"no hay estado válido, solo una copia dañada ({Path.GetFileName(corrupt)}): no se sabe qué creó o congeló FABX";
+                return false;
+            }
+            if (new StateStore(folder).TryReadOnly(out state, out var reason)) return true;
+            problem = reason + (corrupt is null ? "" : $"; además hay una copia dañada ({Path.GetFileName(corrupt)})");
+            return false;
         }
 
         private static List<PendingFreeze> LivePending(FabxState state) =>
@@ -137,6 +160,16 @@ namespace Fabx.Service
             var i = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
             return i >= 0 && (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal)) ? $"{name} necesita un valor" : null;
         }
+
+        internal static bool OtherFabxProcessRuns()
+        {
+            var own = System.Diagnostics.Process.GetCurrentProcess().Id;
+            var others = System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(FabxExeName));
+            try { return others.Any(p => p.Id != own); }
+            finally { foreach (var p in others) p.Dispose(); }
+        }
+
+        private const string FabxExeName = "FABX.Service.exe";
 
         internal static bool IsAdministrator()
         {
@@ -191,8 +224,13 @@ namespace Fabx.Service
             using var consoleLock = o.TakeConsoleLock();   // held to the end: no console FABX can start meanwhile
             if (consoleLock is null)
             {
-                error.WriteLine("Hay otro FABX en modo consola en marcha: ciérralo antes de limpiar, para no quitarle sus sesiones de vigilancia");
-                return 2;
+                // Held by a console FABX, or by some other program that took the name: only a running FABX.Service.exe is a reason to stop.
+                if (o.OtherFabxRunning())
+                {
+                    error.WriteLine("Hay otro FABX en modo consola en marcha: ciérralo antes de limpiar, para no quitarle sus sesiones de vigilancia");
+                    return 2;
+                }
+                output.WriteLine("El candado del modo consola lo tenía otro programa (no hay ningún FABX en marcha): se sigue sin él");
             }
             if (!o.IsElevated())
             {
@@ -214,18 +252,14 @@ namespace Fabx.Service
                     if (new DirectoryInfo(folder).Attributes.HasFlag(FileAttributes.ReparsePoint)) isLink = true;   // never read through a link
                     else if (ServiceDirectories.ForeignEntry(folder) is { } foreign) refused = $"La carpeta {folder} contiene archivos que no son de FABX ({foreign}): no se toca";
                     else if (!o.IsTrustedFolder(folder)) refused = $"La carpeta {folder} no es de confianza (no es de SYSTEM o Administradores): no se lee ni se borra";
-                    else if (File.Exists(Path.Combine(folder, "state.json")))
+                    else if (!ReadState(folder, out state, out var problem))
                     {
-                        store = new StateStore(folder);
-                        state = store.Load();
-                        if (store.LastLoadError is { } problem)
-                        {
-                            // Without a valid state there is no record of the decoys and frozen programs: the folder stays.
-                            error.WriteLine(problem);
-                            refused = $"El estado de {folder} no se pudo leer; la carpeta se conserva, es el único registro de lo que FABX creó y congeló (si estaba dañado, hay una copia state.corrupt-*.json)";
-                            state = null;
-                        }
+                        // Without a valid state there is no record of the decoys and frozen programs: the folder stays as it is.
+                        error.WriteLine(problem);
+                        refused = $"El estado de {folder} no se puede leer ({problem}); la carpeta se conserva tal cual, es el único registro de lo que FABX creó y congeló";
+                        state = null;
                     }
+                    else if (state is not null) store = new StateStore(folder);
                 }
             }
             catch (Exception e) when (e is not OutOfMemoryException)
@@ -260,6 +294,7 @@ namespace Fabx.Service
                         {
                             resumedInstead++;   // it could not be closed: at least it does not stay frozen
                             output.WriteLine($"No se pudo cerrar {label}: se ha dejado seguir para que no quede congelado");
+                            left.Add($"{label}: no se pudo cerrar; sigue en marcha");
                             continue;
                         }
                         failed.Add(pending);

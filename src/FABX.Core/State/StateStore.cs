@@ -63,16 +63,7 @@ namespace Fabx.Core.State
                     using var stream = new MemoryStream(bytes);
                     if (Serializer.ReadObject(stream) is FabxState state)
                     {
-                        if (state.InstalledUtc == default) state.InstalledUtc = DateTime.UtcNow;
-                        // Valid JSON can still hold null items; everything downstream assumes there are none.
-                        state.Approvals.RemoveAll(a => a is null);
-                        state.Pending.RemoveAll(p => p is null);
-                        state.Inventory.RemoveAll(i => i is null || string.IsNullOrEmpty(i.Path));
-                        state.QuarantinedNetwork.RemoveAll(string.IsNullOrEmpty);
-                        state.QuarantinedFiles.RemoveAll(f => f is null);
-                        state.NetworkNotices.RemoveAll(n => n is null);
-                        state.PendingUnblocks.RemoveAll(u => u is null);
-                        return state;
+                        return Normalize(state);
                     }
                     LastLoadError = "El estado estaba vacío; se empieza con uno nuevo.";
                 }
@@ -82,6 +73,58 @@ namespace Fabx.Core.State
                 }
                 KeepCorruptCopy();
                 return Fresh();
+            }
+        }
+
+        // Valid JSON can still hold null items; everything downstream assumes there are none.
+        private static FabxState Normalize(FabxState state)
+        {
+            if (state.InstalledUtc == default) state.InstalledUtc = DateTime.UtcNow;
+            state.Approvals.RemoveAll(a => a is null);
+            state.Pending.RemoveAll(p => p is null);
+            state.Inventory.RemoveAll(i => i is null || string.IsNullOrEmpty(i.Path));
+            state.QuarantinedNetwork.RemoveAll(string.IsNullOrEmpty);
+            state.QuarantinedFiles.RemoveAll(f => f is null);
+            state.NetworkNotices.RemoveAll(n => n is null);
+            state.PendingUnblocks.RemoveAll(u => u is null);
+            return state;
+        }
+
+        /// <summary>
+        /// Reads the state without changing anything on disk (for the installer's commands: a damaged file is never moved aside, and
+        /// nothing is ever started anew). No state.json gives a fresh state; a file that cannot be read or parsed gives false and a
+        /// Spanish reason. Never throws.
+        /// </summary>
+        public bool TryReadOnly(out FabxState? state, out string? error)
+        {
+            lock (_lock)
+            {
+                state = null;
+                error = null;
+                if (!File.Exists(StatePath)) { state = Fresh(); return true; }
+                byte[]? bytes = null;
+                Exception? failure = null;
+                for (var attempt = 0; attempt < 3 && bytes is null; attempt++)
+                {
+                    try { bytes = File.ReadAllBytes(StatePath); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        failure = e;
+                        System.Threading.Thread.Sleep(100);
+                    }
+                }
+                if (bytes is null) { error = $"No se pudo leer el estado ({failure?.Message})"; return false; }
+                try
+                {
+                    using var stream = new MemoryStream(bytes);
+                    if (Serializer.ReadObject(stream) is FabxState read) { state = Normalize(read); return true; }
+                    error = "El estado está vacío";
+                }
+                catch (Exception e) when (e is SerializationException or ArgumentException or InvalidCastException or FormatException or OverflowException)
+                {
+                    error = $"El estado está dañado ({e.Message})";
+                }
+                return false;
             }
         }
 

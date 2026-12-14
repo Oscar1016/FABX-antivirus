@@ -13,6 +13,7 @@ using Fabx.Core.Network;
 using Fabx.Core.State;
 using Fabx.Core.Tests;
 using Microsoft.Diagnostics.Tracing.Session;
+using System.Threading;
 using Xunit;
 using Helper = Fabx.Core.Tests.TestHelper;
 using static Fabx.Service.Tests.ServiceTestTools;
@@ -61,6 +62,7 @@ namespace Fabx.Service.Tests
             Action = action,
             ServiceRunning = () => service,
             TakeConsoleLock = () => console ? null : new Lock(),
+            OtherFabxRunning = () => console,
             IsElevated = () => elevated,
             IsTrustedFolder = _ => true,   // the temp folder belongs to the current user, not to Administrators
             RemoveFirewallGroup = group => { calls.Firewall.Add(group); return 0; },
@@ -538,19 +540,96 @@ namespace Fabx.Service.Tests
         }
 
         [Fact]
-        public void Cleanup_with_a_damaged_state_keeps_the_folder_and_says_it()
+        public void A_damaged_state_is_never_moved_and_both_commands_keep_saying_they_cannot_know()
         {
             var stateDir = NewStateDir();
-            File.WriteAllText(Path.Combine(stateDir, "state.json"), "{esto no es json");
-            var calls = new Calls();
+            var file = Path.Combine(stateDir, "state.json");
+            File.WriteAllText(file, "{esto no es json");
+            var before = File.ReadAllBytes(file);
 
-            var (code, output, error) = RunCleanup(Options(stateDir, PendingAction.None, calls));
+            var (pending, pendingOutput, pendingError) = RunPending(stateDir);
+            Assert.Equal(3, pending);
+            Assert.Equal("", pendingOutput);
+            Assert.NotEqual("", pendingError);
+            Assert.DoesNotContain("nuevo", pendingError);
 
+            for (var round = 0; round < 2; round++)   // twice in a row: the second still sees the damaged state
+            {
+                var calls = new Calls();
+                var (code, output, error) = RunCleanup(Options(stateDir, PendingAction.None, calls));
+                Assert.Equal(1, code);
+                Assert.DoesNotContain("nuevo", error);
+                Assert.Contains("se conserva", output);
+                Assert.True(Directory.Exists(stateDir));
+                Assert.Equal(before, File.ReadAllBytes(file));
+                Assert.Empty(Directory.GetFiles(stateDir, "state.corrupt-*.json"));   // nothing moved aside
+                Assert.Single(calls.Firewall);   // the other steps ran
+            }
+            Assert.Equal(3, RunPending(stateDir).Code);
+        }
+
+        [Fact]
+        public void A_folder_with_only_a_corrupt_copy_cannot_be_known_and_is_kept()
+        {
+            var stateDir = NewStateDir();
+            var copy = Path.Combine(stateDir, "state.corrupt-20260101000000.json");
+            File.WriteAllText(copy, "{roto");
+
+            var (pending, pendingOutput, pendingError) = RunPending(stateDir);
+            Assert.Equal(3, pending);
+            Assert.Equal("", pendingOutput);
+            Assert.Contains("state.corrupt-", pendingError);
+
+            var (code, output, error) = RunCleanup(Options(stateDir, PendingAction.None, new Calls()));
             Assert.Equal(1, code);
-            Assert.True(Directory.Exists(stateDir));
-            Assert.Contains("state.corrupt", output + error);   // the damaged copy is kept
-            Assert.Single(Directory.GetFiles(stateDir, "state.corrupt-*.json"));
-            Assert.Single(calls.Firewall);   // the other steps ran
+            Assert.Contains("state.corrupt-", output + error);
+            Assert.True(File.Exists(copy));
+        }
+
+        [Fact]
+        public void Cleanup_holds_going_when_the_console_lock_is_squatted_by_another_program_and_no_FABX_runs()
+        {
+            var stateDir = NewStateDir();
+            using var taken = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var squatter = new System.Threading.Thread(() =>
+            {
+                using var mutex = new System.Threading.Mutex(true, Program.ConsoleMutexName);   // another thread: a mutex is reentrant for its owner
+                taken.Set();
+                release.Wait();
+            });
+            squatter.Start();
+            try
+            {
+                Assert.True(taken.Wait(10000));
+                var options = Options(stateDir, PendingAction.None, new Calls());
+                options.TakeConsoleLock = Program.TakeConsoleMutex;   // the real lock, held by the squatter
+                options.OtherFabxRunning = () => false;
+
+                var (code, output, error) = RunCleanup(options);
+
+                Assert.True(code == 0, output + error);
+                Assert.Contains("otro programa", output);
+                Assert.False(Directory.Exists(stateDir));
+            }
+            finally { release.Set(); squatter.Join(); }
+        }
+
+        [Fact]
+        public void Cleanup_refuses_when_the_console_lock_is_taken_and_a_FABX_runs()
+        {
+            var options = Options(NewStateDir(), PendingAction.None, new Calls());
+            options.TakeConsoleLock = () => null;
+            options.OtherFabxRunning = () => true;
+            Assert.Equal(2, RunCleanup(options).Code);
+        }
+
+        [Fact]
+        public void Retire_decoys_without_a_state_value_is_an_error()
+        {
+            var (code, output) = RunServiceExe("--retire-decoys", "--state");
+            Assert.Equal(1, code);
+            Assert.Contains("--state", output);
         }
 
         [Fact]
@@ -580,10 +659,11 @@ namespace Fabx.Service.Tests
 
                 var (code, output, error) = RunCleanup(options);
 
-                Assert.True(code == 0, output + error);
+                Assert.Equal(1, code);   // what the user chose (closing) was not done
                 Assert.False(frozen.HasExited);
                 Assert.False(IsSuspended(frozen));   // nothing stays frozen
                 Assert.Contains("No se pudo cerrar", output);
+                Assert.Contains("sigue en marcha", output);
                 Assert.False(Directory.Exists(stateDir));
             }
             finally { Release(frozen); }

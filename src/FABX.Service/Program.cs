@@ -27,9 +27,9 @@ namespace Fabx.Service
         /// one at a time, never with the service running) until Enter or Ctrl+C; tests give their own firewall group so
         /// they never touch FABX's rules, and their own process so FABX acts only on the programs the test starts.
         /// <c>--retire-decoys [--state &lt;folder&gt;]</c>: remove every decoy FABX created (as administrator, with the
-        /// service stopped).
+        /// service stopped); exit 1 for a <c>--state</c> without a value (every command that takes <c>--state</c>, never the default folder).
         /// <c>--pending [--state &lt;folder&gt;]</c>: as administrator, the frozen programs that wait, as plain-ASCII JSON; exit 0 only when
-        /// the state was read, 3 when it cannot know (see <see cref="Uninstall"/>).
+        /// the state was read (nothing is moved or written), 3 when it cannot know (see <see cref="Uninstall"/>).
         /// <c>--uninstall-cleanup (--resume|--close) [--state &lt;folder&gt;] [--firewall-group FABX-Test-…]</c>: as administrator, leave
         /// Windows as it was (frozen programs, decoys, firewall group, ETW sessions, state folder); exit 0 done, 1 something left,
         /// 2 the service or a console FABX is running. <c>--firewall-group</c> is for tests only: it admits only <c>FABX-Test-…</c> names
@@ -130,9 +130,14 @@ namespace Fabx.Service
             return 0;
         }
 
-        /// <summary>Exit codes: 0 done, 1 the state folder cannot be used, 2 the service is running.</summary>
+        /// <summary>Exit codes: 0 done, 1 the state folder cannot be used or <c>--state</c> has no value, 2 the service is running.</summary>
         private static int RetireDecoys(string[] args)
         {
+            if (Uninstall.MissingValue(args, "--state") is { } missing)
+            {
+                Console.Error.WriteLine(missing);   // never fall back to the default folder
+                return 1;
+            }
             if (ServiceIsRunning())
             {
                 Console.Error.WriteLine("Para el servicio FABX antes de retirar los cebos");

@@ -49,12 +49,19 @@ namespace Fabx.Service.Tests
             public bool StopResult = true;
         }
 
-        private static CleanupOptions Options(string stateDir, PendingAction action, Calls calls, bool service = false, bool console = false) => new()
+        private sealed class Lock : IDisposable
+        {
+            public bool Disposed;
+            public void Dispose() => Disposed = true;
+        }
+
+        private static CleanupOptions Options(string stateDir, PendingAction action, Calls calls, bool service = false, bool console = false, bool elevated = true) => new()
         {
             StateFolder = stateDir,
             Action = action,
             ServiceRunning = () => service,
-            ConsoleRunning = () => console,
+            TakeConsoleLock = () => console ? null : new Lock(),
+            IsElevated = () => elevated,
             IsTrustedFolder = _ => true,   // the temp folder belongs to the current user, not to Administrators
             RemoveFirewallGroup = group => { calls.Firewall.Add(group); return 0; },
             ActiveSessions = () => new[] { "FABX-FileOpen" },
@@ -107,6 +114,14 @@ namespace Fabx.Service.Tests
             }
         }
 
+        private static (int Code, string Output, string Error) RunPending(string stateDir, bool elevated = true)
+        {
+            var output = new StringWriter();
+            var error = new StringWriter();
+            var code = Uninstall.Pending(stateDir, output, error, elevated);
+            return (code, output.ToString(), error.ToString());
+        }
+
         [Fact]
         public void Pending_lists_frozen_programs_as_json()
         {
@@ -118,9 +133,9 @@ namespace Fabx.Service.Tests
                 Save(stateDir, PendingFor(live), dead);
                 var before = File.ReadAllBytes(Path.Combine(stateDir, "state.json"));
 
-                var (code, output) = RunServiceExe("--pending", "--state", stateDir);
+                var (code, output, error) = RunPending(stateDir);
 
-                Assert.True(code == 0, output);
+                Assert.True(code == 0, error);
                 var rows = ParseRows(output);
                 var row = Assert.Single(rows);
                 Assert.Equal(live.Id, row.Pid);
@@ -136,13 +151,84 @@ namespace Fabx.Service.Tests
         }
 
         [Fact]
+        public void Pending_json_is_plain_ascii_even_for_a_path_with_non_ascii_characters()
+        {
+            var stateDir = NewStateDir();
+            var live = FrozenHelper();
+            try
+            {
+                var path = "C:\\Programas\\ma\u00f1ana-\u00fcber-\u4e2d\u6587.exe";
+                var pending = PendingFor(live);
+                pending.ImagePath = path;
+                Save(stateDir, pending);
+
+                var (code, output, error) = RunPending(stateDir);
+
+                Assert.True(code == 0, error);
+                Assert.All(output, c => Assert.True(c <= '~', "no ASCII: " + (int)c));
+                Assert.Contains("\\u00f1", output);
+                Assert.Contains("\\u4e2d", output);
+                var row = Assert.Single(ParseRows(output));
+                Assert.Equal(path, row.ImagePath);
+                Assert.Equal("ma\u00f1ana-\u00fcber-\u4e2d\u6587.exe", row.Name);
+            }
+            finally { Release(live); }
+        }
+
+        [Fact]
         public void Pending_with_nobody_frozen_is_an_empty_array_and_creates_nothing()
         {
             var stateDir = Path.Combine(NewStateDir(), "no-existe");
-            var (code, output) = RunServiceExe("--pending", "--state", stateDir);
-            Assert.True(code == 0, output);
+            var (code, output, error) = RunPending(stateDir);
+            Assert.True(code == 0, error);
             Assert.Empty(ParseRows(output));
             Assert.False(Directory.Exists(stateDir));
+        }
+
+        [Fact]
+        public void Pending_without_administrator_cannot_know_and_exits_with_3()
+        {
+            var (code, output, error) = RunPending(NewStateDir(), elevated: false);
+            Assert.Equal(3, code);
+            Assert.Equal("", output);   // never an empty array that looks like "nobody"
+            Assert.Contains("administrador", error);
+        }
+
+        [Fact]
+        public void Pending_with_a_damaged_state_cannot_know_and_exits_with_3()
+        {
+            var stateDir = NewStateDir();
+            File.WriteAllText(Path.Combine(stateDir, "state.json"), "{esto no es json");
+            var (code, output, error) = RunPending(stateDir);
+            Assert.Equal(3, code);
+            Assert.Equal("", output);
+            Assert.NotEqual("", error);
+        }
+
+        [Fact]
+        public void Pending_with_a_state_file_that_cannot_be_read_exits_with_3()
+        {
+            var stateDir = NewStateDir();
+            var file = Path.Combine(stateDir, "state.json");
+            File.WriteAllText(file, "{}");
+            using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var (code, output, error) = RunPending(stateDir);
+                Assert.Equal(3, code);
+                Assert.Equal("", output);
+                Assert.NotEqual("", error);
+            }
+        }
+
+        [Fact]
+        public void The_commands_reject_an_option_without_a_value_and_never_use_the_default_folder()
+        {
+            var (pending, pendingOutput) = RunServiceExe("--pending", "--state");
+            Assert.Equal(1, pending);
+            Assert.Contains("--state", pendingOutput);
+            var (cleanup, cleanupOutput) = RunServiceExe("--uninstall-cleanup", "--resume", "--state");
+            Assert.Equal(1, cleanup);
+            Assert.Contains("--state", cleanupOutput);
         }
 
         [Fact]
@@ -153,9 +239,9 @@ namespace Fabx.Service.Tests
             try
             {
                 Save(stateDir, PendingFor(other, DateTime.UtcNow.AddHours(-3)));
-                var output = new StringWriter();
-                Assert.Equal(0, Uninstall.Pending(stateDir, output, new StringWriter()));
-                Assert.Empty(ParseRows(output.ToString()));
+                var (code, output, error) = RunPending(stateDir);
+                Assert.True(code == 0, error);
+                Assert.Empty(ParseRows(output));
             }
             finally { Release(other); }
         }
@@ -412,9 +498,153 @@ namespace Fabx.Service.Tests
 
                 Assert.Equal(1, code);
                 Assert.Contains(frozen.Id.ToString(), output + error);
+                // Still tracked: the folder stays, with the pending that could not be thawed.
+                Assert.True(Directory.Exists(stateDir));
+                var kept = new StateStore(stateDir).Load();
+                Assert.Equal(frozen.Id, Assert.Single(kept.Pending).Pid);
+                Assert.Contains("Se conserva la carpeta", output);
+            }
+            finally { Release(frozen); }
+        }
+
+        [Fact]
+        public void Cleanup_exit_2_wins_over_not_being_an_administrator()
+        {
+            var calls = new Calls();
+            Assert.Equal(2, RunCleanup(Options(NewStateDir(), PendingAction.None, calls, service: true, elevated: false)).Code);
+            Assert.Equal(2, RunCleanup(Options(NewStateDir(), PendingAction.None, calls, console: true, elevated: false)).Code);
+            var (code, _, error) = RunCleanup(Options(NewStateDir(), PendingAction.None, calls, elevated: false));
+            Assert.Equal(1, code);
+            Assert.Contains("administrador", error);
+            Assert.Empty(calls.Firewall);
+        }
+
+        [Fact]
+        public void Cleanup_holds_the_console_lock_for_the_whole_run_and_lets_go_at_the_end()
+        {
+            var stateDir = NewStateDir();
+            var held = new Lock();
+            var disposedDuringSteps = new List<bool>();
+            var options = Options(stateDir, PendingAction.None, new Calls());
+            options.TakeConsoleLock = () => held;
+            options.RemoveFirewallGroup = _ => { disposedDuringSteps.Add(held.Disposed); return 0; };
+            options.StopSession = _ => { disposedDuringSteps.Add(held.Disposed); return true; };
+
+            var (code, output, error) = RunCleanup(options);
+
+            Assert.True(code == 0, output + error);
+            Assert.Equal(new[] { false, false }, disposedDuringSteps);
+            Assert.True(held.Disposed);
+        }
+
+        [Fact]
+        public void Cleanup_with_a_damaged_state_keeps_the_folder_and_says_it()
+        {
+            var stateDir = NewStateDir();
+            File.WriteAllText(Path.Combine(stateDir, "state.json"), "{esto no es json");
+            var calls = new Calls();
+
+            var (code, output, error) = RunCleanup(Options(stateDir, PendingAction.None, calls));
+
+            Assert.Equal(1, code);
+            Assert.True(Directory.Exists(stateDir));
+            Assert.Contains("state.corrupt", output + error);   // the damaged copy is kept
+            Assert.Single(Directory.GetFiles(stateDir, "state.corrupt-*.json"));
+            Assert.Single(calls.Firewall);   // the other steps ran
+        }
+
+        [Fact]
+        public void Cleanup_with_a_state_file_that_cannot_be_read_keeps_the_folder()
+        {
+            var stateDir = NewStateDir();
+            var file = Path.Combine(stateDir, "state.json");
+            File.WriteAllText(file, "{}");
+            using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var (code, _, _) = RunCleanup(Options(stateDir, PendingAction.None, new Calls()));
+                Assert.Equal(1, code);
+            }
+            Assert.True(File.Exists(file));
+        }
+
+        [Fact]
+        public void Cleanup_close_that_fails_falls_back_to_thawing_and_says_it()
+        {
+            var stateDir = NewStateDir();
+            var frozen = FrozenHelper();
+            try
+            {
+                Save(stateDir, PendingFor(frozen));
+                var options = Options(stateDir, PendingAction.Close, new Calls());
+                options.Close = (_, _) => false;   // protected, denied or too slow
+
+                var (code, output, error) = RunCleanup(options);
+
+                Assert.True(code == 0, output + error);
+                Assert.False(frozen.HasExited);
+                Assert.False(IsSuspended(frozen));   // nothing stays frozen
+                Assert.Contains("No se pudo cerrar", output);
                 Assert.False(Directory.Exists(stateDir));
             }
             finally { Release(frozen); }
+        }
+
+        [Fact]
+        public void Cleanup_close_that_fails_and_cannot_thaw_either_keeps_the_record()
+        {
+            var stateDir = NewStateDir();
+            var frozen = FrozenHelper();
+            try
+            {
+                Save(stateDir, PendingFor(frozen));
+                var options = Options(stateDir, PendingAction.Close, new Calls());
+                options.Close = (_, _) => false;
+                options.Resume = (_, _) => false;
+
+                var (code, output, error) = RunCleanup(options);
+
+                Assert.Equal(1, code);
+                Assert.Contains("sigue congelado", output + error);
+                Assert.Equal(frozen.Id, Assert.Single(new StateStore(stateDir).Load().Pending).Pid);
+            }
+            finally { Release(frozen); }
+        }
+
+        [Fact]
+        public void Cleanup_keeps_the_folder_and_the_reduced_state_for_a_decoy_that_is_in_use()
+        {
+            var stateDir = NewStateDir();
+            var profile = TestDecoys.Profile("ana");
+            var store = new StateStore(stateDir);
+            var s = store.Load();
+            var planted = DecoyPlanter.Plant(TestDecoys.Config(TestDecoys.Exodus, TestDecoys.Electrum), new[] { profile }, s, DateTime.UtcNow).Created;
+            store.Save(s);
+            var busy = planted[0];
+            var free = planted[1];
+            var calls = new Calls();
+            (int Code, string Text) result;
+            using (new FileStream(busy, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var (code, output, error) = RunCleanup(Options(stateDir, PendingAction.None, calls));
+                result = (code, output + error);
+            }
+
+            Assert.Equal(1, result.Code);
+            Assert.Contains("En uso, se reintentará", result.Text);
+            Assert.Contains("Se conserva la carpeta", result.Text);
+            Assert.True(File.Exists(busy));
+            Assert.False(File.Exists(free));
+            Assert.True(Directory.Exists(stateDir));
+            var kept = new StateStore(stateDir).Load();
+            Assert.Contains(kept.Inventory, i => string.Equals(i.Path, busy, StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(kept.Inventory, i => string.Equals(i.Path, free, StringComparison.OrdinalIgnoreCase));
+            Assert.Single(calls.Firewall);   // the other steps ran
+
+            // Run again, now that it is free: everything goes.
+            var (again, text, err) = RunCleanup(Options(stateDir, PendingAction.None, new Calls()));
+            Assert.True(again == 0, text + err);
+            Assert.False(File.Exists(busy));
+            Assert.False(Directory.Exists(stateDir));
         }
 
         [Fact]
@@ -451,8 +681,13 @@ namespace Fabx.Service.Tests
             TraceEventSession? mine = null, theirs = null;
             try
             {
+                // A session reaches the OS only once a provider is enabled; a private EventSource name is harmless.
                 mine = new TraceEventSession(session);
+                mine.EnableProvider(TraceEventProviders.GetEventSourceGuidFromName("FABX-Test-Private-" + Guid.NewGuid().ToString("N")));
                 theirs = new TraceEventSession(otherSession);
+                theirs.EnableProvider(TraceEventProviders.GetEventSourceGuidFromName("FABX-Test-Private-" + Guid.NewGuid().ToString("N")));
+                using (var a = TraceEventSession.GetActiveSession(session)) Assert.NotNull(a);
+                using (var b = TraceEventSession.GetActiveSession(otherSession)) Assert.NotNull(b);
                 Assert.True(firewall.Block(Helper.Path, "x"));
                 Assert.True(other.Block(Helper.Path, "y"));
                 Assert.Single(firewall.BlockedPaths()!);
@@ -463,7 +698,7 @@ namespace Fabx.Service.Tests
                     StateFolder = stateDir,
                     FirewallGroup = group,
                     ServiceRunning = () => false,
-                    ConsoleRunning = () => false,
+                    IsElevated = () => true,
                     IsTrustedFolder = _ => true,
                     ActiveSessions = () => new[] { session },   // only the session this test made, never FABX's own
                 };
@@ -473,7 +708,7 @@ namespace Fabx.Service.Tests
                 Assert.Empty(firewall.BlockedPaths()!);
                 Assert.Single(other.BlockedPaths()!);
                 Assert.Null(TraceEventSession.GetActiveSession(session));
-                Assert.NotNull(TraceEventSession.GetActiveSession(otherSession));
+                using (var still = TraceEventSession.GetActiveSession(otherSession)) Assert.NotNull(still);
                 Assert.False(Directory.Exists(stateDir));
             }
             finally

@@ -30,7 +30,9 @@ namespace Fabx.Service
         public PendingAction Action { get; set; }
         public string FirewallGroup { get; set; } = WindowsFirewallQuarantine.DefaultGroup;
         public Func<bool> ServiceRunning { get; set; } = Program.ServiceIsRunning;
-        public Func<bool> ConsoleRunning { get; set; } = Uninstall.ConsoleIsRunning;
+        /// <summary>Takes <c>Global\FABX-Console</c> for the whole cleanup, so no console FABX starts meanwhile; null when one runs (or holds it).</summary>
+        public Func<IDisposable?> TakeConsoleLock { get; set; } = Program.TakeConsoleMutex;
+        public Func<bool> IsElevated { get; set; } = Uninstall.IsAdministrator;
         public Func<string, bool> IsTrustedFolder { get; set; } = ServiceDirectories.IsTrusted;
         public Func<int, DateTime, bool> Resume { get; set; } = ProcessFreezer.ResumeFully;
         public Func<int, DateTime, bool> Close { get; set; } = ProcessFreezer.Kill;
@@ -48,20 +50,45 @@ namespace Fabx.Service
 
         // ---- --pending ----
 
-        /// <summary><c>--pending [--state &lt;folder&gt;]</c>: exit 0, a JSON array on the output.</summary>
-        internal static int PendingCommand(string[] args) =>
-            Pending(Program.ArgValue(args, "--state") ?? ServiceDirectories.DefaultStateDirectory, Console.Out, Console.Error);
+        /// <summary><c>--pending [--state &lt;folder&gt;]</c>: exit 0 with a JSON array, 3 when it cannot know.</summary>
+        internal static int PendingCommand(string[] args)
+        {
+            if (MissingValue(args, "--state") is { } missing) { Console.Error.WriteLine(missing); return 1; }
+            return Pending(Program.ArgValue(args, "--state") ?? ServiceDirectories.DefaultStateDirectory, Console.Out, Console.Error, IsAdministrator());
+        }
 
         /// <summary>
         /// Writes a JSON array of the frozen programs that wait for a decision and are still the same process (pid, start time ±1 s):
-        /// <c>[{"pid":…,"startTimeUtc":"…","imagePath":"…","name":"…","kind":"…"}]</c>. Only reads (what <see cref="StateStore.Load"/> does
-        /// with a damaged file aside).
+        /// <c>[{"pid":…,"startTimeUtc":"…","imagePath":"…","name":"…","kind":"…"}]</c>, plain ASCII. Only reads (what
+        /// <see cref="StateStore.Load"/> does with a damaged file aside). Exit 0 only when the state was read: 3 (and a Spanish line on the
+        /// error output, nothing on the output) when it cannot know: not an administrator, a folder that cannot be read, a damaged state file.
+        /// An empty array is never a guess.
         /// </summary>
-        internal static int Pending(string stateFolder, TextWriter output, TextWriter error)
+        internal static int Pending(string stateFolder, TextWriter output, TextWriter error, bool elevated)
         {
-            var store = new StateStore(stateFolder);
-            var state = store.Load();
-            if (store.LastLoadError is { } problem) error.WriteLine(problem);
+            if (!elevated)
+            {
+                error.WriteLine("No se puede saber qué programas esperan sin ser administrador: ejecuta esta orden como administrador");
+                return 3;
+            }
+            FabxState state;
+            try
+            {
+                var folder = Path.GetFullPath(stateFolder);
+                if (Directory.Exists(folder)) _ = Directory.EnumerateFileSystemEntries(folder).Any();
+                var store = new StateStore(folder);
+                state = store.Load();
+                if (store.LastLoadError is { } problem)
+                {
+                    error.WriteLine($"No se puede saber qué programas esperan: {problem}");
+                    return 3;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                error.WriteLine($"No se puede saber qué programas esperan: la carpeta de estado no se puede leer ({e.Message})");
+                return 3;
+            }
             var json = new StringBuilder("[");
             var first = true;
             foreach (var pending in LivePending(state))
@@ -90,30 +117,43 @@ namespace Fabx.Service
             catch (ArgumentException) { return path; }
         }
 
-        private static string Quote(string? text)
+        /// <summary>A JSON string in plain ASCII: control characters and everything above 0x7E as \uXXXX.</summary>
+        internal static string Quote(string? text)
         {
             var sb = new StringBuilder("\"");
             foreach (var c in text ?? "")
             {
-                switch (c)
-                {
-                    case '"': sb.Append("\\\""); break;
-                    case '\\': sb.Append("\\\\"); break;
-                    case < ' ': sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture)); break;
-                    default: sb.Append(c); break;
-                }
+                if (c == '"') sb.Append("\\\"");
+                else if (c == '\\') sb.Append("\\\\");
+                else if (c < ' ' || c > '~') sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                else sb.Append(c);
             }
             return sb.Append('"').ToString();
+        }
+
+        /// <summary>A Spanish error when the option is there without a value (it must never fall back to the default folder), else null.</summary>
+        internal static string? MissingValue(string[] args, string name)
+        {
+            var i = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+            return i >= 0 && (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal)) ? $"{name} necesita un valor" : null;
+        }
+
+        internal static bool IsAdministrator()
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
         }
 
         // ---- --uninstall-cleanup ----
 
         /// <summary>
         /// <c>--uninstall-cleanup (--resume|--close) [--state &lt;folder&gt;] [--firewall-group FABX-Test-…]</c>. Exit codes:
-        /// 0 done, 1 something was left (or bad options), 2 the service or a console FABX is running.
+        /// 0 done, 1 something was left (or bad options, or not an administrator), 2 the service or a console FABX is running.
         /// </summary>
         internal static int CleanupCommand(string[] args)
         {
+            foreach (var name in new[] { "--state", "--firewall-group" })
+                if (MissingValue(args, name) is { } missing) { Console.Error.WriteLine(missing); return 1; }
             var resume = args.Contains("--resume", StringComparer.OrdinalIgnoreCase);
             var close = args.Contains("--close", StringComparer.OrdinalIgnoreCase);
             if (resume && close)
@@ -124,15 +164,9 @@ namespace Fabx.Service
             var group = Program.ArgValue(args, "--firewall-group") ?? WindowsFirewallQuarantine.DefaultGroup;
             if (!WindowsFirewallQuarantine.IsOwnGroup(group))
             {
-                Console.Error.WriteLine($"--firewall-group solo admite {WindowsFirewallQuarantine.DefaultGroup} o un nombre que empiece por {WindowsFirewallQuarantine.TestGroupPrefix}");
+                Console.Error.WriteLine($"--firewall-group solo admite {WindowsFirewallQuarantine.DefaultGroup} o un nombre que empiece por {WindowsFirewallQuarantine.TestGroupPrefix} (para pruebas)");
                 return 1;
             }
-            using (var identity = WindowsIdentity.GetCurrent())
-                if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                {
-                    Console.Error.WriteLine("Ejecuta la limpieza como administrador");
-                    return 1;
-                }
             return Cleanup(new CleanupOptions
             {
                 StateFolder = Program.ArgValue(args, "--state") ?? ServiceDirectories.DefaultStateDirectory,
@@ -144,7 +178,8 @@ namespace Fabx.Service
         /// <summary>
         /// Leaves Windows as it was: the frozen programs (thawed or closed, always as the very process FABX froze), the intact decoys,
         /// the firewall group, FABX's own ETW sessions, the state folder. Every step runs even if an earlier one failed;
-        /// what was left is listed at the end.
+        /// what was left is listed at the end. The state folder is deleted only when nothing FABX tracks remains: otherwise the reduced
+        /// state is saved and the folder kept, so a later run can finish the job.
         /// </summary>
         internal static int Cleanup(CleanupOptions o, TextWriter output, TextWriter error)
         {
@@ -153,10 +188,16 @@ namespace Fabx.Service
                 error.WriteLine("Para el servicio FABX antes de limpiar: sigue vigilando y volvería a congelar programas");
                 return 2;
             }
-            if (o.ConsoleRunning())
+            using var consoleLock = o.TakeConsoleLock();   // held to the end: no console FABX can start meanwhile
+            if (consoleLock is null)
             {
                 error.WriteLine("Hay otro FABX en modo consola en marcha: ciérralo antes de limpiar, para no quitarle sus sesiones de vigilancia");
                 return 2;
+            }
+            if (!o.IsElevated())
+            {
+                error.WriteLine("Ejecuta la limpieza como administrador");
+                return 1;
             }
 
             var left = new List<string>();
@@ -164,6 +205,7 @@ namespace Fabx.Service
             var isLink = false;
             string? refused = null;
             FabxState? state = null;
+            StateStore? store = null;
             try
             {
                 if (folder.Length <= 3) refused = $"{folder} no es una carpeta de estado de FABX";
@@ -172,17 +214,24 @@ namespace Fabx.Service
                     if (new DirectoryInfo(folder).Attributes.HasFlag(FileAttributes.ReparsePoint)) isLink = true;   // never read through a link
                     else if (ServiceDirectories.ForeignEntry(folder) is { } foreign) refused = $"La carpeta {folder} contiene archivos que no son de FABX ({foreign}): no se toca";
                     else if (!o.IsTrustedFolder(folder)) refused = $"La carpeta {folder} no es de confianza (no es de SYSTEM o Administradores): no se lee ni se borra";
+                    else if (File.Exists(Path.Combine(folder, "state.json")))
+                    {
+                        store = new StateStore(folder);
+                        state = store.Load();
+                        if (store.LastLoadError is { } problem)
+                        {
+                            // Without a valid state there is no record of the decoys and frozen programs: the folder stays.
+                            error.WriteLine(problem);
+                            refused = $"El estado de {folder} no se pudo leer; la carpeta se conserva, es el único registro de lo que FABX creó y congeló (si estaba dañado, hay una copia state.corrupt-*.json)";
+                            state = null;
+                        }
+                    }
                 }
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 refused = $"No se puede comprobar la carpeta {folder}: {e.Message}";
-            }
-            if (refused is null && !isLink && Directory.Exists(folder))
-            {
-                var store = new StateStore(folder);
-                state = store.Load();
-                if (store.LastLoadError is { } problem) error.WriteLine(problem);
+                state = null;
             }
 
             var live = state is null ? new List<PendingFreeze>() : LivePending(state);
@@ -195,23 +244,39 @@ namespace Fabx.Service
             if (isLink) output.WriteLine($"La carpeta de estado {folder} es un enlace: solo se quita el enlace, nunca lo que hay detrás");
 
             // 1. Programs waiting for a decision.
+            var failed = new List<PendingFreeze>();
             if (live.Count > 0)
             {
                 var done = 0;
+                var resumedInstead = 0;
                 foreach (var pending in live)
                 {
                     var label = $"{SafeFileName(pending.ImagePath)} (PID {pending.Pid})";
                     try
                     {
-                        if (o.Action == PendingAction.Resume ? o.Resume(pending.Pid, pending.StartTimeUtc) : o.Close(pending.Pid, pending.StartTimeUtc)) done++;
-                        else left.Add(o.Action == PendingAction.Resume ? $"No se pudo reanudar {label}" : $"No se pudo cerrar {label}");
+                        var ok = o.Action == PendingAction.Resume ? o.Resume(pending.Pid, pending.StartTimeUtc) : o.Close(pending.Pid, pending.StartTimeUtc);
+                        if (ok) { done++; continue; }
+                        if (o.Action == PendingAction.Close && o.Resume(pending.Pid, pending.StartTimeUtc))
+                        {
+                            resumedInstead++;   // it could not be closed: at least it does not stay frozen
+                            output.WriteLine($"No se pudo cerrar {label}: se ha dejado seguir para que no quede congelado");
+                            continue;
+                        }
+                        failed.Add(pending);
+                        left.Add(o.Action == PendingAction.Resume ? $"No se pudo reanudar {label}: sigue congelado" : $"No se pudo cerrar ni reanudar {label}: sigue congelado");
                     }
-                    catch (Exception e) when (e is not OutOfMemoryException) { left.Add($"{label}: {e.Message}"); }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    {
+                        failed.Add(pending);
+                        left.Add($"{label}: {e.Message}");
+                    }
                 }
                 output.WriteLine(o.Action == PendingAction.Resume ? $"Reanudados: {done}" : $"Cerrados: {done}");
+                if (resumedInstead > 0) output.WriteLine($"Reanudados en lugar de cerrados: {resumedInstead}");
             }
 
             // 2. Decoys FABX made and that are still intact.
+            var tracked = failed.Count > 0;
             if (state is not null)
             {
                 try
@@ -220,21 +285,46 @@ namespace Fabx.Service
                     output.WriteLine($"Cebos retirados: {report.Removed.Count}");
                     foreach (var path in report.LeftAlone)
                     {
-                        output.WriteLine($"Se deja (no es de FABX o cambió): {path}");
-                        left.Add($"Cebo que se deja: {path}");
+                        if (state.Inventory.Any(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            output.WriteLine($"En uso, se reintentará: {path}");
+                            left.Add($"Cebo en uso, se reintentará al volver a ejecutar la limpieza: {path}");
+                        }
+                        else
+                        {
+                            output.WriteLine($"Se deja (cambió o no es de FABX): {path}");
+                            left.Add($"Cebo que cambió o no es de FABX, se deja: {path}");
+                        }
                     }
+                    tracked |= state.Inventory.Count > 0;
                 }
-                catch (Exception e) when (e is not OutOfMemoryException) { left.Add($"No se pudieron retirar los cebos: {e.Message}"); }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    tracked = true;
+                    left.Add($"No se pudieron retirar los cebos: {e.Message}");
+                }
+            }
+            var keepFolder = false;
+            if (state is not null && tracked)
+            {
+                // What FABX still tracks stays on record, so a later run (or the service) can finish it.
+                keepFolder = true;
+                state.Pending.Clear();
+                state.Pending.AddRange(failed);
+                try { store!.Save(state); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"No se pudo guardar el estado reducido: {e.Message}"); }
+                output.WriteLine($"Se conserva la carpeta de estado {folder}: aún apunta a lo que no se pudo retirar");
+                left.Add($"Carpeta de estado conservada ({folder}): vuelve a ejecutar la limpieza cuando se pueda");
             }
 
             // 3. Firewall rules of the group.
             try { output.WriteLine($"Reglas del firewall quitadas: {o.RemoveFirewallGroup(o.FirewallGroup)}"); }
             catch (Exception e) when (e is not OutOfMemoryException) { left.Add($"Reglas del firewall (grupo {o.FirewallGroup}): {e.Message}"); }
 
-            // 4. FABX's own ETW sessions.
+            // 4. FABX's own ETW sessions (no console FABX can run: this process holds its mutex).
             try
             {
-                var names = o.ActiveSessions is { } custom ? custom() : SessionsToStop(TraceEventSession.GetActiveSessionNames(), o.ConsoleRunning());
+                var names = o.ActiveSessions is { } custom ? custom() : SessionsToStop(TraceEventSession.GetActiveSessionNames(), consoleRunning: false);
                 var stopped = 0;
                 foreach (var name in names)
                 {
@@ -250,7 +340,7 @@ namespace Fabx.Service
             catch (Exception e) when (e is not OutOfMemoryException) { left.Add($"No se pudieron listar las sesiones de vigilancia: {e.Message}"); }
 
             // 5. The state folder, quarantine included (a link is removed itself, never followed).
-            if (refused is null && (isLink || Directory.Exists(folder)))
+            if (refused is null && !keepFolder && (isLink || Directory.Exists(folder)))
             {
                 var failures = new List<string>();
                 try
@@ -280,18 +370,6 @@ namespace Fabx.Service
         internal static IReadOnlyList<string> SessionsToStop(IEnumerable<string> active, bool consoleRunning) =>
             active.Where(n => n == FileOpenWatcher.DefaultSessionName || n == ProcessStartWatcher.DefaultSessionName
                               || (!consoleRunning && n.StartsWith("FABX-Console-", StringComparison.Ordinal))).ToList();
-
-        /// <summary>A console FABX holds <see cref="Program.ConsoleMutexName"/> while it runs (it exists only while somebody holds it).</summary>
-        internal static bool ConsoleIsRunning()
-        {
-            try
-            {
-                if (!Mutex.TryOpenExisting(Program.ConsoleMutexName, out var mutex)) return false;
-                mutex.Dispose();
-                return true;
-            }
-            catch (UnauthorizedAccessException) { return true; }   // it exists, with rights this process lacks
-        }
 
         internal static int RemoveFirewallRules(string group)
         {

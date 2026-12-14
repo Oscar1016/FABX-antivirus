@@ -27,8 +27,13 @@ namespace Fabx.Service
         /// one at a time, never with the service running) until Enter or Ctrl+C; tests give their own firewall group so
         /// they never touch FABX's rules, and their own process so FABX acts only on the programs the test starts.
         /// <c>--retire-decoys [--state &lt;folder&gt;]</c>: remove every decoy FABX created (as administrator, with the
-        /// service stopped). <c>--pending [--state &lt;folder&gt;]</c>: the frozen programs that wait, as JSON.
-        /// <c>--uninstall-cleanup (--resume|--close) [--state &lt;folder&gt;]</c>: leave Windows as it was (see <see cref="Uninstall"/>).
+        /// service stopped).
+        /// <c>--pending [--state &lt;folder&gt;]</c>: as administrator, the frozen programs that wait, as plain-ASCII JSON; exit 0 only when
+        /// the state was read, 3 when it cannot know (see <see cref="Uninstall"/>).
+        /// <c>--uninstall-cleanup (--resume|--close) [--state &lt;folder&gt;] [--firewall-group FABX-Test-…]</c>: as administrator, leave
+        /// Windows as it was (frozen programs, decoys, firewall group, ETW sessions, state folder); exit 0 done, 1 something left,
+        /// 2 the service or a console FABX is running. <c>--firewall-group</c> is for tests only: it admits only <c>FABX-Test-…</c> names
+        /// (the default is <c>FABX</c>).
         /// </summary>
         private static int Main(string[] args)
         {
@@ -150,7 +155,7 @@ namespace Fabx.Service
         }
 
         /// <summary>The console-mode mutex, owned; null if another FABX holds it (or made it with rights this one lacks).</summary>
-        private static Mutex? TakeConsoleMutex()
+        internal static Mutex? TakeConsoleMutex()
         {
             Mutex mutex;
             try { mutex = new Mutex(false, ConsoleMutexName); }

@@ -48,6 +48,7 @@ namespace Fabx.Tray
         private readonly ToolStripMenuItem _miAlerts;
         private readonly ToolStripMenuItem _miNotices;
         private readonly ToolStripMenuItem _miHistory;
+        private readonly ToolStripMenuItem _miMore;
         private readonly ToolStripMenuItem _miEnable;
         private ToastForm? _learning;
         private HistoryWindow? _history;
@@ -56,12 +57,12 @@ namespace Fabx.Tray
         private bool _online;
         private TrayIconState? _shown;
         private DateTime _snoozedUntilUtc = DateTime.MinValue;
-        private bool _exiting;
+        private volatile bool _exiting;
 
         public TrayApp()
         {
             _folder = Path.GetDirectoryName(Path.GetFullPath(Application.ExecutablePath)) ?? AppDomain.CurrentDomain.BaseDirectory;
-            _client = new FabxPipeClient(PipeNames.Main, Path.Combine(_folder, "FABX.Service.exe"));
+            _client = new FabxPipeClient(PipeNames.Main, TrayLogic.ServerImageIn(_folder));
             _session = Process.GetCurrentProcess().SessionId;
 
             _ = _marshal.Handle;   // makes the WinForms synchronization context for this thread
@@ -74,14 +75,15 @@ namespace Fabx.Tray
             _miAlerts = new ToolStripMenuItem(_t.MenuPendingAlerts(0), null, (_, _) => ShowPendingAlerts());
             _miNotices = new ToolStripMenuItem(_t.MenuWithoutInternet(0), null, (_, _) => ShowPendingNotices());
             _miHistory = new ToolStripMenuItem(_t.MenuHistory, null, (_, _) => OpenHistory());
+            _miMore = new ToolStripMenuItem("", null) { Enabled = false, Visible = false };
             _miEnable = new ToolStripMenuItem(_t.MenuEnableFullProtection, null, (_, _) => EnableFreezing()) { Visible = false };
             var miExit = new ToolStripMenuItem(_t.MenuExit, null, (_, _) => ExitTray());
-            menu.Items.AddRange(new ToolStripItem[] { _miAlerts, _miNotices, _miHistory, _miEnable, new ToolStripSeparator(), miExit });
+            menu.Items.AddRange(new ToolStripItem[] { _miAlerts, _miNotices, _miHistory, _miMore, _miEnable, new ToolStripSeparator(), miExit });
             menu.Opening += (_, _) => RefreshMenu();
 
             _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
             _icon.DoubleClick += (_, _) => OnDoubleClick();
-            ShowState(TrayIconState.Offline, _t.NotRunning);
+            ShowState(TrayIconState.Offline, _t.NotRunning);   // _loop does not exist yet
 
             _timer.Tick += (_, _) => Guard(Tick);
             _timer.Start();
@@ -112,10 +114,11 @@ namespace Fabx.Tray
             if (status == null)
             {
                 _online = false;
-                ShowState(TrayIconState.Offline, _t.NotRunning);
+                ShowState(TrayIconState.Offline, OfflineText);
                 // Nothing is decided while the service is away: its ids may not exist when it comes back.
                 foreach (var toast in _noticeToasts.Values.ToList()) toast.Close();
                 SetWaiting(true);
+                _history?.SetOffline(OfflineText);
                 return;
             }
             var change = TrayLogic.Classify(_status, status, _online);
@@ -128,8 +131,10 @@ namespace Fabx.Tray
             _status = status;
             _online = true;
             ShowState(update.Icon, TooltipFor(status, update.Icon));
-            Reconcile(status, update);
+            // Before Reconcile: if it throws, the windows must not stay disabled.
             SetWaiting(false);
+            _history?.SetOffline(null);
+            Reconcile(status, update);
             if (_history != null && reloadHistory) RefreshHistory();
         }
 
@@ -140,9 +145,17 @@ namespace Fabx.Tray
             {
                 if (window.IsDisposed) continue;
                 window.SetBusy(waiting);
-                window.Text = waiting ? ThemedForm.Caption + " — " + _t.NotRunning : ThemedForm.Caption;
+                window.Text = waiting ? ThemedForm.Caption + " — " + OfflineText : ThemedForm.Caption;
             }
         }
+
+        /// <summary>Why there is no service to talk to: not running, not recognizing this tray, or another program holding the channel.</summary>
+        private string OfflineText => _loop.Reason switch
+        {
+            OfflineReason.NotRecognized => _t.NotRecognized,
+            OfflineReason.ChannelTaken => _t.ChannelTaken,
+            _ => _t.NotRunning,
+        };
 
         private bool Snoozed => DateTime.UtcNow < _snoozedUntilUtc;
 
@@ -169,7 +182,9 @@ namespace Fabx.Tray
             var pending = new HashSet<string>(status.WithoutInternet.Where(n => !n.Dismissed).Select(n => n.Id));
             foreach (var id in _noticeToasts.Keys.Where(id => !pending.Contains(id)).ToList()) _noticeToasts[id].Close();
 
-            foreach (var group in update.NewGroups) OpenAlert(group, activate: true);
+            // At most 3 windows at once: the rest wait in the menu ("Avisos pendientes").
+            foreach (var group in update.NewGroups)
+                if (TrayLogic.AlertRoom(OpenAlertWindows()) > 0) OpenAlert(group, activate: true);
             foreach (var notice in update.NewNotices) ShowNoticeToast(notice);
             foreach (var alert in update.NewAlerts) _batcher.Add(alert);
             PumpAlerts();
@@ -205,6 +220,8 @@ namespace Fabx.Tray
 
         // ---- windows and toasts ----
 
+        private int OpenAlertWindows() => _alertWindows.Values.Count(w => !w.IsDisposed);
+
         private void OpenAlert(FrozenGroupView group, bool activate)
         {
             if (_alertWindows.TryGetValue(group.Group, out var existing) && !existing.IsDisposed)
@@ -212,6 +229,7 @@ namespace Fabx.Tray
                 if (activate) { if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal; existing.Activate(); }
                 return;
             }
+            if (TrayLogic.AlertRoom(OpenAlertWindows()) == 0) return;
             var window = new AlertWindow(FreezeAlertView.From(group, _t), _t, _theme);
             _alertWindows[group.Group] = window;
             var id = group.Group;
@@ -325,7 +343,7 @@ namespace Fabx.Tray
 
         private void OnDoubleClick()
         {
-            if (!_online) { ShowInfo(ThemedForm.Caption, _t.NotRunning); return; }
+            if (!_online) { ShowInfo(ThemedForm.Caption, OfflineText); return; }
             if (_status != null && _status.Frozen.Count > 0) ShowPendingAlerts(); else OpenHistory();
         }
 
@@ -338,6 +356,9 @@ namespace Fabx.Tray
             _miNotices.Text = _t.MenuWithoutInternet(notices);
             _miNotices.Enabled = _online && notices > 0;
             _miHistory.Enabled = _online;
+            var omitted = _status == null ? 0 : _status.OmittedFrozen + _status.OmittedNotices + _status.OmittedApprovals;
+            _miMore.Visible = _online && omitted > 0;
+            _miMore.Text = _t.MoreInHistory(omitted);
             _miEnable.Visible = _online && _status != null && _status.ProposeFreezing;
         }
 
@@ -361,6 +382,7 @@ namespace Fabx.Tray
                 window.Dispose();
             };
             window.Show();
+            if (!_online) window.SetOffline(OfflineText);
             RefreshHistory();   // fills the window (once) when the history arrives
         }
 
@@ -408,7 +430,7 @@ namespace Fabx.Tray
         {
             if (!_online)
             {
-                ShowInfo(ThemedForm.Caption, _t.NotRunning);
+                ShowInfo(ThemedForm.Caption, OfflineText);
                 done?.Invoke(false);
                 return;
             }
@@ -417,7 +439,7 @@ namespace Fabx.Tray
             Task.Run(() =>
             {
                 PipeResponse? response = null;
-                try { response = _client.Send(request, ActionTimeout); }
+                try { response = TrayLogic.SendWithRetry(() => _client.Send(request, ActionTimeout)); }
                 catch (Exception e) { Trace.WriteLine("FABX tray: " + request.Op + ": " + e.Message); }
                 Post(() =>
                 {
@@ -437,7 +459,7 @@ namespace Fabx.Tray
         /// </summary>
         private void Approve(string verb, string id, bool folder)
         {
-            if (!_online) { ShowInfo(ThemedForm.Caption, _t.NotRunning); return; }
+            if (!_online) { ShowInfo(ThemedForm.Caption, OfflineText); return; }
             var arguments = TrayLogic.ApproveArguments(verb, id, folder);
             if (arguments == null)
             {

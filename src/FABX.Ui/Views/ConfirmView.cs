@@ -15,16 +15,26 @@ namespace Fabx.Ui
             var subject = SubjectOf(g);
             var name = Fmt.FileName(subject.ImagePath);
             string title, consequence, yes;
+            // One text per kind, each saying exactly what FabxEngine.Release does for it.
             switch (g.Kind)
             {
                 case FreezeKind.AdminRun:
-                    title = t.ConfirmAdminTitle; consequence = t.AdminWarning; yes = t.YesTrust;
+                    title = t.ConfirmAdminTitle; consequence = t.AdminWarning + " " + t.ConsequenceAdmin; yes = t.YesTrust;
                     break;
                 case FreezeKind.BrowserDebug:
                     title = t.ConfirmReleaseTitle; consequence = t.ConsequenceBrowser(name, Fmt.FileName(g.Culprit?.ImagePath)); yes = t.YesRelease;
                     break;
+                case FreezeKind.QuarantinedChild:
+                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceQuarantinedChild(name, Fmt.FileName(g.Parent?.ImagePath)); yes = t.YesRelease;
+                    break;
+                case FreezeKind.Decoy:
+                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceDecoy; yes = t.YesRelease;
+                    break;
+                case FreezeKind.GuardedFile:
+                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceGuardedFile; yes = t.YesRelease;
+                    break;
                 default:
-                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceRelease; yes = t.YesRelease;
+                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceOther; yes = t.YesRelease;
                     break;
             }
             return new ConfirmView(title, name, Fmt.OrDash(subject.ImagePath), Fmt.Signer(subject, t), Fmt.OrDash(subject.Sha256), consequence, yes);

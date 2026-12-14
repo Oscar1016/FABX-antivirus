@@ -1,5 +1,8 @@
+using System;
+using System.IO;
 using System.Linq;
 using Fabx.Core.Engine;
+using Fabx.Core.Ipc;
 
 namespace Fabx.Ui
 {
@@ -16,6 +19,38 @@ namespace Fabx.Ui
     /// <summary>Decisions of the tray that do not need windows.</summary>
     public static class TrayLogic
     {
+        /// <summary>Alert windows open at once; the rest wait in the menu ("Avisos pendientes (n)").</summary>
+        public const int MaxAlertWindows = 3;
+
+        /// <summary>How many more alert windows may open when <paramref name="open"/> are open.</summary>
+        public static int AlertRoom(int open) => Math.Max(0, MaxAlertWindows - open);
+
+        /// <summary>The waits between the tries of <see cref="SendWithRetry"/>: three tries over two seconds.</summary>
+        public static readonly TimeSpan[] RetryDelays = { TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(1500) };
+
+        /// <summary>
+        /// Sends, and sends again after a short wait while the service says "demasiadas conexiones" (a click right after another
+        /// connection of the same client; it clears in a moment). Any other answer is final, and an exception is the caller's.
+        /// </summary>
+        public static PipeResponse SendWithRetry(Func<PipeResponse> send, Action<TimeSpan>? sleep = null)
+        {
+            sleep ??= System.Threading.Thread.Sleep;
+            var answer = send();
+            foreach (var delay in RetryDelays)
+            {
+                if (answer.Ok || answer.Error != StatusLoop.TooManyConnections) return answer;
+                sleep(delay);
+                answer = send();
+            }
+            return answer;
+        }
+
+        /// <summary>
+        /// The image path the tray and the helper expect the server to run from: <c>FABX.Service.exe</c> in the program's own folder, in the
+        /// long form Windows reports (as the service compares its clients), so a folder reached through 8.3 names is not refused.
+        /// </summary>
+        public static string ServerImageIn(string folder) => Path.Combine(FolderAccess.LongPath(folder), "FABX.Service.exe");
+
         /// <summary>What an incoming status means for the one the tray shows; <paramref name="wasOnline"/> is false after an outage.</summary>
         public static StatusChange Classify(EngineStatus? shown, EngineStatus incoming, bool wasOnline)
         {

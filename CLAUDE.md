@@ -13,7 +13,9 @@ Si la carpeta del repo tiene una ruta larga, .NET Framework no carga ensamblados
 ```powershell
 $env:FABX_OUT = "$env:LOCALAPPDATA\Temp\fabx"
 dotnet build -c Release
-dotnet test --arch x64 --filter "Category!=RequiresAdmin"
+dotnet test tests/FABX.Core.Tests --arch x64 --filter "Category!=RequiresAdmin"
+dotnet test tests/FABX.Service.Tests --arch x64 --filter "Category!=RequiresAdmin"
+dotnet test tests/FABX.Ui.Tests --arch x64 --filter "Category!=RequiresAdmin"
 ```
 
 No uses `--no-build` con `dotnet test`: `dotnet build` no actualiza la salida x64 de los tests, y se probaría código viejo.

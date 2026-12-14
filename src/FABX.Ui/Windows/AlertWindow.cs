@@ -11,7 +11,7 @@ namespace Fabx.Ui
     public sealed class AlertWindow : ThemedForm
     {
         private readonly Button _block;
-        private readonly Button _allow;
+        private readonly Button? _allow;   // none when the group's subject is gone: only "Cerrar" is offered
         private readonly TextBox _details;
         private readonly LinkLabel _toggle;
 
@@ -35,11 +35,15 @@ namespace Fabx.Ui
 
             _block = MakeButton(view.Block.Text, primary: true, uac: view.Block.NeedsUac);
             _block.Click += (_, _) => Choose(view.Block.Id);
-            _allow = MakeButton(view.Allow.Text, primary: false, uac: view.Allow.NeedsUac);
-            _allow.Click += (_, _) => Choose(view.Allow.Id);
+            if (view.Allow != null)
+            {
+                var allow = view.Allow;
+                _allow = MakeButton(allow.Text, primary: false, uac: allow.NeedsUac);
+                _allow.Click += (_, _) => Choose(allow.Id);
+            }
             _toggle = MakeLink(T.ViewDetails, ToggleDetails);
 
-            var decisions = NewButtonRow(new[] { _block, _allow });
+            var decisions = NewButtonRow(_allow == null ? new[] { _block } : new[] { _block, _allow });
             decisions.WrapContents = false;
             decisions.MaximumSize = Size.Empty;
             column.Controls.Add(NewSplitRow(_toggle, decisions));
@@ -75,7 +79,7 @@ namespace Fabx.Ui
         public void SetBusy(bool busy)
         {
             _block.Enabled = !busy;
-            _allow.Enabled = !busy;
+            if (_allow != null) _allow.Enabled = !busy;
         }
     }
 }

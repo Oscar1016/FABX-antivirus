@@ -450,6 +450,30 @@ namespace Fabx.Ui.Tests
             form.Dispose();
         });
 
+        [Theory, MemberData(nameof(Cultures))] // deferred minor: while the service is away its buttons do nothing
+        public void HistoryWindow_buttons_are_disabled_while_offline(string culture) => Sta(culture, t =>
+        {
+            var form = SampleHistory(t);
+            _ = form.Handle;
+            Button B(string text) => form.Descendants<Button>().Single(b => b.Text == text);
+            form.SelectNotice(0);
+            form.SelectApproval(0);
+            Assert.True(B(t.AllowInternet).Enabled);
+            Assert.True(B(t.RemoveApproval).Enabled);
+
+            form.SetOffline(t.NotRunning);
+            Assert.False(B(t.AllowInternet).Enabled);
+            Assert.False(B(t.CloseProgram).Enabled);
+            Assert.False(B(t.RemoveApproval).Enabled);
+            Assert.Contains(t.NotRunning, form.Text);
+
+            form.SetOffline(null);
+            Assert.True(B(t.RemoveApproval).Enabled);
+            form.SelectNotice(0);
+            Assert.True(B(t.AllowInternet).Enabled);
+            form.Dispose();
+        });
+
         [Theory, MemberData(nameof(Cultures))]
         public void HistoryWindow_escape_closes(string culture) => Sta(culture, t =>
         {

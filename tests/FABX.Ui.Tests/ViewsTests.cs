@@ -17,17 +17,26 @@ namespace Fabx.Ui.Tests
 
         private static MemberView Member(string path, string? signer = null) => new() { Pid = 10, ImagePath = path, Signer = signer, Sha256 = "AB12", SignatureState = "Unsigned" };
 
-        private static FrozenGroupView Group(FreezeKind kind, string id = "g1", bool quarantines = true) => new()
+        /// <summary>A group shaped like the engine's: <c>Members</c> holds every member, the culprit and the launcher included; a QuarantinedChild group has a Parent and no Launcher.</summary>
+        private static FrozenGroupView Group(FreezeKind kind, string id = "g1", bool quarantines = true)
         {
-            Group = id,
-            Kind = kind,
-            Culprit = Member(@"C:\Users\Test\Downloads\Hack Launcher.exe"),
-            Launcher = kind is FreezeKind.BrowserDebug or FreezeKind.QuarantinedChild ? Member(@"C:\Users\Test\Downloads\Parent.exe") : null,
-            Reason = "motivo del motor",
-            ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
-            FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
-            QuarantinesFile = quarantines,
-        };
+            var g = new FrozenGroupView
+            {
+                Group = id,
+                Kind = kind,
+                Culprit = Member(@"C:\Users\Test\Downloads\Hack Launcher.exe"),
+                Launcher = kind == FreezeKind.BrowserDebug ? Member(@"C:\Users\Test\Downloads\Parent.exe") : null,
+                Parent = kind == FreezeKind.QuarantinedChild ? Member(@"C:\Users\Test\Downloads\Parent.exe") : null,
+                Reason = "motivo del motor",
+                ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
+                FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
+                QuarantinesFile = quarantines,
+            };
+            g.Culprit.Role = MemberRole.Culprit;
+            g.Members.Add(g.Culprit);
+            if (g.Launcher != null) { g.Launcher.Role = MemberRole.Launcher; g.Members.Add(g.Launcher); }
+            return g;
+        }
 
         [Theory]
         [InlineData(FreezeKind.Decoy)]
@@ -42,13 +51,13 @@ namespace Fabx.Ui.Tests
             Assert.Equal("He congelado un programa sospechoso", v.Title);
             Assert.Equal(Actions.Close, v.Block.Id);
             Assert.False(v.Block.NeedsUac);
-            Assert.Equal(Actions.Allow, v.Allow.Id);
+            Assert.Equal(Actions.Allow, v.Allow!.Id);
             Assert.True(v.Allow.NeedsUac);
             var (block, allow) = kind switch
             {
                 FreezeKind.BrowserDebug => ("Cerrar y poner en cuarentena", "Es mío (herramienta de programador)"),
                 FreezeKind.AdminRun => ("Cerrarlo", "Confío"),
-                FreezeKind.QuarantinedChild => ("Cerrar", "Dejarlo seguir"),
+                FreezeKind.QuarantinedChild => ("Cerrar Parent.exe", "Dejarlo seguir"),
                 _ => ("Cerrar y poner en cuarentena", "Es mío, dejarlo seguir"),
             };
             Assert.Equal(block, v.Block.Text);
@@ -67,6 +76,10 @@ namespace Fabx.Ui.Tests
                     Assert.Contains("Parent.exe abrió Hack Launcher.exe oculto para leer tus cookies", body);
                     break;
                 case FreezeKind.QuarantinedChild:
+                    // The suspect is the program without internet, named in the header; the shell is what it tried to use.
+                    Assert.Contains("Parent.exe", v.Lines[0]);
+                    Assert.DoesNotContain("Hack Launcher.exe", v.Lines[0]);
+                    Assert.Equal(@"C:\Users\Test\Downloads\Parent.exe", v.Lines[1]);
                     Assert.Contains("Parent.exe (sin internet) intentó usar Hack Launcher.exe", body);
                     break;
                 default:
@@ -79,6 +92,47 @@ namespace Fabx.Ui.Tests
             }
             Assert.Contains("motivo del motor", v.Details);
             Assert.Equal("g1", v.GroupId);
+        }
+
+        [Fact] // M1: the engine's Members already holds the culprit and the launcher
+        public void Details_list_every_member_once()
+        {
+            foreach (var kind in new[] { FreezeKind.Decoy, FreezeKind.BrowserDebug, FreezeKind.QuarantinedChild })
+            {
+                var g = Group(kind);
+                g.Members.Add(new MemberView { Pid = 77, ImagePath = @"C:\Windows\System32\conhost.exe", Role = MemberRole.Child });
+                var details = FreezeAlertView.From(g, Es).Details;
+                Assert.Equal(1, Count(details, "Hack Launcher.exe  (PID"));
+                Assert.Equal(1, Count(details, "conhost.exe  (PID"));
+                if (kind == FreezeKind.BrowserDebug) Assert.Equal(1, Count(details, "Parent.exe  (PID"));
+                if (kind == FreezeKind.QuarantinedChild) Assert.Contains("Programa sin internet", details);   // the parent has its own section
+            }
+            static int Count(string text, string part) => (text.Length - text.Replace(part, "").Length) / part.Length;
+        }
+
+        [Fact] // I1: the alert names the program without internet, and never invents a launcher for it
+        public void Quarantined_child_alert_without_a_known_parent_does_not_invent_one()
+        {
+            var g = Group(FreezeKind.QuarantinedChild);
+            g.Parent = null;
+            var v = FreezeAlertView.From(g, Es);
+            Assert.DoesNotContain(v.Lines, l => l.Contains("Parent.exe"));
+            Assert.Equal("Cerrar", v.Block.Text);
+        }
+
+        [Fact] // ledger T8: no "Es mío" and no UAC for a group whose subject is gone, and the alert says why
+        public void A_group_whose_subject_is_gone_offers_only_close_and_says_why()
+        {
+            foreach (var kind in new[] { FreezeKind.Decoy, FreezeKind.AdminRun, FreezeKind.QuarantinedChild })
+            {
+                var g = Group(kind);
+                g.SubjectMissing = true;
+                var v = FreezeAlertView.From(g, Es);
+                Assert.Null(v.Allow);
+                Assert.Equal(Actions.Close, v.Block.Id);
+                Assert.Contains(Es.AlertSubjectGone, v.Lines);
+                Assert.NotNull(FreezeAlertView.From(Group(kind), Es).Allow);
+            }
         }
 
         [Fact]
@@ -186,6 +240,21 @@ namespace Fabx.Ui.Tests
             Assert.Equal(3, csv.TrimEnd().Split('\n').Length);
             var first = csv.Split('\n')[1];
             Assert.StartsWith(entries[0].TimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + ",", first);
+        }
+
+        [Fact] // deferred minor: a path written with forward slashes names the user just the same
+        public void Export_hides_the_user_name_in_paths_with_forward_slashes()
+        {
+            var entries = new[]
+            {
+                new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = "Abrió C:/Users/xia59/AppData/x y c:\\users/XIA59\\y", ImagePath = "C:/Users/xia59/Downloads/Hack.exe", Resource = "C:/Users/Bob/Documents/a.txt" },
+            };
+            var csv = Csv(entries, others: new[] { "Bob" });
+            Assert.DoesNotContain("xia59", csv, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Bob", csv);
+            Assert.Contains("C:/Users/%USERNAME%/Downloads/Hack.exe", csv);   // the text keeps the slashes it had
+            Assert.Contains("C:/Users/%USERNAME%/AppData/x", csv);
+            Assert.Contains(@"c:\users/%USERNAME%\y", csv);
         }
 
         [Fact]
@@ -404,9 +473,48 @@ namespace Fabx.Ui.Tests
             Assert.Equal("Yes, let it run", plain.YesText);
             Assert.Equal("Hack Launcher.exe", plain.ProgramName);
 
+            var child = ConfirmView.ForRelease(Group(FreezeKind.QuarantinedChild), Es);
+            Assert.Equal("Hack Launcher.exe", child.ProgramName);   // what Release is told about is the shell, not the parent
+            Assert.Contains("Parent.exe", child.Consequence);
+
             var noHash = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Other }, Es);
             Assert.Equal("—", noHash.Sha256);
             Assert.Equal("—", noHash.ImagePath);
+        }
+
+        /// <summary>What <see cref="Fabx.Core.Engine.FabxEngine.Release(string)"/> really does for each kind, as the words the confirmation must contain (Spanish and English).</summary>
+        public static IEnumerable<object[]> ReleaseEffects() => new[]
+        {
+            new object[] { FreezeKind.Decoy, "retira este cebo", "removes this decoy", "No se recuerda nada más", "Nothing else is remembered" },
+            new object[] { FreezeKind.GuardedFile, "permitido para este archivo", "allowed for this file", "se recuerda", "remembered" },
+            new object[] { FreezeKind.BrowserDebug, "navegadores en modo depuración", "browsers in debugging mode", "Parent.exe", "Parent.exe" },
+            new object[] { FreezeKind.AdminRun, "ejecutarse como administrador", "run as administrator", "sin internet", "without internet" },
+            new object[] { FreezeKind.QuarantinedChild, "CON internet", "WITH internet", "No se recuerda nada.", "Nothing is remembered." },
+            new object[] { FreezeKind.Other, "No se recuerda nada", "Nothing is remembered", "volverá a avisarte", "warn you again" },
+        };
+
+        [Theory] // I2: the text says exactly what saying yes does, for every kind
+        [MemberData(nameof(ReleaseEffects))]
+        public void The_confirmation_says_what_release_does_for_each_kind(FreezeKind kind, string es1, string en1, string es2, string en2)
+        {
+            Assert.Contains(es1, ConfirmView.ForRelease(Group(kind), Es).Consequence);
+            Assert.Contains(es2, ConfirmView.ForRelease(Group(kind), Es).Consequence);
+            Assert.Contains(en1, ConfirmView.ForRelease(Group(kind), En).Consequence);
+            Assert.Contains(en2, ConfirmView.ForRelease(Group(kind), En).Consequence);
+        }
+
+        [Fact] // a new kind must get its own consequence text, not the old catch-all
+        public void Every_freeze_kind_has_its_own_consequence()
+        {
+            var covered = ReleaseEffects().Select(row => (FreezeKind)row[0]).ToList();
+            Assert.Equal(Enum.GetValues(typeof(FreezeKind)).Cast<FreezeKind>().OrderBy(k => k), covered.OrderBy(k => k));
+            var texts = covered.Select(k => ConfirmView.ForRelease(Group(k), Es).Consequence).ToList();
+            Assert.Equal(texts.Count, texts.Distinct().Count());
+            // Only a guarded file is remembered for its file, and only a decoy is removed: the other texts must not claim it.
+            foreach (var kind in covered.Where(k => k != FreezeKind.GuardedFile))
+                Assert.DoesNotContain("para este archivo", ConfirmView.ForRelease(Group(kind), Es).Consequence);
+            foreach (var kind in covered.Where(k => k != FreezeKind.Decoy))
+                Assert.DoesNotContain("retira este cebo", ConfirmView.ForRelease(Group(kind), Es).Consequence);
         }
 
         [Fact]

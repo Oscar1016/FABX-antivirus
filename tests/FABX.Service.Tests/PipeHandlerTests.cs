@@ -32,8 +32,15 @@ namespace Fabx.Service.Tests
             public bool Kill(int pid, DateTime startUtc) { Calls.Add("kill " + pid); return true; }
             public FileQuarantineOutcome QuarantineFile(string path, string sha256) => new(QuarantineFileResult.Failed);
             public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => NetworkQuarantineResult.Blocked;
-            public bool Unblock(string imagePath) { Calls.Add("unblock " + imagePath); return true; }
-            public IReadOnlyList<string> BlockedPaths() => Array.Empty<string>();
+            /// <summary>The paths that have a rule: removed by <see cref="Unblock"/> unless <see cref="UnblockWorks"/> is false.</summary>
+            public readonly List<string> Blocked = new();
+            public bool UnblockWorks = true;
+            public bool Unblock(string imagePath)
+            {
+                Calls.Add("unblock " + imagePath);
+                return UnblockWorks && Blocked.RemoveAll(b => string.Equals(b, imagePath, StringComparison.OrdinalIgnoreCase)) >= 0;
+            }
+            public IReadOnlyList<string> BlockedPaths() => Blocked.ToArray();
             public void Alert(EngineAlert alert) { }
             public SelfCheckResult SelfCheck(IReadOnlyCollection<string> runningQuarantined) => new(null, Array.Empty<EngineAlert>());
         }
@@ -59,7 +66,7 @@ namespace Fabx.Service.Tests
         };
 
         /// <summary>A state with a group and a notice in each of two sessions and one approval, written before the engine reads it.</summary>
-        private static Fixture NewFixture()
+        private static Fixture NewFixture(int extraGroups = 0)
         {
             var dir = TempFiles.NewDir("state");
             var store = new StateStore(dir);
@@ -69,6 +76,7 @@ namespace Fabx.Service.Tests
             state.Pending.Add(Pending(902, "g-other", OtherSession));
             state.NetworkNotices.Add(Notice("n-mine", MySession));
             state.NetworkNotices.Add(Notice("n-other", OtherSession));
+            for (var i = 0; i < extraGroups; i++) state.Pending.Add(Pending(1000 + i, "extra" + i, MySession));
             state.Approvals.Add(new Approval { Id = "ap-1", Kind = ApprovalKind.AdminRun, Sha256 = new string('b', 64), CreatedUtc = Start });
             store.Save(state);
             var f = new Fixture { History = new History(dir) };
@@ -95,6 +103,39 @@ namespace Fabx.Service.Tests
 
             var right = Ask(f, Approver, PeerLevel.Elevated, Ops.AllowNetwork, "n-other", expectedPath: @"C:\Users\x\AppData\Local\Temp\n-other.exe");
             Assert.True(right.Ok, right.Error);
+        }
+
+        [Fact] // M5: approved, but the rule is still there: its own answer, not a plain failure
+        public void AllowNetwork_answers_that_the_approval_is_saved_when_the_rule_stays()
+        {
+            using var f = NewFixture();
+            f.Actions.Blocked.Add(@"C:\Users\x\AppData\Local\Temp\n-other.exe");
+            f.Actions.UnblockWorks = false;
+            var answer = Ask(f, Approver, PeerLevel.Elevated, Ops.AllowNetwork, "n-other", expectedPath: @"C:\Users\x\AppData\Local\Temp\n-other.exe");
+            Assert.False(answer.Ok);
+            Assert.Equal(Ops.RuleLeftError, answer.Error);
+            Assert.Contains(Ask(f, Approver, PeerLevel.Elevated, Ops.Status).Status!.Approvals, a => a.Kind == ApprovalKind.Network);   // saved
+        }
+
+        [Fact] // M2: a group the capped status left out can still be closed
+        public void A_group_left_out_of_the_capped_status_is_still_found_by_the_service()
+        {
+            using var f = NewFixture(extraGroups: 120);
+            var tray = Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!;
+            Assert.True(tray.OmittedFrozen > 0);
+            var omitted = Enumerable.Range(0, 120).Select(i => "extra" + i).First(id => tray.Frozen.All(g => g.Group != id));
+            Assert.True(Ask(f, Tray, PeerLevel.Tray, Ops.CloseGroup, omitted).Ok);
+        }
+
+        [Fact] // deferred minor: a long poll must not spin once the engine is disposed
+        public void A_status_poll_ends_when_the_engine_is_disposed()
+        {
+            using var f = NewFixture();
+            var version = Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!.Version;
+            f.Engine.Dispose();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Ask(f, Tray, PeerLevel.Tray, Ops.Status, after: version);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
         }
 
         [Fact]

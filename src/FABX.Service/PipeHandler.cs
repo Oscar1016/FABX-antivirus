@@ -58,6 +58,7 @@ namespace Fabx.Service
                     {
                         AllowOutcome.Done => Fresh(engine, session),
                         AllowOutcome.Changed => PipeResponse.Fail(Ops.ChangedError),
+                        AllowOutcome.RuleLeft => PipeResponse.Fail(Ops.RuleLeftError),
                         _ => PipeResponse.Fail(Failed),
                     };
 
@@ -86,6 +87,7 @@ namespace Fabx.Service
                 var left = LongPoll - watch.Elapsed;
                 if (left <= TimeSpan.Zero) return;
                 if (engine.WaitForChange(afterVersion, left < PollSlice ? left : PollSlice)) return;
+                if (engine.IsDisposed) return;   // the engine answers false at once from now on: looping would only spin
             }
         }
 
@@ -93,7 +95,7 @@ namespace Fabx.Service
         private static PipeResponse KeepBlocked(FabxEngine engine, int? session, string id)
         {
             if (engine.KeepBlocked(id, session)) return Fresh(engine, session);
-            var notice = engine.Status(session).WithoutInternet.FirstOrDefault(n => n.Id == id);
+            var notice = engine.Status(session, capped: false).WithoutInternet.FirstOrDefault(n => n.Id == id);
             if (notice == null) return PipeResponse.Fail(NotFound);
             return notice.Dismissed ? Fresh(engine, session) : PipeResponse.Fail(Failed);
         }
@@ -106,8 +108,9 @@ namespace Fabx.Service
         private static PipeResponse Outcome(FabxEngine engine, int? session, GroupOutcome outcome) =>
             outcome == GroupOutcome.Done ? Fresh(engine, session) : PipeResponse.Fail(outcome == GroupOutcome.Changed ? Ops.ChangedError : NotFound);
 
-        private static bool SeesGroup(FabxEngine engine, int? session, string id) => engine.Status(session).Frozen.Any(g => g.Group == id);
+        // Not capped: an item the tray's list left out is still the client's to decide.
+        private static bool SeesGroup(FabxEngine engine, int? session, string id) => engine.Status(session, capped: false).Frozen.Any(g => g.Group == id);
 
-        private static bool SeesNotice(FabxEngine engine, int? session, string id) => engine.Status(session).WithoutInternet.Any(n => n.Id == id);
+        private static bool SeesNotice(FabxEngine engine, int? session, string id) => engine.Status(session, capped: false).WithoutInternet.Any(n => n.Id == id);
     }
 }

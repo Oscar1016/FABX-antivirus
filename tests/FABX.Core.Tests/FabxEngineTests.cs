@@ -243,6 +243,117 @@ namespace Fabx.Core.Tests
             finally { parent.Kill(); }
         }
 
+        private static ProcessIdentity Shell(Process parent, int offset) =>
+            new(parent.Id + 100_000 + offset, parent.Id, @"C:\Windows\System32\cmd.exe", "EE", new SignatureInfo(SignatureState.Valid, "Microsoft Windows"), DateTime.UtcNow);
+
+        [Fact] // I1: the alert must name the program without internet that started the shell
+        public void Status_of_a_shell_of_a_quarantined_program_names_that_program()
+        {
+            var (engine, _) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            try
+            {
+                var who = ProcessIdentity.Capture(parent.Id)!;
+                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
+                var shell = Shell(parent, 0);
+                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
+
+                var group = Assert.Single(engine.Status(null).Frozen);
+                Assert.Equal(FreezeKind.QuarantinedChild, group.Kind);
+                Assert.Equal(FabxEngine.QuarantinedGroupKey(who), group.Group);
+                Assert.Null(group.Launcher);   // no invented launcher
+                Assert.Equal(shell.Pid, group.Culprit.Pid);
+                var parentView = Assert.IsType<MemberView>(group.Parent);
+                Assert.Equal(parent.Id, parentView.Pid);
+                Assert.Equal(who.ImagePath, parentView.ImagePath, ignoreCase: true);
+                Assert.Equal(who.Sha256, parentView.Sha256);
+                Assert.Equal(who.StartTimeUtc, parentView.StartTimeUtc);
+                Assert.Equal(nameof(SignatureState.Unsigned), parentView.SignatureState);
+                // Saved with the member (and read back).
+                var saved = Assert.Single(engine.CurrentState.Pending, p => p.Pid == shell.Pid);
+                Assert.Equal((parent.Id, who.Sha256), (saved.ParentPid, saved.ParentSha256));
+            }
+            finally { parent.Kill(); }
+        }
+
+        [Fact] // I1: 30 "cmd /c" are one alert, not 30 windows
+        public void Two_shells_of_one_quarantined_program_are_one_group_and_both_are_members()
+        {
+            var (engine, fake) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), ProcessIdentity.Capture(parent.Id)!);
+                var first = Shell(parent, 0);
+                var second = Shell(parent, 1);
+                engine.Handle(new ProcessStarted(first.Pid, DateTime.UtcNow, parent.Id), first);
+                engine.Handle(new ProcessStarted(second.Pid, DateTime.UtcNow, parent.Id), second);
+
+                var group = Assert.Single(engine.Status(null).Frozen);
+                Assert.Equal(new[] { first.Pid, second.Pid }, group.Members.Select(m => m.Pid).OrderBy(x => x));
+                Assert.Equal(MemberRole.Culprit, engine.CurrentState.Pending.Single(p => p.Pid == first.Pid).Role);
+                Assert.Equal(MemberRole.Child, engine.CurrentState.Pending.Single(p => p.Pid == second.Pid).Role);
+                Assert.Contains(fake.Frozen, pids => pids.Contains(second.Pid));
+                Assert.Equal(parent.Id, engine.CurrentState.Pending.Single(p => p.Pid == second.Pid).ParentPid);
+            }
+            finally { parent.Kill(); }
+        }
+
+        [Fact] // I1: "Cerrar" ends the frozen shells and the program without internet; it moves no file
+        public void Close_of_shells_of_a_quarantined_program_kills_the_program_too()
+        {
+            var (engine, fake) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            try
+            {
+                var who = ProcessIdentity.Capture(parent.Id)!;
+                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
+                var first = Shell(parent, 0);
+                var second = Shell(parent, 1);
+                engine.Handle(new ProcessStarted(first.Pid, DateTime.UtcNow, parent.Id), first);
+                engine.Handle(new ProcessStarted(second.Pid, DateTime.UtcNow, parent.Id), second);
+
+                Assert.Equal(GroupOutcome.Done, engine.Close(FabxEngine.QuarantinedGroupKey(who)));
+                Assert.Contains(fake.Killed, k => k.Pid == parent.Id && k.Start == who.StartTimeUtc);
+                // (The shells' PIDs here are made up, so they count as already ended: only the real parent is killed.)
+                Assert.DoesNotContain(fake.Calls, c => c.StartsWith("quarantinefile"));
+                Assert.Empty(engine.Status(null).Frozen);
+            }
+            finally { parent.Kill(); }
+        }
+
+        [Fact] // I1: never kill a PID that is no longer the program that was shown
+        public void Close_does_not_kill_a_parent_whose_pid_is_another_process_now()
+        {
+            var (engine, fake) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), ProcessIdentity.Capture(parent.Id)!);
+                var shell = Shell(parent, 0);
+                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
+                var member = engine.CurrentState.Pending.Single(p => p.Pid == shell.Pid);
+                member.ParentStartUtc = member.ParentStartUtc.AddHours(-3);   // as if the PID had been reused
+
+                engine.Close(member.GroupKey);
+                Assert.DoesNotContain(fake.Killed, k => k.Pid == parent.Id);
+                Assert.Contains(fake.Alerts, a => a.Reason.Contains("ya había terminado"));
+            }
+            finally { parent.Kill(); }
+        }
+
+        [Fact] // Plan 3 and 4 state files have no parent fields
+        public void A_member_without_parent_fields_has_no_parent_view()
+        {
+            var (engine, _) = NewEngine();
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 7, StartTimeUtc = DateTime.UtcNow, ImagePath = @"C:\Users\ana\Downloads\x.exe", Kind = FreezeKind.QuarantinedChild, Group = "old" });
+            Assert.Null(Assert.Single(engine.Status(null).Frozen).Parent);
+            var dir = TempFiles.NewDir("state");
+            File.WriteAllText(Path.Combine(dir, "state.json"), "{\"pending\":[{\"pid\":7,\"imagePath\":\"x\"}]}");
+            var loaded = new StateStore(dir).Load().Pending.Single();
+            Assert.Equal((0, ""), (loaded.ParentPid, loaded.ParentImagePath));
+        }
+
         [Fact]
         public void An_unsigned_program_run_as_administrator_is_frozen_as_an_admin_run()
         {
@@ -1181,6 +1292,9 @@ namespace Fabx.Core.Tests
             Assert.Contains("no mueve archivos", Why(M(FreezeKind.QuarantinedChild, MemberRole.Culprit)));
             Assert.Contains("no mueve archivos", Why(M(FreezeKind.Other, MemberRole.Culprit)));
             Assert.Contains("no está en una carpeta del usuario", Why(M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Windows\System32\notepad.exe")));
+            // I3: "Cerrar y poner en cuarentena" never promises a move that FileQuarantine refuses as protected
+            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            Assert.Contains("protegido por los administradores", Why(M(FreezeKind.Decoy, MemberRole.Culprit, image: Path.Combine(programData, @"Microsoft\Windows Defender\x.exe"))));
             Assert.Contains("huella", Why(M(FreezeKind.Decoy, MemberRole.Culprit, hash: "")));
             Assert.Contains("huella", Why(M(FreezeKind.Decoy, MemberRole.Culprit, hash: "../x")));
             Assert.Contains("ruta", Why(M(FreezeKind.Decoy, MemberRole.Culprit, image: "")));
@@ -1408,6 +1522,83 @@ namespace Fabx.Core.Tests
             Assert.False(engine.AllowNetwork(ShaA, false));
             Assert.Single(engine.CurrentState.NetworkNotices);
             Assert.Contains(ShaA, engine.CurrentState.QuarantinedNetwork);
+        }
+
+        [Fact] // M5: approved and saved, but the rule is still there: not the same as a refusal
+        public void AllowNetwork_says_the_approval_is_saved_when_only_the_rule_could_not_be_removed()
+        {
+            var (engine, fake) = NewEngine();
+            Started(engine, 987_451, @"C:\Users\ana\Downloads\x.exe", ShaA);
+            fake.UnblockWorks = false;
+            Assert.Equal(AllowOutcome.RuleLeft, engine.AllowNetwork(ShaA, false, null));
+            Assert.Equal(ShaA, Assert.Single(engine.CurrentState.Approvals).Sha256);   // the approval is saved
+            Assert.Single(engine.CurrentState.NetworkNotices);                         // the notice stays until the rule is gone
+            Assert.Equal(AllowOutcome.Failed, engine.AllowNetwork("no-such-notice", false, null));
+        }
+
+        [Fact] // M5: the self-check takes off the rules of programs that are approved by now
+        public void Self_check_removes_the_firewall_rules_of_programs_approved_meanwhile()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            Started(engine, 987_452, path, ShaA);
+            Started(engine, 987_453, @"C:\Users\ana\Downloads\other.exe", ShaB);
+            fake.UnblockWorks = false;
+            Assert.Equal(AllowOutcome.RuleLeft, engine.AllowNetwork(ShaA, false, null));
+            Assert.Contains(path, fake.Blocked);
+
+            fake.UnblockWorks = true;
+            engine.SelfCheck();
+
+            Assert.DoesNotContain(path, fake.Blocked);
+            Assert.Contains(@"C:\Users\ana\Downloads\other.exe", fake.Blocked);          // not approved: its rule stays
+            Assert.DoesNotContain(engine.CurrentState.NetworkNotices, n => n.Id == ShaA);
+            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == ShaB);
+            Assert.DoesNotContain(ShaA, engine.CurrentState.QuarantinedNetwork);
+        }
+
+        [Fact] // M2: a status never grows past what fits in one pipe message
+        public void Status_lists_are_capped_to_the_newest_and_say_how_many_were_left_out()
+        {
+            var (engine, _) = NewEngine();
+            var now = DateTime.UtcNow;
+            for (var i = 0; i < 120; i++)
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 5000 + i, StartTimeUtc = now.AddSeconds(i), ImagePath = $@"C:\Users\ana\Downloads\g{i}.exe", Group = "g" + i, FrozenUtc = now.AddSeconds(i), SessionId = 1 });
+            for (var i = 0; i < 250; i++)
+                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "n" + i, ImagePath = $@"C:\Users\ana\Downloads\n{i}.exe", TimeUtc = now.AddSeconds(i), SessionId = 1 });
+            for (var i = 0; i < 230; i++)
+                engine.CurrentState.Approvals.Add(new Approval { Id = "a" + i, Kind = ApprovalKind.Network, Sha256 = "H" + i, CreatedUtc = now.AddSeconds(i) });
+
+            var status = engine.Status(null);
+            Assert.Equal(100, status.Frozen.Count);
+            Assert.Equal(20, status.OmittedFrozen);
+            Assert.Equal("g20", status.Frozen.First().Group);      // the oldest 20 are the ones left out
+            Assert.Equal("g119", status.Frozen.Last().Group);
+            Assert.Equal(200, status.WithoutInternet.Count);
+            Assert.Equal(50, status.OmittedNotices);
+            Assert.Equal("n249", status.WithoutInternet.Last().Id);
+            Assert.Equal(200, status.Approvals.Count);
+            Assert.Equal(30, status.OmittedApprovals);
+            Assert.Equal("a229", status.Approvals.Last().Id);
+
+            // What is under the cap is complete and says nothing.
+            var small = NewEngine().Engine.Status(null);
+            Assert.Equal((0, 0, 0), (small.OmittedFrozen, small.OmittedNotices, small.OmittedApprovals));
+            // The service can still find a group the cap left out (to close it).
+            Assert.Contains(engine.Status(null, capped: false).Frozen, g => g.Group == "g0");
+        }
+
+        [Fact] // deferred minor: a dead root is not "elsewhere"
+        public void CloseProgram_counts_only_live_processes_as_in_other_sessions()
+        {
+            var (engine, fake) = NewEngine();
+            var p = TestHelper.Start("wait");
+            var who = ProcessIdentity.Capture(p.Id)!;
+            engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), who);   // quarantined: remembered by pid and start
+            p.Kill(); p.WaitForExit(); p.Dispose();
+
+            Assert.True(engine.CloseProgram(who.Sha256, Process.GetCurrentProcess().SessionId));
+            Assert.Empty(engine.CurrentState.NetworkNotices);   // nothing alive elsewhere: the notice goes
         }
 
         [Fact]

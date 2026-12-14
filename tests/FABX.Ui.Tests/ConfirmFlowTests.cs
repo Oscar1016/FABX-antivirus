@@ -352,6 +352,31 @@ namespace Fabx.Ui.Tests
             Assert.NotEqual(Es.ApproveFailed("sin respuesta"), messages[0]);
         }
 
+        [Fact] // deferred minor: a notice without a path cannot be named to the service, so it is refused before asking
+        public void A_notice_without_a_path_is_refused_up_front()
+        {
+            var h = new Harness { Answer = true };
+            var nameless = Notice("n9");
+            nameless.ImagePath = "  ";
+            h.Status.WithoutInternet.Add(nameless);
+            Assert.Equal(2, h.Run("allow-network", "n9"));
+            Assert.Equal(2, h.Run("allow-network", "n9", "--folder"));
+            Assert.Empty(h.Asked);
+            Assert.Empty(h.Decisions);
+            Assert.All(h.Messages, m => Assert.Equal(Es.ApproveSubjectGone, m));
+            Assert.Equal(2, h.Messages.Count);
+        }
+
+        [Fact] // M5: approved, the rule goes at the next check: said as such, and it is a success
+        public void An_approval_whose_rule_stays_says_so_and_counts_as_done()
+        {
+            var h = new Harness { Answer = true, OpAnswer = PipeResponse.Fail(Ops.RuleLeftError) };
+            h.Status.WithoutInternet.Add(Notice());
+            Assert.Equal(0, h.Run("allow-network", "n1"));
+            Assert.Equal(Es.ApproveRuleLater, Assert.Single(h.Messages));
+            Assert.Equal("Aprobado. La regla del firewall se quitará en la próxima comprobación.", Es.ApproveRuleLater);
+        }
+
         [Fact]
         public void Framing_errors_are_transport_errors_too()
         {

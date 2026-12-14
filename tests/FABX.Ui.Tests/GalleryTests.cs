@@ -39,19 +39,25 @@ namespace Fabx.Ui.Tests
         private static FrozenGroupView Group(FreezeKind kind)
         {
             var browser = kind == FreezeKind.BrowserDebug;
-            return new FrozenGroupView
+            var g = new FrozenGroupView
             {
                 Group = "g-" + kind,
                 Kind = kind,
                 // A browser driven through debugging: chrome.exe (signed) was launched by Updater.exe (unsigned, in Downloads).
                 Culprit = browser ? Member(@"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC") : Member(@"C:\Users\ana\Downloads\Hack Launcher.exe"),
-                Launcher = browser ? Member(@"C:\Users\ana\Downloads\Updater.exe") : kind == FreezeKind.QuarantinedChild ? Member(@"C:\Users\ana\Downloads\Updater.exe") : null,
+                Launcher = browser ? Member(@"C:\Users\ana\Downloads\Updater.exe") : null,
+                // A shell started by a program without internet: that program is the suspect (no launcher is invented for it).
+                Parent = kind == FreezeKind.QuarantinedChild ? Member(@"C:\Users\ana\Downloads\Updater.exe") : null,
                 Reason = "Abrió el cebo de contraseñas de Chrome.",
                 ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
                 FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
                 QuarantinesFile = true,
-                Members = { new MemberView { Pid = 4243, ImagePath = @"C:\Windows\System32\conhost.exe", Role = MemberRole.Child } },
             };
+            // Members as the engine lists them: the culprit and the launcher are in it too.
+            g.Members.Add(g.Culprit);
+            if (g.Launcher != null) g.Members.Add(g.Launcher);
+            g.Members.Add(new MemberView { Pid = 4243, ImagePath = @"C:\Windows\System32\conhost.exe", Role = MemberRole.Child });
+            return g;
         }
 
         private static NetworkNoticeView Notice(bool enforced, string id = "n1", bool dismissed = false) => new()
@@ -66,6 +72,9 @@ namespace Fabx.Ui.Tests
             {
                 Shoot(new AlertWindow(FreezeAlertView.From(Group(kind), t), t, theme), folder, $"{prefix}-alert-{kind}");
             }
+            var gone = Group(FreezeKind.Decoy);
+            gone.SubjectMissing = true;
+            Shoot(new AlertWindow(FreezeAlertView.From(gone, t), t, theme), folder, $"{prefix}-alert-subject-gone");
             Shoot(new NetworkToast(NoticeView.From(Notice(enforced: true), t), t, theme), folder, $"{prefix}-network-toast-enforced");
             Shoot(new NetworkToast(NoticeView.From(Notice(enforced: false), t), t, theme), folder, $"{prefix}-network-toast-not-enforced");
             Shoot(new InfoToast("FABX", t.NotRunning, t, t.Close, theme: theme), folder, $"{prefix}-info-toast");
@@ -92,6 +101,8 @@ namespace Fabx.Ui.Tests
             Shoot(withApprovals, folder, $"{prefix}-history-window-approvals");
 
             Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t, theme), folder, $"{prefix}-confirm-release");
+            foreach (var kind in new[] { FreezeKind.GuardedFile, FreezeKind.BrowserDebug, FreezeKind.QuarantinedChild, FreezeKind.Other })
+                Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(kind), t), t, theme), folder, $"{prefix}-confirm-release-{kind}");
             Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.AdminRun), t), t, theme), folder, $"{prefix}-confirm-admin");
             Shoot(new ConfirmWindow(ConfirmView.ForNetwork(Notice(true), wholeFolder: false, t), t, theme), folder, $"{prefix}-confirm-network");
             Shoot(new ConfirmWindow(ConfirmView.ForNetwork(Notice(true), wholeFolder: true, t), t, theme), folder, $"{prefix}-confirm-network-folder");

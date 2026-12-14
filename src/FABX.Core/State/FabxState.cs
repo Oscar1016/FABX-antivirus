@@ -80,6 +80,18 @@ namespace Fabx.Core.State
         /// <summary>-1 when it could not be read.</summary>
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
 
+        // A QuarantinedChild member only: the program without internet that started it. Empty (0 / "") for every other kind and in
+        // Plan 3 and 4 state files.
+        [DataMember(Name = "parentPid")] public int ParentPid { get; set; }
+        [DataMember(Name = "parentStartUtc")] public DateTime ParentStartUtc { get; set; }
+        [DataMember(Name = "parentImagePath")] public string ParentImagePath { get; set; } = "";
+        [DataMember(Name = "parentSha256")] public string ParentSha256 { get; set; } = "";
+        [DataMember(Name = "parentSigner")] public string? ParentSigner { get; set; }
+        [DataMember(Name = "parentSignatureState")] public string ParentSignatureState { get; set; } = "";
+
+        /// <summary>Whether this member records the program without internet that started it.</summary>
+        public bool HasParent => ParentPid > 0 && ParentImagePath.Length > 0;
+
         /// <summary>The group this member belongs to; a member without one is a group of its own.</summary>
         public string GroupKey => string.IsNullOrEmpty(Group) ? $"{Pid}-{StartTimeUtc.Ticks}" : Group;
 
@@ -88,6 +100,7 @@ namespace Fabx.Core.State
         private void SetDefaults(StreamingContext _)
         {
             ImagePath = Reason = Group = Sha256 = SignatureState = "";
+            ParentImagePath = ParentSha256 = ParentSignatureState = "";
             SessionId = -1;
         }
     }

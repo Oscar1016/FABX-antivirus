@@ -11,6 +11,10 @@ namespace Fabx.Service.Tests
 {
     public class ConsoleModeTests
     {
+        private readonly Xunit.Abstractions.ITestOutputHelper _output;
+
+        public ConsoleModeTests(Xunit.Abstractions.ITestOutputHelper output) => _output = output;
+
         [Fact, Trait("Category", "RequiresAdmin")]
         public void Console_mode_freezes_a_decoy_reader_and_stops_cleanly()
         {
@@ -48,7 +52,7 @@ namespace Fabx.Service.Tests
             finally
             {
                 if (!service.HasExited) service.Kill();
-                ResumeEverythingFrozen(state);
+                ResumeEverythingFrozen(state, _output.WriteLine);
                 new WindowsFirewallQuarantine(group).RemoveAll();
             }
         }

@@ -90,7 +90,7 @@ namespace Fabx.Ui
                     .Where(n => !string.IsNullOrWhiteSpace(n) && !KeptProfiles.Contains(n, StringComparer.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(n => n.Length).Select(Regex.Escape).ToList();
                 known.Add(@"[^\\/\s:*?""<>|,;]+");
-                _profilePaths = new Regex("(?<root>" + Regex.Escape(root) + @")(?<sep>[\\/])(?<seg>" + string.Join("|", known) + @")(?![\w~])",
+                _profilePaths = new Regex("(?<root>" + AnySlash(root) + @")(?<sep>[\\/])(?<seg>" + string.Join("|", known) + @")(?![\w~])",
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             }
             var whole = current.Where(n => n.Length >= MinWholeWordLength).OrderByDescending(n => n.Length).Select(Regex.Escape).ToList();
@@ -100,6 +100,10 @@ namespace Fabx.Ui
             if (shortOnes.Count > 0)
                 _shortNames = new Regex(@"(?<=[\\/])(?:" + string.Join("|", shortOnes) + @")(?![\w~])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
+
+        /// <summary>The root as a pattern in which a backslash and a forward slash are the same: Windows accepts both in a path.</summary>
+        private static string AnySlash(string root) =>
+            string.Join(@"[\\/]", root.Split('\\', '/').Select(Regex.Escape));
 
         public string Apply(string text)
         {

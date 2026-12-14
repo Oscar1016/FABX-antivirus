@@ -1,5 +1,9 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using Fabx.Core.Engine;
+using Fabx.Core.Ipc;
 using Fabx.Core.State;
 using Xunit;
 
@@ -65,6 +69,61 @@ namespace Fabx.Ui.Tests
             Assert.Equal(@"allow-network ""C:\USERS\ANA\TOOL.EXE""", TrayLogic.ApproveArguments("allow-network", @"C:\USERS\ANA\TOOL.EXE", false));
             Assert.True(TrayLogic.IsSafeId(@"C:\a\b"));
             Assert.False(TrayLogic.IsSafeId(@"C:\a\b\"));
+        }
+
+        [Theory] // I1: 30 alerts must not be 30 always-on-top windows
+        [InlineData(0, 3)]
+        [InlineData(2, 1)]
+        [InlineData(3, 0)]
+        [InlineData(7, 0)]
+        public void At_most_three_alert_windows_are_open_at_once(int open, int room)
+        {
+            Assert.Equal(3, TrayLogic.MaxAlertWindows);
+            Assert.Equal(room, TrayLogic.AlertRoom(open));
+        }
+
+        [Fact] // M4: "demasiadas conexiones" is retried with a short backoff, 3 tries over about 2 seconds
+        public void A_busy_answer_is_retried_with_a_short_backoff_and_then_given_up()
+        {
+            var sleeps = new List<TimeSpan>();
+            var calls = 0;
+            var answer = TrayLogic.SendWithRetry(() => { calls++; return PipeResponse.Fail("demasiadas conexiones"); }, sleeps.Add);
+            Assert.Equal(3, calls);
+            Assert.Equal("demasiadas conexiones", answer.Error);
+            Assert.Equal(2, sleeps.Count);
+            Assert.InRange(sleeps.Aggregate(TimeSpan.Zero, (a, b) => a + b), TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(2.5));
+        }
+
+        [Fact]
+        public void A_busy_answer_that_clears_is_returned_and_other_answers_are_never_retried()
+        {
+            var calls = 0;
+            var ok = TrayLogic.SendWithRetry(() => ++calls < 3 ? PipeResponse.Fail("demasiadas conexiones") : new PipeResponse { Ok = true }, _ => { });
+            Assert.True(ok.Ok);
+            Assert.Equal(3, calls);
+
+            calls = 0;
+            var failed = TrayLogic.SendWithRetry(() => { calls++; return PipeResponse.Fail("no se pudo"); }, _ => Assert.Fail("no sleep"));
+            Assert.Equal(1, calls);
+            Assert.Equal("no se pudo", failed.Error);
+            // An exception is the caller's to handle: nothing is retried.
+            calls = 0;
+            Assert.Throws<TimeoutException>(() => TrayLogic.SendWithRetry(() => { calls++; throw new TimeoutException(); }, _ => { }));
+            Assert.Equal(1, calls);
+        }
+
+        [Fact] // M8: the tray and the helper compare the server's image path in its long form, like the service does
+        public void The_expected_server_is_the_service_in_the_long_form_of_the_folder()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "fabx-a-folder-with-a-long-name-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                Assert.Equal(Path.Combine(dir, "FABX.Service.exe"), TrayLogic.ServerImageIn(dir), ignoreCase: true);
+                Assert.Equal(Path.Combine(Fabx.Core.Ipc.FolderAccess.LongPath(dir), "FABX.Service.exe"), TrayLogic.ServerImageIn(dir));
+            }
+            finally { Directory.Delete(dir); }
+            Assert.Equal(@"C:\no\such\folder\FABX.Service.exe", TrayLogic.ServerImageIn(@"C:\no\such\folder"));   // what does not exist stays as it is
         }
 
         [Fact]

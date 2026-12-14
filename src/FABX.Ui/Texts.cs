@@ -101,7 +101,11 @@ namespace Fabx.Ui
         public string YesTrust => Get();
         public string YesAllowInternet => Get();
         public string YesAllowFolder => Get();
-        public string ConsequenceRelease => Get();
+        public string ConsequenceDecoy => Get();
+        public string ConsequenceGuardedFile => Get();
+        public string ConsequenceAdmin => Get();
+        public string ConsequenceOther => Get();
+        public string ConsequenceQuarantinedChildFormat => Get();
         public string ConsequenceBrowserFormat => Get();
         public string ConsequenceNetwork => Get();
         public string ConsequenceFolderFormat => Get();
@@ -131,6 +135,16 @@ namespace Fabx.Ui
         public string ValidSignatureNoName => Get();
         public string ApproveSubjectGone => Get();
         public string ApiFailedFormat => Get();
+        public string ApproveRuleLater => Get();
+        public string ApproveUnsafeEnvironment => Get();
+
+        // Alerts for programs without internet, the tray's states
+        public string CloseParentFormat => Get();
+        public string AlertSubjectGone => Get();
+        public string ParentLabel => Get();
+        public string MoreInHistoryFormat => Get();
+        public string NotRecognized => Get();
+        public string ChannelTaken => Get();
 
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
@@ -142,6 +156,11 @@ namespace Fabx.Ui
         public string QuarantinedChild(string parent, string program) => F(QuarantinedChildFormat, parent, program);
         public string MoreAlerts(int count) => count == 1 ? MoreAlertsOne : F(MoreAlertsFormat, count);
         public string ConsequenceBrowser(string launcher, string browser) => F(ConsequenceBrowserFormat, launcher, browser);
+        /// <param name="program">The shell or browser that goes on.</param>
+        /// <param name="parent">The program without internet that controls it.</param>
+        public string ConsequenceQuarantinedChild(string program, string parent) => F(ConsequenceQuarantinedChildFormat, program, parent);
+        public string CloseParent(string parent) => F(CloseParentFormat, parent);
+        public string MoreInHistory(int count) => F(MoreInHistoryFormat, count);
         public string ConsequenceFolder(string folder) => F(ConsequenceFolderFormat, folder);
         public string TrayAttention(int count) => count == 1 ? TrayAttentionOne : F(TrayAttentionFormat, count);
         public string MenuPendingAlerts(int count) => F(MenuPendingAlertsFormat, count);
@@ -216,8 +235,12 @@ namespace Fabx.Ui
             ["YesTrust"] = "Sí, confío",
             ["YesAllowInternet"] = "Sí, permitir internet",
             ["YesAllowFolder"] = "Sí, permitir la carpeta",
-            ["ConsequenceRelease"] = "Se reanuda y se recuerda como permitido: no volverá a avisarte de este archivo. Si es un ladrón, podrá leer tus archivos protegidos.",
-            ["ConsequenceBrowserFormat"] = "{0} podrá seguir controlando {1}. Si no es tuyo, puede leer tus cookies y contraseñas.",
+            ["ConsequenceDecoy"] = "Se reanuda y FABX retira este cebo, porque lo toma por la aplicación real. No se recuerda nada más.",
+            ["ConsequenceGuardedFile"] = "Se reanuda y se recuerda como permitido para este archivo: no volverá a avisarte de que lo lea. Si es un ladrón, podrá leer tus archivos protegidos.",
+            ["ConsequenceAdmin"] = "Se recordará que puede ejecutarse como administrador. Seguirá sin internet, salvo que también se lo permitas.",
+            ["ConsequenceOther"] = "Se reanuda. No se recuerda nada: FABX volverá a avisarte si lo repite.",
+            ["ConsequenceQuarantinedChildFormat"] = "{0} seguirá CON internet mientras {1}, que no tiene internet, lo controla: {1} podría enviar tus datos a través de él. No se recuerda nada.",
+            ["ConsequenceBrowserFormat"] = "Se reanuda y se recuerda {0} como permitido para abrir navegadores en modo depuración. {0} podrá seguir controlando {1}: si no es tuyo, puede leer tus cookies y contraseñas.",
             ["ConsequenceNetwork"] = "Si es un ladrón, podrá enviar tus datos por internet.",
             ["ConsequenceFolderFormat"] = "Si es un ladrón, podrá enviar tus datos por internet. Valdrá para cada programa que haya en {0}, también los que se añadan después.",
             ["TrayProtected"] = "FABX — protegido",
@@ -244,6 +267,14 @@ namespace Fabx.Ui
             ["ValidSignatureNoName"] = "firma válida (sin nombre)",
             ["ApproveSubjectGone"] = "El programa de este aviso ya no está. No se ha hecho nada: ciérralo desde la bandeja de FABX.",
             ["ApiFailedFormat"] = "{0} falló (código {1})",
+            ["ApproveRuleLater"] = "Aprobado. La regla del firewall se quitará en la próxima comprobación.",
+            ["ApproveUnsafeEnvironment"] = "El ayudante de aprobación no se ejecuta con variables de depuración de .NET (COR_PROFILER, COMPlus_...). No se ha hecho nada.",
+            ["CloseParentFormat"] = "Cerrar {0}",
+            ["AlertSubjectGone"] = "No se puede dejar seguir: el programa de este aviso ya no está. Solo se puede cerrar.",
+            ["ParentLabel"] = "Programa sin internet",
+            ["MoreInHistoryFormat"] = "y {0} más en el historial",
+            ["NotRecognized"] = "FABX no reconoce esta bandeja (reinstala FABX)",
+            ["ChannelTaken"] = "Otro programa ocupa el canal de FABX",
         };
 
         private static readonly Dictionary<string, string> EnMap = new()
@@ -312,8 +343,12 @@ namespace Fabx.Ui
             ["YesTrust"] = "Yes, I trust it",
             ["YesAllowInternet"] = "Yes, allow internet",
             ["YesAllowFolder"] = "Yes, allow the folder",
-            ["ConsequenceRelease"] = "It resumes and is remembered as allowed: FABX will not warn you about this file again. If it is a thief, it will be able to read your protected files.",
-            ["ConsequenceBrowserFormat"] = "{0} will keep controlling {1}. If it is not yours, it can read your cookies and passwords.",
+            ["ConsequenceDecoy"] = "It resumes and FABX removes this decoy, because it takes the program for the real application. Nothing else is remembered.",
+            ["ConsequenceGuardedFile"] = "It resumes and is remembered as allowed for this file: FABX will not warn you when it reads it again. If it is a thief, it will be able to read your protected files.",
+            ["ConsequenceAdmin"] = "It will be remembered as allowed to run as administrator. It stays without internet unless you also allow that.",
+            ["ConsequenceOther"] = "It resumes. Nothing is remembered: FABX will warn you again if it does it again.",
+            ["ConsequenceQuarantinedChildFormat"] = "{0} goes on WITH internet while {1}, which has no internet, controls it: {1} could send your data through it. Nothing is remembered.",
+            ["ConsequenceBrowserFormat"] = "It resumes and {0} is remembered as allowed to open browsers in debugging mode. {0} will keep controlling {1}: if it is not yours, it can read your cookies and passwords.",
             ["ConsequenceNetwork"] = "If it is a thief, it will be able to send your data over the internet.",
             ["ConsequenceFolderFormat"] = "If it is a thief, it will be able to send your data over the internet. It applies to every program in {0}, including ones added later.",
             ["TrayProtected"] = "FABX — protected",
@@ -340,6 +375,14 @@ namespace Fabx.Ui
             ["ValidSignatureNoName"] = "valid signature (no name)",
             ["ApproveSubjectGone"] = "The program of this alert is gone. Nothing was done: close it from the FABX tray.",
             ["ApiFailedFormat"] = "{0} failed (code {1})",
+            ["ApproveRuleLater"] = "Approved. The firewall rule will be removed at the next check.",
+            ["ApproveUnsafeEnvironment"] = "The approval helper does not run with .NET debugging variables (COR_PROFILER, COMPlus_...). Nothing was done.",
+            ["CloseParentFormat"] = "Close {0}",
+            ["AlertSubjectGone"] = "It cannot be let go: the program of this alert is gone. It can only be closed.",
+            ["ParentLabel"] = "Program without internet",
+            ["MoreInHistoryFormat"] = "and {0} more in the history",
+            ["NotRecognized"] = "FABX does not recognize this tray (reinstall FABX)",
+            ["ChannelTaken"] = "Another program holds FABX's channel",
         };
 
         // After the maps: static initializers run in textual order.

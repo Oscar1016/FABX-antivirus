@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Fabx.Core.Engine;
 using Fabx.Core.Ipc;
@@ -16,6 +17,7 @@ namespace Fabx.Ui.Tests
             private readonly ManualResetEventSlim _release = new(false);
             public readonly ManualResetEventSlim Exhausted = new(false);
             public readonly List<EngineStatus?> Statuses = new();
+            public readonly List<OfflineReason> Reasons = new();   // the reason at each delivery
             public readonly List<TimeSpan> Sleeps = new();
             public readonly List<long> Asked = new();
             public readonly List<string> Logs = new();
@@ -23,7 +25,7 @@ namespace Fabx.Ui.Tests
 
             public Rig()
             {
-                Loop = new StatusLoop(Send, s => { lock (Statuses) Statuses.Add(s); }, Sleep, m => { lock (Logs) Logs.Add(m); });
+                Loop = new StatusLoop(Send, s => { lock (Statuses) { Statuses.Add(s); Reasons.Add(Loop!.Reason); } }, Sleep, m => { lock (Logs) Logs.Add(m); });
             }
 
             public Rig Then(Func<PipeRequest, PipeResponse> step) { _script.Enqueue(step); return this; }
@@ -86,6 +88,24 @@ namespace Fabx.Ui.Tests
             Assert.NotNull(rig.Statuses[1]);
             Assert.Single(rig.Logs);   // logged once per outage
             Assert.Equal(new[] { 2.0, 4.0 }, rig.Sleeps.ConvertAll(s => s.TotalSeconds).GetRange(0, 2).ToArray());
+        }
+
+        [Fact] // M3: "not installed in a protected folder" and "another program holds the channel" are not "FABX is not running"
+        public void The_offline_reason_tells_the_three_causes_apart_and_reports_a_change()
+        {
+            using var rig = new Rig();
+            rig.Throws(new TimeoutException())                                                    // nobody there: not running
+               .Throws(new TimeoutException())                                                    // still the same: not reported again
+               .Then(_ => PipeResponse.Fail(Ops.NotRecognizedError))                              // the service does not accept this client
+               .Throws(new UntrustedServerException("otro programa"))                             // another program serves the channel
+               .Answers(1);
+            rig.RunToEnd();
+
+            Assert.Equal(new[] { OfflineReason.NotRunning, OfflineReason.NotRecognized, OfflineReason.ChannelTaken },
+                rig.Reasons.Take(3).ToArray());
+            Assert.Equal(4, rig.Statuses.Count);   // three offline reports, then the status
+            Assert.Null(rig.Statuses[2]);
+            Assert.NotNull(rig.Statuses[3]);
         }
 
         [Fact]

@@ -728,7 +728,7 @@ namespace Fabx.Core.Tests
                 }
                 foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(10)));
                 foreach (var e in errors) Assert.IsType<TimeoutException>(Assert.IsType<AnswerLostException>(e).InnerException);   // written, never answered
-                Assert.Equal(4, Volatile.Read(ref waiting));
+                Assert.True(WaitFor(() => Volatile.Read(ref waiting) == 4, 10000));   // the handlers get there on their own threads
 
                 // The handler still holds all four (the gate is closed), yet the same client is served: at its limit, the connections
                 // whose client has closed its end are let go first.
@@ -774,18 +774,18 @@ namespace Fabx.Core.Tests
         {
             var name = NewName();
             var reports = new List<string>();
-            var server = StartServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, reports);
-            server.MaxConnectionsPerClient = 100;   // every test client is this process
-            // The acceptor stops before waiting on the listener it creates once every slot is held (its 16th wait).
+            // The acceptor stops before waiting on the listener it creates once every slot is held (its 16th wait). The hook is given
+            // to the constructor: set afterwards, the acceptor may already have passed its first wait and the count would be off by one.
             var waits = 0;
             var atWait = new ManualResetEventSlim(false);
             var go = new ManualResetEventSlim(false);
-            server.BeforeWaitForConnection = () =>
+            var server = new FabxPipeServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, m => { lock (reports) reports.Add(m); }, null, SddlForTests, () =>
             {
                 if (Interlocked.Increment(ref waits) != FabxPipeServer.MaxInstances) return;
                 atWait.Set();
                 go.Wait(TimeSpan.FromSeconds(30));
-            };
+            });
+            server.MaxConnectionsPerClient = 100;   // every test client is this process
             var parked = new List<NamedPipeClientStream>();
             var stop = false;
             var stolen = 0;

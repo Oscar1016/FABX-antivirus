@@ -6,6 +6,17 @@ using Fabx.Core.Ipc;
 
 namespace Fabx.Ui
 {
+    /// <summary>Why the tray has no status (<see cref="StatusLoop.Reason"/>): the texts differ, so a fix can be found.</summary>
+    public enum OfflineReason
+    {
+        /// <summary>Nobody answers (the service is stopped or starting).</summary>
+        NotRunning,
+        /// <summary>The service answered but does not accept this program: it was not installed in an admin-only folder.</summary>
+        NotRecognized,
+        /// <summary>Another program holds FABX's channel: nothing was sent to it.</summary>
+        ChannelTaken,
+    }
+
     /// <summary>
     /// The tray's connection to the service: a thread that long-polls <c>status</c> and hands every status to <c>onStatus</c>
     /// (null once per outage). Failures back off 2, 4, 8... s up to 30 s; an untrusted server counts as an outage and is logged once.
@@ -18,6 +29,11 @@ namespace Fabx.Ui
         /// <summary>Waited when the service answers at once with the version already seen (its long-poll cap): never a tight loop.</summary>
         public static readonly TimeSpan SameVersionPause = TimeSpan.FromSeconds(2);
         public const string TooManyConnections = "demasiadas conexiones";
+
+        private volatile OfflineReason _reason = OfflineReason.NotRunning;
+
+        /// <summary>Why the status is missing, set before each <c>onStatus(null)</c>; meaningful while offline.</summary>
+        public OfflineReason Reason => _reason;
 
         private readonly Func<PipeRequest, PipeResponse> _send;
         private readonly Action<EngineStatus?> _onStatus;
@@ -52,7 +68,7 @@ namespace Fabx.Ui
         {
             long lastVersion = -1;
             var failures = 0;
-            var reportedOffline = false;
+            OfflineReason? reported = null;   // what the last "offline" told: a new cause is told again
             var loggedUntrusted = false;
             while (!_stop.IsSet)
             {
@@ -65,7 +81,7 @@ namespace Fabx.Ui
                 if (failure == null && response != null && response.Ok && response.Status != null)
                 {
                     failures = 0;
-                    reportedOffline = false;
+                    reported = null;
                     loggedUntrusted = false;
                     var sameVersion = lastVersion >= 0 && response.Status.Version == lastVersion;
                     lastVersion = response.Status.Version;
@@ -77,9 +93,13 @@ namespace Fabx.Ui
                 // A new service starts its versions again, so the next question must not wait for a number it will never reach.
                 lastVersion = -1;
                 var busy = failure == null && response != null && !response.Ok && response.Error == TooManyConnections;
-                if (!busy && !reportedOffline)
+                var reason = failure is UntrustedServerException ? OfflineReason.ChannelTaken
+                    : failure == null && response != null && !response.Ok && response.Error == Ops.NotRecognizedError ? OfflineReason.NotRecognized
+                    : OfflineReason.NotRunning;
+                if (!busy && reported != reason)
                 {
-                    reportedOffline = true;
+                    reported = reason;
+                    _reason = reason;
                     Deliver(null);
                 }
                 if (failure is UntrustedServerException && !loggedUntrusted)

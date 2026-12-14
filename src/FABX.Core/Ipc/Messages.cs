@@ -49,8 +49,14 @@ namespace Fabx.Core.Ipc
         public const string ReleaseGroup = "release-group";
         public const string AllowNetwork = "allow-network";
 
+        /// <summary>The service's answer to a client it does not accept (not run from FABX's own protected folder): the tray words it apart from "not running".</summary>
+        public const string NotRecognizedError = "cliente no reconocido";
+
         /// <summary>The error of <c>allow-network</c> when the notice is no longer the path the confirmation showed; the helper compares it.</summary>
         public const string ChangedError = "ha cambiado";
+
+        /// <summary>The error of <c>allow-network</c> when the approval is saved but a firewall rule could not be removed now (the self-check removes it later); the helper words it.</summary>
+        public const string RuleLeftError = "aprobado; regla pendiente";
 
         /// <summary>The lowest level that may do <paramref name="op"/>; null when the operation does not exist.</summary>
         public static PeerLevel? MinLevel(string? op)

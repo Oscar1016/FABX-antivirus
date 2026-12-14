@@ -124,21 +124,24 @@ namespace Fabx.Service.Tests
         /// The service also froze the helpers' console hosts (their children): undo every freeze it recorded, so the
         /// test leaves nothing frozen.
         /// </summary>
-        public static void ResumeEverythingFrozen(string stateDir)
+        /// <param name="log">Where a problem is said (the xUnit output of the test when it has one); the error output by default.</param>
+        public static void ResumeEverythingFrozen(string stateDir, Action<string>? log = null)
         {
-            // Cleanup never throws: a state that cannot be read is reported in the test output, not turned into a second failure.
+            log ??= Console.Error.WriteLine;
+            // Cleanup never throws, whatever goes wrong: a state that cannot be read is reported, not turned into a second failure.
             try
             {
                 var store = new StateStore(stateDir);
                 var state = store.Load();
-                if (store.LastLoadError != null) Console.Error.WriteLine("ResumeEverythingFrozen: the state could not be read: " + store.LastLoadError);
+                if (store.LastLoadError != null) log("ResumeEverythingFrozen: the state could not be read: " + store.LastLoadError);
                 foreach (var pending in state.Pending)
                     if (ProcessIdentity.StartTimeOf(pending.Pid) is { } start && (start - pending.StartTimeUtc).Duration() < TimeSpan.FromSeconds(1))
                         ProcessFreezer.Resume(pending.Pid);
             }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Runtime.Serialization.SerializationException || e is InvalidOperationException)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
-                Console.Error.WriteLine("ResumeEverythingFrozen: " + e.GetType().Name + ": " + e.Message);
+                try { log("ResumeEverythingFrozen: " + e.GetType().Name + ": " + e.Message); }
+                catch (Exception) { /* the log itself failed (a test output that is already closed): still never throws */ }
             }
         }
 

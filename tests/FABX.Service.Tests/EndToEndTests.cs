@@ -14,6 +14,10 @@ namespace Fabx.Service.Tests
 {
     public class EndToEndTests
     {
+        private readonly Xunit.Abstractions.ITestOutputHelper _output;
+
+        public EndToEndTests(Xunit.Abstractions.ITestOutputHelper output) => _output = output;
+
         [Fact, Trait("Category", "RequiresAdmin")]
         public void Fake_stealer_loses_internet_and_is_frozen_at_the_decoy()
         {
@@ -49,7 +53,7 @@ namespace Fabx.Service.Tests
                     service.StandardInput.WriteLine();
                     if (!service.WaitForExit(5000)) service.Kill();
                 }
-                ResumeEverythingFrozen(state);
+                ResumeEverythingFrozen(state, _output.WriteLine);
                 if (p is { HasExited: false }) p.Kill();
                 new WindowsFirewallQuarantine(group).RemoveAll();
             }

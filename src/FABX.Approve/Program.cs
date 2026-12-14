@@ -33,6 +33,13 @@ namespace Fabx.Approve
                     return ConfirmFlow.Failed;
                 }
 
+                // Defence in depth: a .NET profiler named in the environment loads before Main and could approve for itself (diseno 5.1).
+                if (HasProfilerVariables())
+                {
+                    Show(texts.ApproveUnsafeEnvironment, texts, theme);
+                    return ConfirmFlow.Failed;
+                }
+
                 // One confirmation at a time: a second one (or one stacked over the first) is not shown.
                 using var single = SingleInstance.Acquire(texts);
                 if (!single.Acquired)
@@ -42,7 +49,7 @@ namespace Fabx.Approve
                 }
 
                 var folder = Path.GetDirectoryName(Path.GetFullPath(Application.ExecutablePath)) ?? AppDomain.CurrentDomain.BaseDirectory;
-                var client = new FabxPipeClient(PipeNames.Main, Path.Combine(folder, "FABX.Service.exe"));
+                var client = new FabxPipeClient(PipeNames.Main, TrayLogic.ServerImageIn(folder));
                 var flow = new ConfirmFlow(
                     request => request.Op == Ops.Status ? client.Send(request) : client.Send(request, ActionTimeout),
                     view => Ask(view, texts, theme),
@@ -58,6 +65,19 @@ namespace Fabx.Approve
                 catch (Exception shown) { Trace.WriteLine("FABX approve: " + shown); }
                 return ConfirmFlow.Failed;
             }
+        }
+
+        /// <summary>COR_ENABLE_PROFILING, any COR_PROFILER* or COMPlus_* variable in this process's environment.</summary>
+        internal static bool HasProfilerVariables()
+        {
+            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                var name = (entry.Key as string) ?? "";
+                if (name.Equals("COR_ENABLE_PROFILING", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("COR_PROFILER", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("COMPlus_", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private static bool IsElevated()

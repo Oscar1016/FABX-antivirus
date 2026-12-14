@@ -71,6 +71,8 @@ namespace Fabx.Ui
             {
                 var notice = status.WithoutInternet.FirstOrDefault(n => n.Id == id);
                 if (notice == null) return Missing();
+                // The service is told which path was shown: a notice without one cannot be named.
+                if (string.IsNullOrWhiteSpace(notice.ImagePath)) { _notify(_t.ApproveSubjectGone); return Failed; }
                 if (folder && !notice.FolderApprovable) { _notify(_t.ApproveFolderNotApprovable); return Failed; }
                 if (!folder && !notice.ProgramApprovable) { _notify(_t.ApproveNotApprovable); return Failed; }
                 view = ConfirmView.ForNetwork(notice, folder, _t);
@@ -90,6 +92,8 @@ namespace Fabx.Ui
             catch (Exception e) when (IsTransportError(e)) { return Fail(e.Message); }   // it never got there
             if (decision.Ok) return Done;
             if (decision.Error == Ops.ChangedError) { _notify(_t.ApproveChanged); return Failed; }
+            // Approved and saved; only the firewall rule could not go now, the service's next check removes it.
+            if (decision.Error == Ops.RuleLeftError) { _notify(_t.ApproveRuleLater); return Done; }
             return Fail(decision.Error ?? "?");
         }
 

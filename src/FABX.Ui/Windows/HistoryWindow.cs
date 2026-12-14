@@ -30,8 +30,21 @@ namespace Fabx.Ui
         private List<NetworkNoticeView> _noticeData = new();
         private int _selectedApproval = -1;
         private int _selectedNotice = -1;
+        private bool _offline;
 
         protected override bool EscapeCloses => true;
+
+        /// <summary>
+        /// While the service is away nothing can be decided: the buttons that call it stay disabled and the caption says why (<paramref
+        /// name="reason"/>); null is online again. Exporting only writes a local file, so it keeps working.
+        /// </summary>
+        public void SetOffline(string? reason)
+        {
+            _offline = reason != null;
+            Text = reason == null ? T.HistoryTitle : T.HistoryTitle + " — " + reason;
+            _remove.Enabled = !_offline && _selectedApproval >= 0;
+            UpdateNoticeButtons();
+        }
 
         public HistoryWindow(Texts texts, Theme? theme = null) : base(texts, theme)
         {
@@ -259,7 +272,7 @@ namespace Fabx.Ui
         private void SelectApprovalIndex(int index)
         {
             _selectedApproval = index;
-            _remove.Enabled = index >= 0;
+            _remove.Enabled = index >= 0 && !_offline;
         }
 
         private void SelectNoticeIndex(int index)
@@ -274,9 +287,9 @@ namespace Fabx.Ui
             var ids = _selectedNotice >= 0 && _selectedNotice < _noticeData.Count
                 ? NoticeView.From(_noticeData[_selectedNotice], T).Actions.Select(a => a.Id).ToList()
                 : new List<string>();
-            _allowInternet.Enabled = ids.Contains(Actions.AllowInternet);
-            _allowFolder.Enabled = ids.Contains(Actions.AllowFolder);
-            _closeProgram.Enabled = ids.Contains(Actions.Close);
+            _allowInternet.Enabled = !_offline && ids.Contains(Actions.AllowInternet);
+            _allowFolder.Enabled = !_offline && ids.Contains(Actions.AllowFolder);
+            _closeProgram.Enabled = !_offline && ids.Contains(Actions.Close);
         }
 
         private void ExportHistory()

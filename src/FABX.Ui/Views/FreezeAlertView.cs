@@ -5,7 +5,10 @@ using Fabx.Core.State;
 
 namespace Fabx.Ui
 {
-    /// <summary>What the big alert for a frozen group shows (diseno 5.4 and 5.6). Pure: no windows.</summary>
+    /// <summary>
+    /// What the big alert for a frozen group shows (diseno 5.4 and 5.6). Pure: no windows. <see cref="Allow"/> is null when the group's
+    /// subject is gone: there is no program to let go on, so only "Cerrar" is offered.
+    /// </summary>
     public sealed record FreezeAlertView(
         string GroupId,
         FreezeKind Kind,
@@ -13,15 +16,16 @@ namespace Fabx.Ui
         IReadOnlyList<string> Lines,
         string? Warning,
         ViewAction Block,
-        ViewAction Allow,
+        ViewAction? Allow,
         string Details)
     {
         public static FreezeAlertView From(FrozenGroupView g, Texts t)
         {
             var culprit = g.Culprit ?? new MemberView();
             var name = Fmt.FileName(culprit.ImagePath);
-            // A browser driven through debugging is the victim: the program to judge is the one that launched it.
-            var subject = g.Kind == FreezeKind.BrowserDebug && g.Launcher != null ? g.Launcher : culprit;
+            // The program to judge: the launcher of a browser driven through debugging (the browser is the victim), the program without
+            // internet that started a shell, else the culprit. One rule with the confirmation (ConfirmView.SubjectOf).
+            var subject = g.Kind == FreezeKind.QuarantinedChild && g.Parent != null ? g.Parent : ConfirmView.SubjectOf(g);
             var lines = new List<string>
             {
                 $"{Fmt.FileName(subject.ImagePath)}   ({Fmt.Signer(subject, t)})",
@@ -38,8 +42,9 @@ namespace Fabx.Ui
                     allowText = t.Trust;
                     break;
                 case FreezeKind.QuarantinedChild:
-                    lines.Add(t.QuarantinedChild(Fmt.FileName(g.Launcher?.ImagePath), name));
-                    blockText = t.Close;
+                    lines.Add(t.QuarantinedChild(Fmt.FileName(g.Parent?.ImagePath), name));
+                    // "Cerrar" ends the shells and the program without internet that controls them; the button says so.
+                    blockText = g.Parent != null ? t.CloseParent(Fmt.FileName(g.Parent.ImagePath)) : t.Close;
                     allowText = t.LetItRun;
                     break;
                 case FreezeKind.BrowserDebug:
@@ -53,11 +58,12 @@ namespace Fabx.Ui
                     allowText = t.ItsMine;
                     break;
             }
+            if (g.SubjectMissing) lines.Add(t.AlertSubjectGone);
             if (Fmt.IsSet(g.FrozenUtc)) lines.Add(t.Time(Fmt.LocalTime(g.FrozenUtc)));
             return new FreezeAlertView(
                 g.Group, g.Kind, t.AlertTitle, lines, warning,
                 new ViewAction(Actions.Close, blockText, NeedsUac: false),
-                new ViewAction(Actions.Allow, allowText, NeedsUac: true),
+                g.SubjectMissing ? null : new ViewAction(Actions.Allow, allowText, NeedsUac: true),
                 DetailsOf(g, t));
         }
 
@@ -65,20 +71,28 @@ namespace Fabx.Ui
         {
             var sb = new StringBuilder();
             sb.Append(t.ReasonLabel).Append(": ").Append(Fmt.OrDash(g.Reason)).Append("\r\n");
-            var members = new List<MemberView>();
-            if (g.Culprit != null) members.Add(g.Culprit);
-            if (g.Launcher != null) members.Add(g.Launcher);
-            foreach (var m in g.Members) members.Add(m);
-            sb.Append("\r\n").Append(t.MembersLabel).Append(":\r\n");
-            foreach (var m in members)
+            if (g.Parent != null)
             {
-                sb.Append("- ").Append(Fmt.FileName(m.ImagePath)).Append("  (PID ").Append(m.Pid).Append(", ").Append(m.Role).Append(")\r\n");
-                sb.Append("    ").Append(t.LabelPath).Append(": ").Append(Fmt.OrDash(m.ImagePath)).Append("\r\n");
-                sb.Append("    ").Append(t.LabelSigner).Append(": ").Append(Fmt.Signer(m, t)).Append("\r\n");
-                sb.Append("    ").Append(t.LabelHash).Append(": ").Append(Fmt.OrDash(m.Sha256)).Append("\r\n");
-                if (!string.IsNullOrWhiteSpace(m.Reason)) sb.Append("    ").Append(t.ReasonLabel).Append(": ").Append(Fmt.Visible(m.Reason)).Append("\r\n");
+                sb.Append("\r\n").Append(t.ParentLabel).Append(":\r\n");
+                AppendMember(sb, g.Parent, t, withRole: false);
             }
+            // The engine's Members already holds the culprit and the launcher: listing them again would show them twice. Only a view
+            // without members (an older or partial one) falls back to the culprit.
+            var members = g.Members.Count > 0 ? g.Members : g.Culprit != null ? new List<MemberView> { g.Culprit } : new List<MemberView>();
+            sb.Append("\r\n").Append(t.MembersLabel).Append(":\r\n");
+            foreach (var m in members) AppendMember(sb, m, t, withRole: true);
             return sb.ToString();
+        }
+
+        private static void AppendMember(StringBuilder sb, MemberView m, Texts t, bool withRole)
+        {
+            sb.Append("- ").Append(Fmt.FileName(m.ImagePath)).Append("  (PID ").Append(m.Pid);
+            if (withRole) sb.Append(", ").Append(m.Role);
+            sb.Append(")\r\n");
+            sb.Append("    ").Append(t.LabelPath).Append(": ").Append(Fmt.OrDash(m.ImagePath)).Append("\r\n");
+            sb.Append("    ").Append(t.LabelSigner).Append(": ").Append(Fmt.Signer(m, t)).Append("\r\n");
+            sb.Append("    ").Append(t.LabelHash).Append(": ").Append(Fmt.OrDash(m.Sha256)).Append("\r\n");
+            if (!string.IsNullOrWhiteSpace(m.Reason)) sb.Append("    ").Append(t.ReasonLabel).Append(": ").Append(Fmt.Visible(m.Reason)).Append("\r\n");
         }
     }
 }

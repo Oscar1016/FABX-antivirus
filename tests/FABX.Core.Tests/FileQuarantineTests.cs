@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using Fabx.Core.Quarantine;
 using Xunit;
 
@@ -168,6 +169,94 @@ namespace Fabx.Core.Tests
             Assert.Equal(QuarantineFileResult.NotUserWritable, outcome.Result);
             Assert.Null(outcome.StoredAs);
             Assert.Empty(Directory.GetFiles(dir));
+        }
+
+        // ---- I3: SYSTEM must not move files that only administrators control ----
+
+        private const string Admins = "S-1-5-32-544";
+        private const string SystemSid = "S-1-5-18";
+        private const string TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+        private const string Users = "S-1-5-32-545";
+
+        private static T Secured<T>(T security, string ownerSid, params string[] writers) where T : FileSystemSecurity
+        {
+            security.SetOwner(new SecurityIdentifier(ownerSid));
+            foreach (var sid in writers)
+                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.FullControl, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
+            return security;
+        }
+
+        [Theory]
+        [InlineData(Admins)]
+        [InlineData(SystemSid)]
+        [InlineData(TrustedInstaller)]
+        public void A_file_owned_by_the_administrators_in_an_admin_only_folder_is_protected(string owner)
+        {
+            var file = Secured(new FileSecurity(), owner, SystemSid);
+            var folder = Secured(new DirectorySecurity(), Admins, SystemSid, Admins);
+            Assert.True(FileQuarantine.IsAdminProtected(file, folder));
+        }
+
+        [Fact]
+        public void A_file_the_user_owns_is_not_protected_even_in_an_admin_only_folder()
+        {
+            var file = Secured(new FileSecurity(), WindowsIdentity.GetCurrent().User!.Value, SystemSid);
+            var folder = Secured(new DirectorySecurity(), Admins, SystemSid, Admins);
+            Assert.False(FileQuarantine.IsAdminProtected(file, folder));
+        }
+
+        [Fact]
+        public void A_file_owned_by_the_administrators_in_a_folder_users_can_write_is_not_protected()
+        {
+            var file = Secured(new FileSecurity(), Admins, SystemSid);
+            var folder = Secured(new DirectorySecurity(), Admins, SystemSid, Users);
+            Assert.False(FileQuarantine.IsAdminProtected(file, folder));
+        }
+
+        [Fact]
+        public void Under_ProgramData_Microsoft_is_protected_by_path_alone()
+        {
+            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            var microsoft = Path.Combine(programData, "Microsoft");
+            Assert.True(FileQuarantine.IsProtectedPath(Path.Combine(microsoft, @"Windows Defender\x.exe")));
+            Assert.True(FileQuarantine.IsProtectedPath(Path.Combine(microsoft.ToUpperInvariant(), "x.exe")));
+            Assert.False(FileQuarantine.IsProtectedPath(Path.Combine(programData, @"Other\x.exe")));
+            Assert.False(FileQuarantine.IsProtectedPath(Path.Combine(microsoft + "Extra", "x.exe")));   // a sibling folder is not that folder
+            Assert.False(FileQuarantine.IsProtectedPath(TempFiles.NewFile("virus.exe")));
+        }
+
+        [Fact]
+        public void Move_refuses_ProgramData_Microsoft_without_opening_the_file()
+        {
+            var dir = TempFiles.NewDir("cuarentena");
+            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\fabx-no-such-folder\x.exe");
+            var outcome = FileQuarantine.Move(path, new string('A', 64), dir);
+            Assert.Equal(QuarantineFileResult.Protected, outcome.Result);   // not Missing: the path alone decides
+            Assert.Empty(Directory.GetFiles(dir));
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void An_administrator_owned_file_in_an_admin_only_folder_is_Protected_and_nothing_moves()
+        {
+            Elevation.RequireAdmin();
+            var folder = TempFiles.NewDir("solo-admins");
+            var info = new DirectoryInfo(folder);
+            var security = new DirectorySecurity();
+            security.SetOwner(new SecurityIdentifier(Admins));
+            security.SetAccessRuleProtection(true, false);
+            foreach (var sid in new[] { SystemSid, Admins })
+                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            info.SetAccessControl(security);
+            var file = Path.Combine(folder, "protegido.exe");
+            File.WriteAllText(file, "contenido");   // an elevated user's files are owned by Administrators
+            var dir = TempFiles.NewDir("cuarentena");
+
+            var outcome = FileQuarantine.Move(file, ShaOf(file), dir);
+
+            Assert.Equal(QuarantineFileResult.Protected, outcome.Result);
+            Assert.True(File.Exists(file));
+            Assert.Empty(Directory.GetFiles(dir));
+            Assert.True(FileQuarantine.IsProtectedPath(file));   // ChooseFile uses the same rule on the path
         }
 
         [Fact]

@@ -26,6 +26,11 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "approvals")] public List<ApprovalView> Approvals { get; set; } = new();
         /// <summary>The last 50 alerts that did not freeze anything, oldest first.</summary>
         [DataMember(Name = "recentAlerts")] public List<AlertView> RecentAlerts { get; set; } = new();
+        // A status has to fit in one pipe message: the lists keep the newest items, and these say how many older ones were left out
+        // (they are in the history). 0 when nothing was left out.
+        [DataMember(Name = "omittedFrozen")] public int OmittedFrozen { get; set; }
+        [DataMember(Name = "omittedNotices")] public int OmittedNotices { get; set; }
+        [DataMember(Name = "omittedApprovals")] public int OmittedApprovals { get; set; }
     }
 
     [DataContract]
@@ -50,6 +55,8 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "culprit")] public MemberView Culprit { get; set; } = new();
         /// <summary>The program that launched the culprit (a browser driven through debugging); null when there is none.</summary>
         [DataMember(Name = "launcher", EmitDefaultValue = false)] public MemberView? Launcher { get; set; }
+        /// <summary>For <see cref="FreezeKind.QuarantinedChild"/>: the program without internet that started the frozen shells; null for every other kind.</summary>
+        [DataMember(Name = "parent", EmitDefaultValue = false)] public MemberView? Parent { get; set; }
         [DataMember(Name = "members")] public List<MemberView> Members { get; set; } = new();
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
         [DataMember(Name = "resourceLabel", EmitDefaultValue = false)] public string? ResourceLabel { get; set; }

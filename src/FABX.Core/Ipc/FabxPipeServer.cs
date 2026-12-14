@@ -19,12 +19,14 @@ namespace Fabx.Core.Ipc
     /// exists (with every slot held, that waits for one of them to close). So while the server runs the acceptor always owns an
     /// instance, except when the replacement of a connected instance cannot be created for another reason, or after an unexpected error
     /// (both reported, and retried): then the name is held only by the other instances. Whenever none of ours is open, the next one is
-    /// created with FILE_FLAG_FIRST_PIPE_INSTANCE, so a name taken by another program is noticed and reported.
+    /// created with FILE_FLAG_FIRST_PIPE_INSTANCE, so a name taken by another program is noticed and reported. While one of ours is open
+    /// a busy name is read as "all 16 instances are in use" and retried quietly: a foreign program that holds the name then is only
+    /// noticed (and reported) once none of ours is open.
     /// A client we refuse is answered before anything is read from it, and closed at once. A client we accept may hold
     /// <see cref="MaxConnectionsPerClient"/> connections, counted until it closes its end; one more gets a short refusal at once.
     /// Its request is read within 5 s. The handler's answer goes into the outbound buffer (large enough for any answer), so it never
     /// waits for the client; the instance then stays open, with no thread, until the client closes its end or writes anything more
-    /// (then the unread answer is thrown away), so the answers a client can leave unread in the kernel are bounded. The server's own
+    /// (that ends the instance, and the unread answer is thrown away), so the answers a client can leave unread in the kernel are bounded. The server's own
     /// refusals are short, and written and closed at once.
     /// Long polls are capped per client and in total, so they never take every slot.
     /// It refuses clients and operations the level does not allow before calling <c>handle</c>, and one bad client never stops it.
@@ -39,8 +41,8 @@ namespace Fabx.Core.Ipc
         internal int MaxPollsTotal = 10;
         /// <summary>Connections one client may hold at once, until it closes its end; the next gets a short refusal. Tests change it.</summary>
         internal int MaxConnectionsPerClient = 4;
-        /// <summary>For tests: runs in the acceptor just before it waits for a client on a new listening instance.</summary>
-        internal Action? BeforeWaitForConnection;
+        /// <summary>For tests: runs in the acceptor just before it waits for a client on a new listening instance (given to the constructor, so the first wait counts too).</summary>
+        private readonly Action? _beforeWaitForConnection;
         private static readonly TimeSpan ReadDeadline = TimeSpan.FromSeconds(5);
         private static readonly TimeSpan WriteDeadline = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan BusyRetry = TimeSpan.FromMilliseconds(100);
@@ -75,10 +77,12 @@ namespace Fabx.Core.Ipc
         /// <summary>
         /// For tests: a shorter retry interval, and another SDDL. The service runs as SYSTEM, which the real SDDL lets create further
         /// instances; a test process (an ordinary user) needs that right added to open more than the first one.
+        /// <paramref name="beforeWaitForConnection"/> is set before the acceptor starts, so it sees every wait from the first.
         /// </summary>
         internal FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
-            Func<PeerInfo, PeerLevel> level, Action<string> report, TimeSpan? retryInterval, string? sddl)
+            Func<PeerInfo, PeerLevel> level, Action<string> report, TimeSpan? retryInterval, string? sddl, Action? beforeWaitForConnection = null)
         {
+            _beforeWaitForConnection = beforeWaitForConnection;
             _name = pipeName;
             _handle = handle;
             _level = level;
@@ -108,7 +112,7 @@ namespace Fabx.Core.Ipc
                         }
 
                         _listening.Set();
-                        BeforeWaitForConnection?.Invoke();
+                        _beforeWaitForConnection?.Invoke();
                         var connected = true;
                         try { listener.WaitForConnection(); }
                         catch (Exception e) when (e is IOException || e is ObjectDisposedException || e is InvalidOperationException || e is OperationCanceledException)
@@ -254,7 +258,7 @@ namespace Fabx.Core.Ipc
                 var client = PipePeers.Identify(pipe, acceptedUtc);
                 if (client == null || _level(new PeerInfo(client.Pid, client.Image, client.ProcessSession, false)) == PeerLevel.Refused)
                 {
-                    Send(pipe, PipeResponse.Fail("cliente no reconocido"));
+                    Send(pipe, PipeResponse.Fail(Ops.NotRecognizedError));
                     return;
                 }
 
@@ -332,8 +336,9 @@ namespace Fabx.Core.Ipc
         }
 
         /// <summary>
-        /// The answer is written: the instance stays open (with its slot, and no thread) until the client closes its end (a pending read
-        /// ends then), so the connections a client keeps, and the answers it leaves unread, count against its limit.
+        /// The answer is written: the instance stays open (with its slot, and no thread) until the client closes its end or writes anything
+        /// more (the pending read ends then, the instance is disconnected and closed), so the connections a client keeps, and the answers it
+        /// leaves unread, count against its limit.
         /// </summary>
         private void Park(Connection connection)
         {
@@ -395,10 +400,10 @@ namespace Fabx.Core.Ipc
             PeerInfo? peer;
             try { peer = PipePeers.ClientOf(pipe, client); }
             catch (Exception e) when (e is Win32Exception || e is ArgumentException) { peer = null; }
-            if (peer == null) return PipeResponse.Fail("cliente no reconocido");
+            if (peer == null) return PipeResponse.Fail(Ops.NotRecognizedError);
 
             var level = _level(peer);
-            if (level == PeerLevel.Refused) return PipeResponse.Fail("cliente no reconocido");
+            if (level == PeerLevel.Refused) return PipeResponse.Fail(Ops.NotRecognizedError);
             if (!Authorization.Allows(level, request.Op)) return PipeResponse.Fail("necesita confirmación de Windows");
 
             var polling = false;

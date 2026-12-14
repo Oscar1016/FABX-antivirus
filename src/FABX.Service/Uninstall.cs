@@ -173,13 +173,28 @@ namespace Fabx.Service
         }
 
         /// <summary>
-        /// The installer reads what these commands print as UTF-8 (the Spanish messages have accents); the console code page would
-        /// give it bytes it cannot decode. No byte order mark.
+        /// Runs a command with UTF-8 output (no byte order mark) and puts the console's previous encoding back afterwards, so an
+        /// administrator's cmd window keeps its code page. The installer reads what these commands print as UTF-8: the Spanish
+        /// messages have accents, and the console code page would give it bytes it cannot decode.
         /// </summary>
-        internal static void UseUtf8Output()
+        internal static int RunWithUtf8Output(Func<int> command) =>
+            RunWithUtf8Output(command, () => Console.OutputEncoding, encoding => Console.OutputEncoding = encoding);
+
+        /// <summary>The same, with the console's encoding read and set through <paramref name="get"/> and <paramref name="set"/> (an <see cref="IOException"/> means no console).</summary>
+        internal static int RunWithUtf8Output(Func<int> command, Func<Encoding> get, Action<Encoding> set)
         {
-            try { Console.OutputEncoding = new UTF8Encoding(false); }
+            Encoding? previous = null;
+            try { previous = get(); }
+            catch (IOException) { /* no console */ }
+            try { set(new UTF8Encoding(false)); }
             catch (IOException) { /* no console: the default encoding is fine */ }
+            try { return command(); }
+            finally
+            {
+                if (previous is not null)
+                    try { set(previous); }
+                    catch (IOException) { }
+            }
         }
 
         /// <summary>
@@ -206,17 +221,29 @@ namespace Fabx.Service
             if (process == IntPtr.Zero) return ProcessTrust.CannotOpen;
             try
             {
-                if (!OpenProcessToken(process, TokenQuery, out var token)) return ProcessTrust.CannotOpen;
+                if (!OpenProcessToken(process, TokenQuery, out var token)) return Classify(true, false, null, false);
                 try
                 {
-                    if (!GetTokenInformation(token, TokenElevation, out var elevated, sizeof(int), out _)) return ProcessTrust.CannotOpen;
-                    if (elevated == 0) return ProcessTrust.Standard;
+                    if (!GetTokenInformation(token, TokenElevation, out var elevated, sizeof(int), out _)) return Classify(true, true, null, false);
+                    if (elevated == 0) return Classify(true, true, false, false);
                     using var identity = new WindowsIdentity(token);
-                    return identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) == true ? ProcessTrust.System : ProcessTrust.Elevated;
+                    return Classify(true, true, true, identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) == true);
                 }
                 finally { CloseHandle(token); }
             }
             finally { CloseHandle(process); }
+        }
+
+        /// <summary>
+        /// The decision alone. A process that cannot be opened counts as running. One that opens but whose token cannot be opened or
+        /// queried is standard: a real FABX (SYSTEM or elevated administrator) always lets SYSTEM and Administrators query its token,
+        /// so only a standard user, who can deny that on their own process, looks like this.
+        /// </summary>
+        internal static ProcessTrust Classify(bool processOpened, bool tokenOpened, bool? elevated, bool isSystem)
+        {
+            if (!processOpened) return ProcessTrust.CannotOpen;
+            if (!tokenOpened || elevated is not true) return ProcessTrust.Standard;
+            return isSystem ? ProcessTrust.System : ProcessTrust.Elevated;
         }
 
         private const string FabxExeName = "FABX.Service.exe";

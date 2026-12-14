@@ -44,8 +44,10 @@
       would be asked). This ends the tray, the approval helper and the fake stealer that run from the install folder, before
       InstallValidate looks for files in use, and after the Smart App Control warning (cancelling there ends nothing).
       It is immediate on purpose: the Windows Installer validation (ICE63) refuses any action between InstallInitialize and
-      RemoveExistingProducts, and a deferred action cannot come before InstallInitialize. The installer of a per-machine package
-      runs elevated, so it can end the programs of other users. It never fails the upgrade.
+      RemoveExistingProducts, and a deferred action cannot come before InstallInitialize. Being immediate, it runs with the limited
+      token of the installing user under UAC, so it ends only that user's own (non-elevated) tray; the programs of other users and
+      the elevated ones are ended by FabxEndHelpersOnRemove (deferred, SYSTEM). If the upgrade stops before RemoveExistingProducts,
+      the tray stays closed until the next sign-in. It never fails the upgrade.
     -->
     <CustomAction Id="FabxEndFabxProcesses" BinaryRef="FabxActionsBinary" DllEntry="FabxEndFabxProcesses"
                   Execute="immediate" Return="ignore" />

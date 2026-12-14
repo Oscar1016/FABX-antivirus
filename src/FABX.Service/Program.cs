@@ -40,8 +40,8 @@ namespace Fabx.Service
             // Run as SYSTEM or as an administrator: never follow a folder link a standard user made.
             var guarded = RedirectionGuard.Enable();
             if (args.Contains("--retire-decoys", StringComparer.OrdinalIgnoreCase)) return RetireDecoys(args);
-            if (args.Contains("--pending", StringComparer.OrdinalIgnoreCase)) { Uninstall.UseUtf8Output(); return Uninstall.PendingCommand(args); }
-            if (args.Contains("--uninstall-cleanup", StringComparer.OrdinalIgnoreCase)) { Uninstall.UseUtf8Output(); return Uninstall.CleanupCommand(args); }
+            if (args.Contains("--pending", StringComparer.OrdinalIgnoreCase)) return Uninstall.RunWithUtf8Output(() => Uninstall.PendingCommand(args));
+            if (args.Contains("--uninstall-cleanup", StringComparer.OrdinalIgnoreCase)) return Uninstall.RunWithUtf8Output(() => Uninstall.CleanupCommand(args));
             if (!args.Contains("--console", StringComparer.OrdinalIgnoreCase))
             {
                 ServiceBase.Run(new FabxService());

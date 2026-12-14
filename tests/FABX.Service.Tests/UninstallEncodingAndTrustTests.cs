@@ -39,8 +39,57 @@ namespace Fabx.Service.Tests
         }
     }
 
+    /// <summary>The console's encoding through a fake console, so these tests never depend on whether the test host has one.</summary>
+    public class Utf8OutputRestoreTests
+    {
+        private sealed class FakeConsole
+        {
+            public Encoding Encoding = Encoding.GetEncoding(850);
+            public bool Missing;
+            public Encoding Get() => Missing ? throw new IOException("no console") : Encoding;
+            public void Set(Encoding e) { if (Missing) throw new IOException("no console"); Encoding = e; }
+        }
+
+        [Fact]
+        public void TheConsoleEncodingIsPutBack_AfterTheCommandReturns()
+        {
+            var console = new FakeConsole();
+            Encoding? inside = null;
+            var code = Uninstall.RunWithUtf8Output(() => { inside = console.Encoding; return 7; }, console.Get, console.Set);
+            Assert.Equal(7, code);
+            Assert.Equal(65001, inside!.CodePage);
+            Assert.Empty(inside.GetPreamble());   // no byte order mark before the JSON
+            Assert.Equal(850, console.Encoding.CodePage);
+        }
+
+        [Fact]
+        public void TheConsoleEncodingIsPutBack_EvenWhenTheCommandThrows()
+        {
+            var console = new FakeConsole();
+            Assert.Throws<InvalidOperationException>(() => Uninstall.RunWithUtf8Output(() => throw new InvalidOperationException(), console.Get, console.Set));
+            Assert.Equal(850, console.Encoding.CodePage);
+        }
+
+        [Fact]
+        public void WithoutAConsole_TheCommandStillRuns()
+        {
+            var console = new FakeConsole { Missing = true };
+            Assert.Equal(3, Uninstall.RunWithUtf8Output(() => 3, console.Get, console.Set));
+        }
+    }
+
     public class OtherFabxTrustTests
     {
+        [Theory]
+        [InlineData(false, false, null, false, ProcessTrust.CannotOpen)]
+        [InlineData(true, false, null, false, ProcessTrust.Standard)]    // token denied to SYSTEM by its own user
+        [InlineData(true, true, null, false, ProcessTrust.Standard)]     // token cannot be queried
+        [InlineData(true, true, false, false, ProcessTrust.Standard)]
+        [InlineData(true, true, true, false, ProcessTrust.Elevated)]
+        [InlineData(true, true, true, true, ProcessTrust.System)]
+        public void Classify_decides_from_what_could_be_opened(bool processOpened, bool tokenOpened, bool? elevated, bool isSystem, ProcessTrust expected) =>
+            Assert.Equal(expected, Uninstall.Classify(processOpened, tokenOpened, elevated, isSystem));
+
         private static Func<int, ProcessTrust> Trust(Dictionary<int, ProcessTrust> map) => pid => map[pid];
 
         [Fact]

@@ -117,7 +117,14 @@ jobs:
         if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
         env:
           FABX_DISPOSABLE_MACHINE: '1'
-        run: dotnet test tests/FABX.Installer.Tests --arch x64 -c Release --filter "Category=Installs" --blame-hang-timeout 20m --blame-hang-dump-type none --logger "trx;LogFileName=installs.trx" --results-directory "$env:FABX_RESULTS"
+        run: dotnet test tests/FABX.Installer.Tests --arch x64 -c Release --filter "Category=Installs" --blame-hang-timeout 20m --blame-hang-dump-type none --logger "console;verbosity=detailed" --logger "trx;LogFileName=installs.trx" --results-directory "$env:FABX_RESULTS"
+
+      - name: Idle resource numbers
+        if: ${{ always() }}
+        run: |
+          $file = Join-Path $env:FABX_TEST_LOGS 'idle-resources.txt'
+          if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } else { Write-Host 'The idle resource test did not get as far as measuring.' }
+          exit 0
 
       # Nothing may be left installed when the next step runs (or when a test stopped half way).
       - name: Uninstall FABX if it is still installed
@@ -157,11 +164,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           robocopy $source $stage /E /XF *.pdb /NFL /NDL /NJH /NJS /NP | Out-Null
           if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+          $global:LASTEXITCODE = 0   # robocopy's 1 means "files copied": success, but the step would end with it
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $publish "FABX-FakeStealer-$env:FABX_VERSION.zip")
           $lines = Get-ChildItem -LiteralPath $publish -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object Name |
             ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
           [System.IO.File]::WriteAllText((Join-Path $publish 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
           Get-Content -LiteralPath (Join-Path $publish 'SHA256SUMS.txt')
+          exit 0
 
       - name: Upload the artifact
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

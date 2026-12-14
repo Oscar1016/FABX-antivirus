@@ -237,7 +237,9 @@ namespace Fabx.Installer.Tests
                 tray.Refresh();
                 var cpu = (service.TotalProcessorTime - cpuBefore).TotalSeconds;
                 var memory = service.PrivateMemorySize64 + tray.PrivateMemorySize64;
-                _output.WriteLine($"service CPU over 60 s: {cpu:F3} s ({cpu / 60 * 100:F2} % of one core); private bytes: service {service.PrivateMemorySize64 / 1048576.0:F1} MB + tray {tray.PrivateMemorySize64 / 1048576.0:F1} MB = {memory / 1048576.0:F1} MB");
+                var numbers = $"service CPU over 60 s: {cpu:F3} s ({cpu / 60 * 100:F2} % of one core); private bytes: service {service.PrivateMemorySize64 / 1048576.0:F1} MB + tray {tray.PrivateMemorySize64 / 1048576.0:F1} MB = {memory / 1048576.0:F1} MB";
+                _output.WriteLine(numbers);
+                File.WriteAllText(Path.Combine(Logs, "idle-resources.txt"), numbers + Environment.NewLine);   // the CI log prints this file
                 Assert.True(cpu < 0.6, $"the service used {cpu:F3} s of CPU in 60 s of idle (limit 0.6 s)");
                 Assert.True(memory < 100L * 1024 * 1024, $"service + tray use {memory / 1048576.0:F1} MB private (limit 100 MB)");
             });
@@ -382,7 +384,7 @@ namespace Fabx.Installer.Tests
 
         private static PipeAnswer Pipe(string client, string op, string? id = null, string? expected = null)
         {
-            var args = "pipe FABX.Service.exe " + op + (id != null ? " " + id : "") + (expected != null ? " --expected \"" + expected + "\"" : "");
+            var args = "pipe \"" + FolderAccess.LongPath(Path.Combine(InstallDir, "FABX.Service.exe")) + "\" " + op + (id != null ? " " + id : "") + (expected != null ? " --expected \"" + expected + "\"" : "");
             var r = ProcessRunner.Run(Path.Combine(InstallDir, client), args, TimeSpan.FromSeconds(90));
             var raw = (r.Output + r.Error).Trim();
             var answer = new PipeAnswer { ExitCode = r.ExitCode, Raw = raw };

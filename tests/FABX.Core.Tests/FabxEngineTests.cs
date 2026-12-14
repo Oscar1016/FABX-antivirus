@@ -23,7 +23,7 @@ namespace Fabx.Core.Tests
             using var p = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(p.Id)!;
+                var who = StandardUser(p.Id)!;
                 for (var i = 0; i < 50; i++) engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, $@"C:\cebo{i}", "cebo"), who);
                 Assert.Single(fake.Frozen);
                 Assert.Single(fake.Alerts, a => a.Verdict == Verdict.Freeze);
@@ -72,7 +72,7 @@ namespace Fabx.Core.Tests
             {
                 engine.Tree.Started(parent.Id, 1, ProcessIdentity.StartTimeOf(parent.Id)!.Value);
                 engine.Tree.Started(child.Id, parent.Id, ProcessIdentity.StartTimeOf(child.Id)!.Value);
-                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(parent.Id));
+                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(parent.Id));
                 Assert.Equal(new[] { parent.Id, child.Id }.OrderBy(x => x), fake.Frozen.SelectMany(x => x).OrderBy(x => x));
                 Assert.Equal(parent.Id, fake.Frozen[0].Single());   // the culprit first, on its own
             }
@@ -90,7 +90,7 @@ namespace Fabx.Core.Tests
                 var parentStart = ProcessIdentity.StartTimeOf(parent.Id)!.Value;
                 engine.Tree.Started(parent.Id, 1, parentStart.AddMinutes(-10));
                 engine.Tree.Started(reused.Id, parent.Id, parentStart.AddMinutes(-5));   // the tree remembers an older process with this PID
-                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(parent.Id));
+                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(parent.Id));
                 Assert.DoesNotContain(fake.Frozen.SelectMany(x => x), pid => pid == reused.Id);
             }
             finally { parent.Kill(); reused.Kill(); }
@@ -103,7 +103,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(parent.Id));
+                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(parent.Id));
                 var child = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Program Files\App\helper.exe", "EE",
                     new SignatureInfo(SignatureState.Valid, "Some Vendor"), DateTime.UtcNow);
                 engine.Handle(new ProcessStarted(child.Pid, DateTime.UtcNow, parent.Id), child);
@@ -154,7 +154,7 @@ namespace Fabx.Core.Tests
             using var p = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(p.Id)!;
+                var who = StandardUser(p.Id)!;
                 engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), who);
                 engine.Handle(new GuardedFileOpened(p.Id, DateTime.UtcNow, ChromeSpec.Path, ChromeSpec), who);
                 Assert.Single(fake.Quarantined);
@@ -171,7 +171,7 @@ namespace Fabx.Core.Tests
             try
             {
                 Thread.Sleep(100);
-                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Resource, ProcessIdentity.Capture(p.Id)!, @"C:\cebo"));
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Resource, StandardUser(p.Id)!, @"C:\cebo"));
                 engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who: null);
                 Assert.Equal(p.Id, fake.Frozen.Single().Single());
                 Assert.Equal(new[] { p.Id }, fake.Resumed);
@@ -229,7 +229,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(parent.Id)!;   // unsigned, in a temp folder → no internet
+                var who = StandardUser(parent.Id)!;   // unsigned, in a temp folder → no internet
                 engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
                 Assert.Single(fake.Quarantined);
                 Assert.Contains(who.Sha256, engine.CurrentState.QuarantinedNetwork);
@@ -253,7 +253,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(parent.Id)!;
+                var who = StandardUser(parent.Id)!;
                 engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
                 var shell = Shell(parent, 0);
                 engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
@@ -283,7 +283,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), ProcessIdentity.Capture(parent.Id)!);
+                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), StandardUser(parent.Id)!);
                 var first = Shell(parent, 0);
                 var second = Shell(parent, 1);
                 engine.Handle(new ProcessStarted(first.Pid, DateTime.UtcNow, parent.Id), first);
@@ -306,7 +306,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(parent.Id)!;
+                var who = StandardUser(parent.Id)!;
                 engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
                 var first = Shell(parent, 0);
                 var second = Shell(parent, 1);
@@ -329,7 +329,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), ProcessIdentity.Capture(parent.Id)!);
+                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), StandardUser(parent.Id)!);
                 var shell = Shell(parent, 0);
                 engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
                 var member = engine.CurrentState.Pending.Single(p => p.Pid == shell.Pid);
@@ -354,6 +354,26 @@ namespace Fabx.Core.Tests
             Assert.Equal((0, ""), (loaded.ParentPid, loaded.ParentImagePath));
         }
 
+        [Fact] // the elevation flag, and only it, decides between the quarantine and the AdminRun rule (why the other tests use StandardUser)
+        public void The_same_unsigned_program_is_quarantined_when_ordinary_and_frozen_when_elevated()
+        {
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                var ordinary = StandardUser(p.Id)! with { Signature = SignatureInfo.Unsigned };
+                var (quarantineEngine, quarantineFake) = NewEngine();
+                quarantineEngine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, ordinary.ParentPid), ordinary);
+                Assert.Single(quarantineFake.Quarantined);
+                Assert.DoesNotContain(quarantineEngine.CurrentState.Pending, x => x.Pid == p.Id);   // ordinary: no internet, but not frozen
+
+                var elevated = ordinary with { IsElevated = true };
+                var (adminEngine, _) = NewEngine();
+                adminEngine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, elevated.ParentPid), elevated);
+                Assert.Equal(FreezeKind.AdminRun, Assert.Single(adminEngine.CurrentState.Pending, x => x.Pid == p.Id).Kind);
+            }
+            finally { p.Kill(); }
+        }
+
         [Fact]
         public void An_unsigned_program_run_as_administrator_is_frozen_as_an_admin_run()
         {
@@ -361,7 +381,7 @@ namespace Fabx.Core.Tests
             using var p = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(p.Id)! with { Signature = SignatureInfo.Unsigned, IsElevated = true };
+                var who = StandardUser(p.Id)! with { Signature = SignatureInfo.Unsigned, IsElevated = true };
                 engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, who.ParentPid), who);
                 var pending = Assert.Single(engine.CurrentState.Pending, x => x.Pid == p.Id);
                 Assert.Equal(FreezeKind.AdminRun, pending.Kind);
@@ -426,7 +446,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(parent.Id)!;
+                var who = StandardUser(parent.Id)!;
                 engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
                 engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, who, null));
                 var shell = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Windows\System32\cmd.exe", "EE",
@@ -491,7 +511,7 @@ namespace Fabx.Core.Tests
             try
             {
                 Thread.Sleep(100);
-                var helper = ProcessIdentity.Capture(p.Id)!;
+                var helper = StandardUser(p.Id)!;
                 engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, helper, null));   // it turns out fine
                 engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.AdminRun, helper, null));
                 engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, helper.ParentPid), null);
@@ -509,7 +529,7 @@ namespace Fabx.Core.Tests
             try
             {
                 Thread.Sleep(100);
-                var helper = ProcessIdentity.Capture(first.Id)!;
+                var helper = StandardUser(first.Id)!;
                 engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, helper, null));
                 engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.AdminRun, helper, null));
                 engine.Handle(new ProcessStarted(first.Id, DateTime.UtcNow, helper.ParentPid), null);
@@ -545,7 +565,7 @@ namespace Fabx.Core.Tests
             {
                 Thread.Sleep(100);
                 var spec = new GuardedFileSpec { Path = @"C:\x\Login Data", Label = "contraseñas de prueba", Owners = { new OwnerSpec { ExeName = ownerExe, Signer = "Nadie" } } };
-                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Resource, ProcessIdentity.Capture(p.Id)!, spec.Path));   // it may read it
+                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Resource, StandardUser(p.Id)!, spec.Path));   // it may read it
                 engine.Handle(new GuardedFileOpened(p.Id, DateTime.UtcNow, spec.Path, spec, Held: true), null);
                 Assert.Equal(heldWhileIdentified ? new[] { "freeze " + p.Id, "resume " + p.Id } : Array.Empty<string>(), fake.Calls);
             }
@@ -738,7 +758,7 @@ namespace Fabx.Core.Tests
             using var browser = TestHelper.Start("wait", "--remote-debugging-port=9222");
             try
             {
-                var who = ProcessIdentity.Capture(browser.Id)! with
+                var who = StandardUser(browser.Id)! with
                 {
                     ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
                     ParentPid = parent.Id,
@@ -760,7 +780,7 @@ namespace Fabx.Core.Tests
             using var browser = TestHelper.Start("wait", "https://example.com");
             try
             {
-                var who = ProcessIdentity.Capture(browser.Id)! with
+                var who = StandardUser(browser.Id)! with
                 {
                     ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
                     Signature = new SignatureInfo(SignatureState.Valid, "Google LLC"),
@@ -791,7 +811,7 @@ namespace Fabx.Core.Tests
         [Fact]
         public void With_a_scope_grandchildren_of_the_root_count_too()
         {
-            var testHost = ProcessIdentity.Capture(Process.GetCurrentProcess().Id)!;
+            var testHost = StandardUser(Process.GetCurrentProcess().Id)!;
             var (engine, fake) = NewEngine(onlyDescendantsOf: testHost.ParentPid);   // the test runner that started this test host
             using var grandchild = TestHelper.Start("wait");
             try
@@ -814,7 +834,7 @@ namespace Fabx.Core.Tests
                 Thread.Sleep(100);
                 engine.Handle(new DecoyOpened(other.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who: null);
                 engine.Handle(new DecoyOpened(root.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), who: null);
-                var unsignedAdmin = ProcessIdentity.Capture(other.Id)! with { Signature = SignatureInfo.Unsigned, IsElevated = true };
+                var unsignedAdmin = StandardUser(other.Id)! with { Signature = SignatureInfo.Unsigned, IsElevated = true };
                 engine.Handle(new ProcessStarted(other.Id, DateTime.UtcNow, unsignedAdmin.ParentPid), unsignedAdmin);
                 Assert.Empty(fake.Frozen);
                 Assert.Empty(fake.Quarantined);
@@ -833,7 +853,7 @@ namespace Fabx.Core.Tests
             try
             {
                 engine.Tree.Started(browser.Id, root.Id, ProcessIdentity.StartTimeOf(browser.Id)!.Value);   // as the watcher saw it start
-                var who = ProcessIdentity.Capture(browser.Id)! with
+                var who = StandardUser(browser.Id)! with
                 {
                     ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
                     ParentPid = root.Id,
@@ -899,7 +919,7 @@ namespace Fabx.Core.Tests
             using var p = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(p.Id)!;
+                var who = StandardUser(p.Id)!;
                 engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cartera de prueba"), who);
                 var pending = Assert.Single(engine.CurrentState.Pending, x => x.Pid == p.Id);
                 Assert.Equal($"{p.Id}-{who.StartTimeUtc.Ticks}", pending.Group);
@@ -924,7 +944,7 @@ namespace Fabx.Core.Tests
             using var browser = TestHelper.Start("wait", "--remote-debugging-port=9222");
             try
             {
-                var who = ProcessIdentity.Capture(browser.Id)! with
+                var who = StandardUser(browser.Id)! with
                 {
                     ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
                     ParentPid = parent.Id,
@@ -950,7 +970,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(parent.Id));
+                engine.Handle(new DecoyOpened(parent.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(parent.Id));
                 var child = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Program Files\App\helper.exe", "EE",
                     new SignatureInfo(SignatureState.Valid, "Some Vendor"), DateTime.UtcNow);
                 engine.Handle(new ProcessStarted(child.Pid, DateTime.UtcNow, parent.Id), child);
@@ -990,7 +1010,7 @@ namespace Fabx.Core.Tests
             {
                 Thread.Sleep(100);
                 Assert.True(ProcessFreezer.Suspend(p.Id));
-                var who = ProcessIdentity.Capture(p.Id)!;
+                var who = StandardUser(p.Id)!;
                 engine.CurrentState.Pending.Add(new PendingFreeze { Pid = p.Id, StartTimeUtc = who.StartTimeUtc, ImagePath = who.ImagePath, Reason = "antes" });
                 engine.RecoverPending();
                 Assert.Single(engine.CurrentState.Pending, x => x.Pid == p.Id);
@@ -1593,7 +1613,7 @@ namespace Fabx.Core.Tests
         {
             var (engine, fake) = NewEngine();
             var p = TestHelper.Start("wait");
-            var who = ProcessIdentity.Capture(p.Id)!;
+            var who = StandardUser(p.Id)!;
             engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), who);   // quarantined: remembered by pid and start
             p.Kill(); p.WaitForExit(); p.Dispose();
 
@@ -1658,7 +1678,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                var who = ProcessIdentity.Capture(parent.Id)!;
+                var who = StandardUser(parent.Id)!;
                 engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
                 var key = FabxEngine.QuarantinedGroupKey(who);
                 engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_540, StartTimeUtc = DateTime.UtcNow, ImagePath = @"C:\Windows\System32\cmd.exe", Group = key, Kind = FreezeKind.QuarantinedChild, Role = MemberRole.Child });
@@ -2195,7 +2215,7 @@ namespace Fabx.Core.Tests
                 Assert.True(engine.CloseProgram(ShaA, null));
                 Assert.Empty(engine.CurrentState.Pending);
                 // The fake does not really end it: a new reading of a decoy is acted on again, which it would not be if the entry stayed.
-                engine.Handle(new DecoyOpened(copied.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(copied.Id));
+                engine.Handle(new DecoyOpened(copied.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(copied.Id));
                 Assert.Single(fake.Frozen);
             }
             finally { try { copied?.Kill(); } catch (InvalidOperationException) { } copied?.Dispose(); }
@@ -2333,7 +2353,7 @@ namespace Fabx.Core.Tests
             using var p = TestHelper.Start("wait");
             try
             {
-                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(p.Id));
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(p.Id));
                 var own = engine.Status(null).RecentAlerts.Single(a => a.ImagePath is not null);
                 Assert.True(own.SessionId >= 0);
                 var machine = engine.Status(null).RecentAlerts.Single(a => a.ImagePath is null);
@@ -2429,7 +2449,7 @@ namespace Fabx.Core.Tests
                 waiter.Start();
                 Thread.Sleep(200);
                 Assert.Null(woke);
-                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), ProcessIdentity.Capture(p.Id));
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(p.Id));
                 Assert.True(waiter.Join(TimeSpan.FromSeconds(10)));
                 Assert.True(woke);
                 var status = engine.Status(null);
@@ -2520,13 +2540,20 @@ namespace Fabx.Core.Tests
 
         // ---- helpers -----------------------------------------------------------------------
 
+        /// <summary>
+        /// The live process as an ordinary (not elevated) program, whatever the test runs as. On a GitHub runner every process is
+        /// elevated, and an elevated unsigned program is the AdminRun case, not the ordinary case these tests mean.
+        /// </summary>
+        internal static ProcessIdentity? StandardUser(int pid, DateTime? notStartedAfterUtc = null) =>
+            ProcessIdentity.Capture(pid, notStartedAfterUtc) is { } captured ? captured with { IsElevated = false } : null;
+
         /// <summary>The live test helper, presented with another path and a valid signature.</summary>
         internal static ProcessIdentity SignedLive(Process p, string imagePath, string signer) =>
-            ProcessIdentity.Capture(p.Id)! with { ImagePath = imagePath, Signature = new SignatureInfo(SignatureState.Valid, signer), IsElevated = false };
+            StandardUser(p.Id)! with { ImagePath = imagePath, Signature = new SignatureInfo(SignatureState.Valid, signer), IsElevated = false };
 
         /// <summary>The live test helper, presented with another path and no signature.</summary>
         internal static ProcessIdentity UnsignedLive(Process p, string imagePath) =>
-            ProcessIdentity.Capture(p.Id)! with { ImagePath = imagePath, Signature = SignatureInfo.Unsigned, IsElevated = false };
+            StandardUser(p.Id)! with { ImagePath = imagePath, Signature = SignatureInfo.Unsigned, IsElevated = false };
 
         internal static EngineAlert SampleAlert(string reason) =>
             new EngineAlert(Verdict.Freeze, reason, new ProcessIdentity(42, 1, @"C:\Users\José Núñez\Downloads\x.exe", "AA", SignatureInfo.Unsigned, DateTime.UtcNow), @"C:\cebo", DateTime.UtcNow);

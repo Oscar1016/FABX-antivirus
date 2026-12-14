@@ -2,6 +2,7 @@
 
 FABX (Fake Antivirus Blocker by Xia): bloqueador de ladrones de información para Windows 11 con cebos, guardia de archivos reales y cuarentena de internet.
 
+- Proyectos: `src/FABX.Core` (motor, canal `Ipc/`), `src/FABX.Service` (servicio y modo consola), `src/FABX.Ui` (textos es/en, tema, vistas y ventanas WinForms), `src/FABX.Tray` (icono de bandeja, sin privilegios), `src/FABX.Approve` (ayudante con `requireAdministrator` que confirma las aprobaciones), `src/FABX.FakeStealer`, y los tests en `tests/` (`FABX.Core.Tests`, `FABX.Service.Tests`, `FABX.Ui.Tests`).
 - Diseño aprobado: `docs/diseno.md` (es la autoridad). Planes: `docs/superpowers/plans/`.
 - Delegar: skills `sonnet-programar` (código) y `haiku-repetitivo` (trabajo mecánico).
 
@@ -15,6 +16,8 @@ dotnet build -c Release
 dotnet test --arch x64 --filter "Category!=RequiresAdmin"
 ```
 
+No uses `--no-build` con `dotnet test`: `dotnet build` no actualiza la salida x64 de los tests, y se probaría código viejo.
+
 Tests que necesitan administrador (`Category=RequiresAdmin`): se ejecutan en una ventana elevada, solo con permiso del usuario (el aviso de UAC lo acepta él):
 
 ```powershell
@@ -23,7 +26,7 @@ dotnet test --arch x64 --filter "Category=RequiresAdmin" --blame-hang-timeout 5m
 
 Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSBUILDDISABLENODEREUSE=1`): si no, la ventana elevada se queda esperando a los procesos de compilación. `--blame-hang-timeout` corta un test colgado a los 5 minutos: si no, una ronda colgada sigue horas con un FABX vigilando el PC.
 
-- **Un proyecto detrás de otro:** primero `tests/FABX.Core.Tests` y después `tests/FABX.Service.Tests`, nunca en paralelo. Si van en paralelo, el motor de un proyecto ve y congela los programas del otro. Dentro de `FABX.Service.Tests` los tests ya van uno detrás de otro (lo fija el propio proyecto): dos FABX en consola se quitan las sesiones ETW y se congelan los programas.
+- **Un proyecto detrás de otro:** primero `tests/FABX.Core.Tests`, después `tests/FABX.Service.Tests` y por último `tests/FABX.Ui.Tests`, nunca en paralelo. Si van en paralelo, el motor de un proyecto ve y congela los programas del otro. Dentro de `FABX.Service.Tests` los tests ya van uno detrás de otro (lo fija el propio proyecto): dos FABX en consola se quitan las sesiones ETW y se congelan los programas.
 - **Solo los programas del test:** el FABX en consola de los tests recibe `--only-descendants-of <PID del test>` y solo actúa sobre los programas que lanza el test; los del usuario no los toca. Un test nunca abre un cebo él mismo (ni para ver si existe): sería una apertura de cebo, y sin ese límite congelaría al propio test.
 - **Aprobaciones del ayudante:** los tests elevados aprueban `AdminRun` y `Network` para el ayudante de pruebas. Corren como administrador: sin `AdminRun`, la regla "sin firma y elevado" lo congela al arrancar, y sin `Network` entra en cuarentena (congelado un instante). En los dos casos un test podría pasar por el motivo equivocado.
 - **Nada debe quedar:** cada test congela solo sus propios procesos o descongela lo que quedó en `Pending`. Cada test usa su propio grupo del firewall (`FABX-Test-<guid>`) y lo borra al final. Al acabar la ronda, comprueba que no quedan procesos suspendidos, sesiones ETW `FABX*` ni reglas de grupos `FABX-Test*` o `FABX`.
@@ -39,6 +42,13 @@ Escribe `FABX en marcha` cuando está listo y para con Enter o Ctrl+C (los proce
 En modo consola, FABX deja sin internet de verdad: crea reglas en el grupo del firewall `FABX`. Los tests pasan `--firewall-group FABX-Test-<guid>`; solo se admiten `FABX` o nombres que empiecen por `FABX-Test-`. Con un grupo de prueba, `--only-descendants-of <pid>` limita FABX a los programas que lanza ese proceso (nunca al proceso mismo).
 
 Para quitar los cebos: `FABX.Service.exe --retire-decoys [--state <carpeta>]`, como administrador. Se niega (código 2) si el servicio FABX está en marcha. **No lo ejecutes con un FABX en modo consola en marcha** sobre el mismo `--state`: cada uno guardaría su propio inventario.
+
+## Bandeja y ayudante de aprobaciones
+
+- `FABX.Tray.exe` (uno por sesión, sin privilegios) y `FABX.Approve.exe` (elevado) hablan con el servicio por el canal `\\.\pipe\FABX`. El servicio solo atiende a los `FABX.Tray.exe` y `FABX.Approve.exe` de la carpeta de su propio ejecutable, y solo si en esa carpeta escriben únicamente SYSTEM, Administradores y TrustedInstaller. Una carpeta de salida de compilación no lo cumple: por eso los tests usan `--trusted-clients <carpeta>`.
+- `--trusted-clients <carpeta>`: **solo para tests**. En modo consola, con un grupo `FABX-Test-*` (si no, se niega), la carpeta indicada hace de carpeta de confianza. Nunca la apuntes a una carpeta tuya.
+- **Nunca arranques `FABX.Approve.exe` fuera de un test:** sale el aviso de Windows (UAC) y, si se acepta, una ventana de confirmación; solo el usuario presente decide.
+- Galería de ventanas, para mirarlas con ojos: `FABX_SHOTS=<carpeta> dotnet test tests/FABX.Ui.Tests --arch x64 --filter Gallery` pinta cada ventana en un PNG con datos inventados. Sin la variable no hace nada.
 
 ## Ladrón falso
 

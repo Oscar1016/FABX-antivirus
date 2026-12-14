@@ -97,7 +97,7 @@ src/FABX.Core/
   Engine/IEngineActions.cs      (modificar) ResumeFully, Kill, Unblock, QuarantineFile
   Freezing/ProcessFreezer.cs    (modificar) ResumeFully, IsFrozen, Kill
   Quarantine/FileQuarantine.cs  mover un ejecutable a la cuarentena de archivos
-  Rules/PathRules.cs            (modificar) IsTooBroadToApprove
+  Rules/PathRules.cs            (modificar) IsFolderApprovable (lista de lo permitido; sustituye a IsTooBroadToApprove)
   Ipc/Messages.cs, Ipc/PipeFraming.cs, Ipc/PipeNames.cs
   Ipc/FabxPipeServer.cs, Ipc/FabxPipeClient.cs, Ipc/PipePeers.cs, Ipc/FolderAccess.cs, Ipc/Authorization.cs
 src/FABX.Service/               EngineHost sirve el canal; --trusted-clients; carpeta quarantine permitida
@@ -134,11 +134,11 @@ tests/FABX.TestHelper/          + comando "pipe"
     | `string SignatureState` | `signatureState` | — |
     | `int SessionId` | `sessionId` | `-1` si no se pudo leer |
 - Produces, en `ProcessFreezer`:
-  - `static bool ResumeFully(int pid)`: `NtResumeProcess` hasta que ningún hilo quede suspendido, como mucho 64 veces.
+  - `static bool ResumeFully(int pid, DateTime startUtc)` (como quedó: comprueba la hora de arranque en el propio handle, ±1 s): `NtResumeProcess` hasta que ningún hilo quede suspendido, como mucho 64 veces.
   - `static bool IsFrozen(int pid)`: todos los hilos suspendidos.
-  - `static bool Kill(int pid)`: `TerminateProcess`, código 1; nunca PID ≤ 4, FABX ni `explorer.exe` real.
+  - `static bool Kill(int pid, DateTime startUtc)` (como quedó, igual): `TerminateProcess`, código 1; nunca PID ≤ 4, FABX ni `explorer.exe` real.
   - Los hilos se recorren con `CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD)` y su cuenta se lee con `NtQueryInformationThread` clase 35.
-- Produces, en `IEngineActions`: `bool ResumeFully(int pid)`, `bool Kill(int pid)`. `DefaultEngineActions` llama a `ProcessFreezer`.
+- Produces, en `IEngineActions`: `bool ResumeFully(int pid, DateTime startUtc)`, `bool Kill(int pid, DateTime startUtc)` (como quedó; `SelfCheck` devuelve además sus avisos y el estado del firewall). `DefaultEngineActions` llama a `ProcessFreezer`.
 - Reglas del motor:
   - `Freeze()` crea el grupo del culpable con su `Kind`:
     - `DecoyOpened` → `Decoy`;
@@ -247,25 +247,27 @@ tests/FABX.TestHelper/          + comando "pipe"
   - con `Blocked`, `NotEnforcing` o `Failed` añade o actualiza un aviso por `id`: uno solo aunque el programa arranque diez veces;
   - con `Unavailable` no añade ninguno.
 - `IEngineActions` gana `bool Unblock(string imagePath)`, que llama a `INetworkQuarantine.Unblock`.
-- `PathRules.IsTooBroadToApprove(string folder, IReadOnlyList<UserProfile> profiles)` dice si una carpeta es demasiado general para aprobarla entera.
+- **Como quedó:** `PathRules.IsFolderApprovable(string folder, IReadOnlyList<UserProfile> profiles)` sustituye a `IsTooBroadToApprove` y es una lista de lo permitido: solo la carpeta de una aplicación dentro del `AppData` de un perfil (ver `docs/diseno.md` §5.4). La lista de abajo es la idea original y ya no se usa.
+- (Original) `PathRules.IsTooBroadToApprove(string folder, IReadOnlyList<UserProfile> profiles)` dice si una carpeta es demasiado general para aprobarla entera.
   - Es verdad si la carpeta es, o contiene, alguna de estas:
     - una raíz de unidad, `%TEMP%`;
     - de cada perfil: la raíz, Desktop, Documents, Downloads;
     - de cada perfil: `AppData\Roaming`, `AppData\Local`, `AppData\LocalLow`, `AppData\Local\Temp`, `AppData\Local\Programs`.
   - Una ruta que no se puede normalizar también cuenta como demasiado general.
 - `FabxEngine`, decisiones sobre avisos de red:
-  - `bool AllowNetwork(string noticeId, bool wholeFolder)`:
-    - Aprobación `Network`: por hash; con `wholeFolder`, con `Folder` = la carpeta del ejecutable, y se rechaza (false) si `IsTooBroadToApprove`.
+  - `AllowOutcome AllowNetwork(string noticeId, bool wholeFolder, string? expectedImagePath)` (como quedó: la petición `allow-network` lleva `ExpectedPath`, la ruta que mostró la confirmación, y el motor devuelve `Changed` si es otra; `release-group` también la lleva y `Release` devuelve `GroupOutcome.Changed`):
+    - Aprobación `Network`: por hash; con `wholeFolder`, con `Folder` = la carpeta del ejecutable, y se rechaza si no es `IsFolderApprovable`.
     - Después `Unblock` de la ruta, o de cada ruta bloqueada dentro de la carpeta.
     - Quita el hash de `QuarantinedNetwork` y las entradas en memoria de esa ruta, y quita el aviso.
   - `bool KeepBlocked(string noticeId)` quita el aviso; la regla sigue.
-  - `bool CloseProgram(string noticeId)`: `Kill` de cada proceso en cuarentena con esa ruta que sigue siendo el mismo, y de su árbol. Quita el aviso. No mueve el archivo.
+  - `bool CloseProgram(string noticeId, int? sessionId)` (como quedó: una bandeja solo cierra los de su sesión): `Kill` de cada proceso en cuarentena con esa ruta que sigue siendo el mismo, y de su árbol. Quita el aviso. No mueve el archivo.
 - `FabxEngine`, aprendizaje y aprobaciones:
   - `void EnableFreezing()`: `FreezingEnabled = true`, guarda y lo apunta en el historial.
   - `bool RemoveApproval(string id)`.
 - `EngineStatus.cs` define la foto, todas `[DataContract]`:
   - `EngineStatus`:
     - `long Version`;
+    - `string EngineId` (como quedó: un GUID por motor; si cambia, el servicio se reinició y la bandeja vuelve a contar todo como nuevo);
     - `bool Learning`, `DateTime LearningEndsUtc`, `bool FreezingEnabled`;
     - `bool ProposeFreezing`: aprendizaje acabado y congelado sin activar;
     - `List<FrozenGroupView> Frozen`, `List<NetworkNoticeView> WithoutInternet`, `List<ApprovalView> Approvals`;

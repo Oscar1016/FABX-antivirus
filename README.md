@@ -17,9 +17,14 @@
   - navegadores lanzados para robar cookies, congelados junto con quien los lanzó;
   - archivos reales retenidos mientras su aplicación está cerrada;
   - autocomprobación cada 5 minutos;
+- la bandeja y las aprobaciones (Plan 4):
+  - icono de bandeja con avisos al momento, ventanas con los botones del diseño e historial;
+  - lo que bloquea (cerrar, mantener bloqueado) se hace con un clic; lo que deja pasar ("Es mío", "Confío", "Permitir internet") pide el aviso de Windows (UAC) y una ventana de confirmación que ningún programa puede pulsar;
+  - cerrar un programa y poner su archivo en cuarentena, aprobaciones que se pueden quitar, y propuesta de activar el congelado al acabar el aprendizaje;
+  - textos en español e inglés, tema claro y oscuro;
 - un ladrón falso inofensivo para probarlo.
 
-Falta: la bandeja con avisos y aprobaciones (Plan 4) y el instalador (Plan 5).
+Falta: el instalador y la primera versión (Plan 5).
 
 **EN** — Done:
 - feasibility tests: ETW + oplocks freeze the stealer before it reads a byte of the decoy (30/30);
@@ -30,8 +35,13 @@ Falta: la bandeja con avisos y aprobaciones (Plan 4) y el instalador (Plan 5).
   - browsers launched to steal cookies, frozen together with whatever launched them;
   - real files held while their app is closed;
   - a self-check every 5 minutes;
+- the tray and approvals (Plan 4):
+  - a tray icon with instant alerts, windows with the buttons from the design, and a history;
+  - what blocks (close, keep blocked) takes one click; what lets something through ("It is mine", "I trust it", "Allow internet") asks for the Windows prompt (UAC) and a confirmation window no program can click;
+  - closing a program and quarantining its file, approvals that can be removed, and a proposal to turn freezing on when learning ends;
+  - texts in Spanish and English, light and dark theme;
 - a harmless fake stealer to test it.
 
-Still to do: the tray with alerts and approvals (Plan 4) and the installer (Plan 5).
+Still to do: the installer and the first release (Plan 5).
 
 Licencia / License: MIT.

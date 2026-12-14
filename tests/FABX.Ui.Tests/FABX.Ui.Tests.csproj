@@ -12,6 +12,8 @@
     <ProjectReference Include="..\..\src\FABX.Approve\FABX.Approve.csproj" />
     <ProjectReference Include="..\..\src\FABX.Service\FABX.Service.csproj" />
     <ProjectReference Include="..\..\src\FABX.FakeStealer\FABX.FakeStealer.csproj" />
+    <!-- SingleInstanceTests: a second approval helper has to be another process. -->
+    <ProjectReference Include="..\FABX.TestHelper\FABX.TestHelper.csproj" />
   </ItemGroup>
   <ItemGroup>
     <AssemblyMetadata Include="ExpectedVersion" Value="$(Version)" />

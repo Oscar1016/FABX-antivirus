@@ -25,6 +25,7 @@ namespace Fabx.TestHelper
                 case "connect" when args.Length == 4: return Connect(args[1], args[2], args[3]);
                 case "hold" when args.Length == 3: return Hold(args[1], args[2]);
                 case "pipe" when args.Length >= 3: return Pipe(args);
+                case "single-instance" when args.Length == 1: return SingleInstanceCheck();
                 default: return Usage();
             }
         }
@@ -156,9 +157,26 @@ namespace Fabx.TestHelper
             return 3;
         }
 
+        // single-instance: plays a second approval helper (needs elevation, like the helper). Prints "acquired" (exit 0) or "busy" (exit 4)
+        // and lets go when it ends; exit 2 on an exception.
+        private static int SingleInstanceCheck()
+        {
+            try
+            {
+                using var single = Fabx.Ui.SingleInstance.Acquire(Fabx.Ui.Texts.For(new CultureInfo("en")));
+                Console.WriteLine(single.Acquired ? "acquired" : "busy");
+                return single.Acquired ? 0 : 4;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("error: " + e.Message);
+                return 2;
+            }
+        }
+
         private static int Usage()
         {
-            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | pipe <serverExe> <op> [id] [--folder] [--expected <path>]");
+            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | pipe <serverExe> <op> [id] [--folder] [--expected <path>] | single-instance");
             return 1;
         }
     }

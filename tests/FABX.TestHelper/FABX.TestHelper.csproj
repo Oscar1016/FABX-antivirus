@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\FABX.Core\FABX.Core.csproj" />
+    <ProjectReference Include="..\..\src\FABX.Ui\FABX.Ui.csproj" />
   </ItemGroup>
 </Project>

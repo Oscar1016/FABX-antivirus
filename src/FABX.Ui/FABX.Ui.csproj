@@ -6,6 +6,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="FABX.Ui.Tests" />
     <InternalsVisibleTo Include="FABX.Approve" />
+    <!-- Tests only: the test helper plays a second approval helper (a private namespace opens once per process). -->
+    <InternalsVisibleTo Include="FABX.TestHelper" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\FABX.Core\FABX.Core.csproj" />

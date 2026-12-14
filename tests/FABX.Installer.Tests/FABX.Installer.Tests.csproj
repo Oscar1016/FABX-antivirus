@@ -9,6 +9,12 @@
          installer project, so no other reference to them here (the same project built twice at once would fight over its obj folder). -->
     <ProjectReference Include="..\..\installer\FABX.Installer.wixproj" ReferenceOutputAssembly="false" SetPlatform="Platform=x64" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="..\..\installer\FABX.Installer.Actions\FABX.Installer.Actions.csproj" SetPlatform="Platform=AnyCPU" />
+    <!-- The install round trip (Category=Installs, disposable machine only) plays the tray and the approval helper with this program, and reads FolderAccess from Core. -->
+    <ProjectReference Include="..\FABX.TestHelper\FABX.TestHelper.csproj" SetPlatform="Platform=AnyCPU" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.ServiceProcess" />
+    <Reference Include="System.Web.Extensions" />
   </ItemGroup>
   <ItemGroup>
     <AssemblyMetadata Include="ExpectedVersion" Value="$(Version)" />

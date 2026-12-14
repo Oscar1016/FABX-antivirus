@@ -1,0 +1,228 @@
+# FABX: build, test and package on GitHub's Windows machines.
+#
+# The runner is an elevated, throw-away Windows machine, so this is where the tests that need administrator run (never on a
+# developer's PC) and where FABX is really installed, upgraded and uninstalled (FABX_DISPOSABLE_MACHINE=1).
+# windows-2025 on purpose: the installer refuses Windows builds older than 22621 (windows-2022 is 20348).
+# Every action is pinned to a full commit; the version it is, is in the comment.
+name: build
+
+on:
+  push:
+    branches: [main, 'feat/**']
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CI: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  MSBUILDDISABLENODEREUSE: '1'
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET (the SDK global.json asks for)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # The runner context does not exist at the top of the workflow, so the short build folders are set here for every later step.
+      - name: Folders and version
+        id: version
+        run: |
+          $props = [xml](Get-Content -LiteralPath Directory.Build.props -Raw)
+          $version = @($props.Project.PropertyGroup.Version | Where-Object { $_ })[0]
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Version in Directory.Build.props is not major.minor.patch: '$version'" }
+          $parts = $version.Split('.')
+          $upgrade = '{0}.{1}.{2}' -f $parts[0], $parts[1], ([int]$parts[2] + 1)
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "FABX_VERSION=$version" >> $env:GITHUB_ENV
+          "FABX_UPGRADE_VERSION=$upgrade" >> $env:GITHUB_ENV
+          "FABX_OUT=$env:RUNNER_TEMP\fabx" >> $env:GITHUB_ENV
+          "FABX_OUT_UP=$env:RUNNER_TEMP\fabx-up" >> $env:GITHUB_ENV
+          "FABX_TEST_LOGS=$env:RUNNER_TEMP\fabx-test-logs" >> $env:GITHUB_ENV
+          "FABX_RESULTS=$env:RUNNER_TEMP\fabx-results" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\fabx-test-logs", "$env:RUNNER_TEMP\fabx-results" | Out-Null
+
+      - name: Build
+        id: build
+        run: dotnet build -c Release
+
+      # ---- tests that do not need administrator, one project after another ----
+      - name: Tests (no administrator) - Core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet test tests/FABX.Core.Tests --arch x64 -c Release --filter "Category!=RequiresAdmin" --logger "trx;LogFileName=core.trx" --results-directory "$env:FABX_RESULTS"
+
+      - name: Tests (no administrator) - Service
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet test tests/FABX.Service.Tests --arch x64 -c Release --filter "Category!=RequiresAdmin" --logger "trx;LogFileName=service.trx" --results-directory "$env:FABX_RESULTS"
+
+      - name: Tests (no administrator) - Ui
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet test tests/FABX.Ui.Tests --arch x64 -c Release --filter "Category!=RequiresAdmin" --logger "trx;LogFileName=ui.trx" --results-directory "$env:FABX_RESULTS"
+
+      # The install tests are skipped here (no FABX_DISPOSABLE_MACHINE): they run below.
+      - name: Tests (no administrator) - Installer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet test tests/FABX.Installer.Tests --arch x64 -c Release --filter "Category!=RequiresAdmin" --logger "trx;LogFileName=installer.trx" --results-directory "$env:FABX_RESULTS"
+
+      # ---- tests that need administrator: the runner is one, and is thrown away. One project after another, never in parallel:
+      # the engine of one project would see and freeze the programs of the other. ----
+      - name: Tests (administrator) - Core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet test tests/FABX.Core.Tests --arch x64 -c Release --disable-build-servers -p:UseSharedCompilation=false --filter "Category=RequiresAdmin" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "trx;LogFileName=core-admin.trx" --results-directory "$env:FABX_RESULTS"
+
+      - name: Tests (administrator) - Service
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet test tests/FABX.Service.Tests --arch x64 -c Release --disable-build-servers -p:UseSharedCompilation=false --filter "Category=RequiresAdmin" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "trx;LogFileName=service-admin.trx" --results-directory "$env:FABX_RESULTS"
+
+      - name: Tests (administrator) - Ui
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet test tests/FABX.Ui.Tests --arch x64 -c Release --disable-build-servers -p:UseSharedCompilation=false --filter "Category=RequiresAdmin" --blame-hang-timeout 5m --blame-hang-dump-type none --logger "trx;LogFileName=ui-admin.trx" --results-directory "$env:FABX_RESULTS"
+
+      # ---- install, upgrade and uninstall for real ----
+      # The upgrade .msi: the next patch version, built from the same sources into its own folder, so the outputs above stay as they are.
+      - name: Build the upgrade .msi
+        id: upgrade
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          FABX_OUT: ${{ runner.temp }}\fabx-up
+        run: |
+          dotnet build installer/FABX.Installer.wixproj -c Release "-p:Version=$env:FABX_UPGRADE_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = Join-Path $env:FABX_OUT_UP "dist\FABX-$env:FABX_UPGRADE_VERSION-x64-en.msi"
+          if (-not (Test-Path -LiteralPath $msi)) { throw "The upgrade .msi was not built: $msi" }
+          "FABX_UPGRADE_MSI=$msi" >> $env:GITHUB_ENV
+
+      - name: Tests (install, upgrade, uninstall)
+        if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
+        env:
+          FABX_DISPOSABLE_MACHINE: '1'
+        run: dotnet test tests/FABX.Installer.Tests --arch x64 -c Release --filter "Category=Installs" --blame-hang-timeout 20m --blame-hang-dump-type none --logger "trx;LogFileName=installs.trx" --results-directory "$env:FABX_RESULTS"
+
+      # Nothing may be left installed when the next step runs (or when a test stopped half way).
+      - name: Uninstall FABX if it is still installed
+        if: ${{ always() }}
+        run: |
+          $roots = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+          foreach ($root in $roots) {
+            if (-not (Test-Path $root)) { continue }
+            foreach ($key in Get-ChildItem $root) {
+              $name = (Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue).DisplayName
+              if ($name -eq 'FABX' -and $key.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$') {
+                Write-Host "Uninstalling $($key.PSChildName)"
+                $log = Join-Path $env:FABX_TEST_LOGS "final-uninstall-$($key.PSChildName).log"
+                $p = Start-Process -FilePath msiexec.exe -ArgumentList "/x $($key.PSChildName) FABX_PENDING=close /qn /norestart /l*v `"$log`"" -Wait -PassThru
+                Write-Host "msiexec exit code $($p.ExitCode)"
+              }
+            }
+          }
+
+      # ---- what is published ----
+      - name: Package (SHA256SUMS.txt, FakeStealer zip)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          $publish = Join-Path $env:RUNNER_TEMP 'publish'
+          New-Item -ItemType Directory -Force -Path $publish | Out-Null
+          foreach ($language in 'es', 'en') {
+            $msi = Join-Path $env:FABX_OUT "dist\FABX-$env:FABX_VERSION-x64-$language.msi"
+            if (-not (Test-Path -LiteralPath $msi)) { throw "Missing ${msi}" }
+            Copy-Item -LiteralPath $msi -Destination $publish
+          }
+          # The fake stealer cannot run as a lone .exe (it needs its libraries and config): the whole folder, without .pdb files.
+          # It shows the network layer only when run from a user folder (not from Program Files).
+          $source = Join-Path $env:FABX_OUT 'FABX.FakeStealer\bin\Release\net481'
+          if (-not (Test-Path -LiteralPath (Join-Path $source 'FABX.FakeStealer.exe'))) { throw "Missing the FakeStealer output in $source" }
+          $stage = Join-Path $env:RUNNER_TEMP 'fakestealer-stage'
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          robocopy $source $stage /E /XF *.pdb /NFL /NDL /NJH /NJS /NP | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $publish "FABX-FakeStealer-$env:FABX_VERSION.zip")
+          $lines = Get-ChildItem -LiteralPath $publish -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object Name |
+            ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+          [System.IO.File]::WriteAllText((Join-Path $publish 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content -LiteralPath (Join-Path $publish 'SHA256SUMS.txt')
+
+      - name: Upload the artifact
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabx-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}\publish\*
+          if-no-files-found: error
+
+      - name: Upload the logs and test results (something failed)
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabx-test-logs
+          path: |
+            ${{ runner.temp }}\fabx-test-logs
+            ${{ runner.temp }}\fabx-results
+          if-no-files-found: ignore
+
+  release:
+    # Only for a tag v*: a draft release (nothing is public until the user publishes it).
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The tag, the version and the release notes agree
+        run: |
+          $props = [xml](Get-Content -LiteralPath Directory.Build.props -Raw)
+          $version = @($props.Project.PropertyGroup.Version | Where-Object { $_ })[0]
+          $expected = "v$version"
+          if ($env:GITHUB_REF_NAME -ne $expected) { throw "The tag is '$env:GITHUB_REF_NAME' but Directory.Build.props says Version ${version}: the tag must be '$expected'." }
+          if ($version -ne '${{ needs.build.outputs.version }}') { throw "The build job built version ${{ needs.build.outputs.version }}, not ${version}." }
+          $notes = "docs/release-notes/$version.md"
+          if (-not (Test-Path -LiteralPath $notes)) { throw "The release notes are missing: $notes (write them before tagging)." }
+          "FABX_VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Download the artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fabx-${{ needs.build.outputs.version }}
+          path: release-files
+
+      # Provenance only for a public repository (a private one cannot publish the attestation).
+      - name: Attest the origin of the files
+        if: ${{ github.event.repository.private == false }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-files/*
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Get-ChildItem release-files | ForEach-Object { Write-Host $_.Name }
+          gh release create "$env:GITHUB_REF_NAME" (Get-ChildItem release-files -File | ForEach-Object { $_.FullName }) --draft --verify-tag --title "FABX $env:FABX_VERSION" --notes-file "docs/release-notes/$env:FABX_VERSION.md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -81,10 +81,11 @@ Descartados para el *cómo*: driver de núcleo (inviable sin firma EV + Microsof
     - El ayudante se niega (mensaje con el tema, código 2) si en su entorno hay `COR_ENABLE_PROFILING`, alguna `COR_PROFILER*` o alguna `COMPlus_*`. No cubre una DLL que ya se cargó.
     - (Plan 5) El servicio comprueba los módulos del ayudante cada vez que un cliente elevado pide algo que solo el nivel elevado puede hacer (liberar un grupo, permitir internet), sin caché: lee los módulos cargados (`EnumProcessModulesEx` con `LIST_MODULES_ALL`) y rechaza ("el ayudante tiene cargado código de fuera de Windows y de FABX") si alguno está en una carpeta donde un usuario estándar puede escribir (salvo la carpeta de confianza de FABX), si no se puede leer su ruta o enumerar los módulos, o si el pid ya no es el del cliente. Windows y Program Files son buenos, así que lectores de pantalla e IME instalados allí siguen funcionando. Al rechazar, las dos primeras rutas ofensoras van al historial.
     - **Qué frena y qué no.** Frena una carga ingenua: un perfilador o una DLL plantada que no se esconde (por ejemplo, una que habla con el canal desde su inicio) y el plantado de DLL fantasma. **No frena una carga dirigida:** una DLL puede borrarse de las listas del cargador (no aparecería en la enumeración) o vivir en una carpeta de Program Files con permisos laxos. Además, el perfilador ya corre dentro de un proceso elevado, así que ese malware ya tiene derechos de administrador, y FABX no protege contra malware con administrador (§2).
-    - **Pendiente, decisión del usuario (Plan 5), sin hacer todavía:** la solución real es impedir que el perfilador se cargue: un lanzador nativo que quite las variables `COR_*` y `COMPlus_*` antes de que arranque el CLR, o una ventana de confirmación que lance el servicio con un entorno limpio. El servicio no lee el bloque de entorno del cliente (no hay forma sencilla y segura de hacerlo).
+    - **Para la 0.1.0 se queda como está, documentado** (Claude lo propuso el 2026-12-14 y el usuario no lo objetó). La solución real queda para una versión posterior: un lanzador nativo que quite las variables `COR_*` y `COMPlus_*` antes de que arranque el CLR, o una ventana de confirmación que lance el servicio con un entorno limpio. El servicio no lee el bloque de entorno del cliente (no hay forma sencilla y segura de hacerlo).
+  - **Los programas de FABX no se congelan al arrancar** (Plan 5): `FABX.Approve.exe`, `FABX.Tray.exe` y `FABX.Service.exe` de su carpeta protegida (§5.4) no caen en la regla de "sin firma y elevado". Sin esto, el servicio instalado congelaría al ayudante en cada aprobación. Solo cuenta el arranque.
   - FABX es una protección para todo el PC, no por usuario. El historial y la lista de aprobaciones los ve la bandeja de cualquier usuario del PC (rutas de programas de otros), y cualquiera puede quitar una aprobación. Quitar una aprobación solo quita permisos. La exportación del historial cambia los nombres de usuario por `%USERNAME%`.
   - Una bandeja secuestrada (o cuatro procesos con su nombre) puede ocupar las instancias del canal y dejar sin servicio a las demás bandejas mientras dure. Falla seguro: el servicio sigue protegiendo y solo se pierde el aviso. Quien puede hacerlo ya puede cerrar la bandeja.
-- **Instalador MSI** (WiX Toolset). Al desinstalar llama al servicio para deshacer todo (§5.7).
+- **Instalador MSI** (WiX Toolset 5.0.2), un `.msi` por idioma (español e inglés). Al desinstalar llama al servicio para deshacer todo. Cómo quedó: §5.7.
 - **Programa de prueba "ladrón falso"** (inofensivo, en el repo y en las versiones): abre cebos y un archivo de prueba vigilado (creado por la propia prueba, nunca datos reales) e intenta conectar a `192.0.2.1`, una dirección reservada para documentación que no lleva a ningún sitio. Si el firewall lo bloquea, la conexión falla al instante con "acceso denegado", así se comprueba la capa 3 sin contactar con nadie. Es la única pieza que intenta una conexión.
 
 Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin runtime que instalar, ejecutables pequeños, pocos falsos positivos). Se compila con el SDK moderno de .NET; las funciones de C# que .NET Framework no soporta se evitan o se cubren con paquetes oficiales. Compilación determinista con SDK fijado. Dependencias mínimas y solo oficiales de Microsoft (p. ej. `Microsoft.Diagnostics.Tracing.TraceEvent` para ETW).
@@ -203,7 +204,20 @@ Cómo queda en la bandeja (hecho en el Plan 4): al acabar el aprendizaje, la ban
 
 ### 5.7 Instalar, mantenerse y desinstalar
 
-- MSI estándar; pide administrador. Comprueba Windows 11 22H2+ y Smart App Control.
+Cómo quedó (Plan 5).
+
+**Instalar**
+- **Por equipo, en `C:\Program Files\FABX`.** La carpeta no se puede cambiar: hereda los permisos de Program Files (solo administradores escriben), y la bandeja solo se fía de una carpeta así (§5.1). Pide administrador (UAC).
+- **Un `.msi` por idioma** (`FABX-<versión>-x64-es.msi` y `-en.msi`), porque un `.msi` no puede cambiar de idioma al ejecutarse. Es **el mismo producto**: los dos comparten `UpgradeCode` y, dentro de una versión, el mismo `ProductCode`. Instalar el `.msi` del otro idioma de la misma versión no instala una segunda copia (Windows Installer lo rechaza); una versión más nueva, en cualquiera de los dos idiomas, actualiza a la anterior; una más vieja se niega con un mensaje.
+- **Condiciones** (se miran antes de tocar nada; nunca bloquean desinstalar ni reparar):
+  - Windows 11 22H2 o posterior (compilación 22621);
+  - .NET Framework 4.8.1;
+  - Smart App Control: **activado = no se instala** (Windows bloquearía FABX, que no está firmado) y el mensaje lo explica; **en evaluación = aviso** con Aceptar o Cancelar, y sigue. El instalador nunca pide apagarlo.
+- **El servicio** `FABX`: `LocalSystem`, inicio automático, depende de `CryptSvc` y `mpssvc`. Si se cae, se reinicia a los 5 s, a los 30 s y después cada 60 s; el contador vuelve a cero tras un día.
+- **La bandeja** arranca al iniciar sesión con un acceso directo en la carpeta Inicio común (nunca claves `Run`), y hay otro en el menú Inicio. Al final de la instalación, la casilla **"Abrir FABX ahora"** (marcada) la abre.
+- **Actualizar** (instalar una versión más nueva encima): la versión vieja se quita dentro de la misma transacción que instala la nueva. Se conservan el estado, las aprobaciones, los cebos y el historial. Si la actualización falla o el usuario cancela, queda la versión vieja como estaba. La bandeja y el ayudante se cierran sin pedir reiniciar.
+
+**Mantenerse**
 - Al arrancar, el servicio activa **Redirection Guard** de Windows: como SYSTEM no sigue los junctions que haya creado un usuario normal en sus carpetas (los de Windows sí). Así nadie le hace leer, calcular el hash o retener con oplock un archivo al que el usuario no llega. (Hecho tras la revisión del Plan 3.)
 - **Autocomprobación** al arrancar y cada pocos minutos: si un cebo ha desaparecido o una sesión ETW se ha parado (actualización de Windows, limpieza, otro programa), se vuelve a poner y se anota. Hecha en el Plan 3, cada `selfCheckMinutes` (5 por defecto):
   - retira los cebos de las aplicaciones reales que aparecieron;
@@ -211,14 +225,34 @@ Cómo queda en la bandeja (hecho en el Plan 4): al acabar el aprendizaje, la ban
   - recoge archivos vigilados nuevos (un perfil nuevo de Chrome);
   - rearma los oplocks y reinicia el vigilante cuya sesión ETW se paró;
   - quita las reglas del firewall de programas que ya no existen.
-- **Desinstalar** (desde "Aplicaciones instaladas"): si hay procesos congelados pendientes, muestra la lista y pregunta. Quita solo los cebos que creó y siguen intactos (según su inventario con hashes); si en una carpeta de cebos hay archivos que no son suyos, los deja y lo dice. Quita sesiones ETW, reglas de firewall propias, servicio y bandeja. (Ya no hay directiva de auditoría que restaurar.)
+**Desinstalar** (desde "Aplicaciones instaladas" o con `msiexec /x`)
+- **La pregunta:** si hay programas congelados, el desinstalador los nombra y pregunta si cerrarlos. **Sí** los cierra (recomendado). **No** los deja seguir, ya sin la protección de FABX. Si hay archivos en la cuarentena, la misma ventana avisa de que se borrarán. Es un cuadro de mensaje del propio MSI, no un diálogo nuestro: "Aplicaciones instaladas" desinstala con la interfaz básica, donde los diálogos propios no salen. Sin ventana (instalación silenciosa), o con `FABX_PENDING=close` o `FABX_PENDING=resume` en la línea de órdenes, no pregunta: cierra (o reanuda, según el valor). Nunca queda nada congelado.
+- **Qué quita:**
+  - la bandeja y el ayudante de todas las sesiones;
+  - los cebos que FABX creó y siguen intactos (según el inventario con hashes);
+  - el grupo `FABX` del firewall, las sesiones ETW `FABX*` y el servicio;
+  - los accesos directos y los archivos de `Program Files\FABX`;
+  - `%ProgramData%\FABX` (estado, historial y cuarentena).
+- **Si algo no se pudo quitar**, lo dice y **conserva `%ProgramData%\FABX`** (su inventario es lo único que sabe qué cebos y qué pendientes quedan): al volver a instalar y desinstalar, la limpieza termina. El desinstalador nunca falla por esto.
+- **Lo que queda por diseño:**
+  - un valor en `HKCU\Software\FABX` del usuario que instaló, si desinstala otro administrador (un número, inofensivo; los accesos directos sí se quitan);
+  - si la desinstalación falla más tarde y Windows la deshace, el servicio vuelve pero los cebos y el estado ya no están: FABX los crea otra vez y vuelve a aprender.
+- Una actualización nunca ejecuta la limpieza.
+- Si Smart App Control se activa después de instalar y bloquea el código del propio desinstalador, hay pasos a mano en el README.
 
 ## 6. Pruebas
 
 - **Pruebas tempranas de viabilidad: hechas** (Plan 1). Resultados y conclusiones en `docs/viabilidad.md`; este diseño ya está actualizado con ellas. Pendiente: mirar una vez el selector de perfiles de Chrome/Edge con el perfil falso, durante el periodo de aprendizaje.
 - Pruebas unitarias de la lógica de decisión (rutas, firmas, dueños, permitidos, qué se congela y qué no).
 - **El FABX de las pruebas no toca los programas del usuario** (añadido tras la ronda elevada del Plan 3, en la que un test colgado dejó un FABX en consola toda la noche y congeló un programa del usuario): el modo consola admite uno solo a la vez y nunca con el servicio en marcha; las pruebas le pasan su propio grupo del firewall y `--only-descendants-of`, para que solo actúe sobre los programas que lanzan; y cada test colgado se corta a los 5 minutos.
-- CI en GitHub Actions: los runners son Windows Server, no Windows 11. Cubren compilación, pruebas unitarias, instalar/desinstalar y el ladrón falso. El comportamiento en Windows 11 se valida a mano en el PC del usuario (y en una máquina virtual con Windows 11 si hay).
+- **CI en GitHub Actions** (`windows-2025`; los runners son Windows Server, no Windows 11, pero con compilación 22621 o posterior). Es una máquina de administrador y desechable, así que ahí se ejecutan:
+  - la compilación y las pruebas sin administrador de Core, Service, Ui e Installer;
+  - las pruebas de administrador (`RequiresAdmin`) de Core, Service y Ui, una detrás de otra;
+  - el ciclo real de instalar, actualizar (a la versión siguiente) y desinstalar el `.msi`, solo con `FABX_DISPOSABLE_MACHINE=1`, que solo existe allí: nunca en el PC del usuario;
+  - una medición en reposo tras instalar. Primeras cifras medidas: servicio 0,44 s de CPU en un minuto en reposo (0,73 % de un núcleo) y memoria 35 MB del servicio + 25 MB de la bandeja = 60 MB (objetivo: < 1 % y < 100 MB);
+  - el empaquetado: los dos `.msi`, el zip del ladrón falso y `SHA256SUMS.txt`.
+
+  El comportamiento en Windows 11 de verdad se valida a mano en el PC del usuario (y en una máquina virtual con Windows 11 si hay).
 - Prueba en el PC del usuario con Chrome, Discord y Roblox durante el periodo de aprendizaje.
 - Antes de cada versión: comprobar VirusTotal (subir el binario lo hace público: se pide permiso al usuario).
 - **Nunca** se usa malware real.
@@ -262,3 +296,8 @@ Cómo queda en la bandeja (hecho en el Plan 4): al acabar el aprendizaje, la ban
 - Español e inglés. Licencia MIT.
 - (Plan 3) Firmantes de los dueños nuevos solo si se confirman en el propio PC, en la documentación del fabricante o en informes públicos de firma. Si no se confirman, no entran: Discord PTB/Canary y Atomic Wallet quedan fuera de la capa 2 por ahora.
 - (Plan 3) El ladrón falso (`FABX.FakeStealer.exe`) se distribuye para comprobar la instalación. Solo intenta conectar con `192.0.2.1` (no lleva a ningún sitio), lee su propio archivo de prueba y abre un cebo sin leerlo.
+- (Plan 5) WiX Toolset **5.0.2** y no 6 ni 7: su licencia añade una cuota de mantenimiento; la 5 es MS-RL y gratuita.
+- (Plan 5) **Dos `.msi`, uno por idioma**, del mismo producto.
+- (Plan 5) La pregunta al desinstalar es un **cuadro de mensaje del MSI**, porque "Aplicaciones instaladas" desinstala con la interfaz básica y ahí no salen los diálogos propios.
+- (Plan 5) El ladrón falso se publica como **zip**, no como un `.exe` suelto: necesita sus bibliotecas, y solo enseña la capa de red si se ejecuta desde una carpeta del usuario (desde `Program Files` no entra en cuarentena).
+- (Plan 5) El riesgo de `COR_PROFILER` se queda documentado para la 0.1.0 (§5.1).

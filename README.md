@@ -24,7 +24,11 @@
   - textos en español e inglés, tema claro y oscuro;
 - un ladrón falso inofensivo para probarlo.
 
-Falta: el instalador y la primera versión (Plan 5).
+- el instalador y la integración continua (Plan 5):
+  - un `.msi` por idioma (español e inglés): servicio con reinicio automático, bandeja al iniciar sesión y desinstalación que deja Windows como estaba;
+  - GitHub compila, prueba (también lo que necesita administrador) y prueba instalar, actualizar y desinstalar de verdad en una máquina desechable;
+
+Falta: publicar la primera versión (0.1.0).
 
 **EN** — Done:
 - feasibility tests: ETW + oplocks freeze the stealer before it reads a byte of the decoy (30/30);
@@ -42,6 +46,103 @@ Falta: el instalador y la primera versión (Plan 5).
   - texts in Spanish and English, light and dark theme;
 - a harmless fake stealer to test it.
 
-Still to do: the installer and the first release (Plan 5).
+- the installer and continuous integration (Plan 5):
+  - one `.msi` per language (Spanish and English): a service that restarts itself, the tray at sign-in, and an uninstall that leaves Windows as it was;
+  - GitHub builds, tests (admin-only tests too) and really installs, upgrades and uninstalls FABX on a throw-away machine;
+
+Still to do: publish the first release (0.1.0).
+
+## Instalar
+
+**ES**
+- **Necesitas:** Windows 11 22H2 o posterior y .NET Framework 4.8.1 (viene con Windows 11 22H2). Si Smart App Control está **activado**, Windows bloquearía FABX (no está firmado): el instalador lo dice y no instala. FABX no te pide que lo apagues.
+- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.1.0-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
+- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.1.0-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
+- **Doble clic** en el `.msi`. Windows dirá "Windows protegió su PC" porque FABX no está firmado. Solo si el hash coincide: **Más información** y **Ejecutar de todas formas**.
+- **Acepta el aviso de Windows (UAC).** Se instala en `C:\Program Files\FABX` (la carpeta no se puede cambiar).
+- **Después:**
+  - el servicio FABX ya está en marcha y arranca con Windows;
+  - el icono de la bandeja aparece al iniciar sesión (la casilla "Abrir FABX ahora" lo abre al terminar);
+  - **durante 3 días FABX aprende:** los cebos y los archivos reales solo avisan, no congelan. Al acabar, la bandeja te propone activar el congelado;
+  - la capa de internet funciona desde el primer minuto: un programa nuevo sin firmar que corre desde una carpeta tuya queda sin internet y te pregunta.
+- Windows Defender sigue activo. FABX no lo toca.
+
+## Probar con el ladrón falso
+
+**ES**
+- Descarga `FABX-FakeStealer-0.1.0.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas). No lo ejecutes desde `Program Files`: allí no se ve la capa de internet.
+- Ejecuta `FABX.FakeStealer.exe`. Hace lo que haría un ladrón, pero sin hacer daño, y te cuenta en español qué pasó en cada capa:
+  - intenta conectar con `192.0.2.1`, una dirección de documentación que no lleva a ningún sitio;
+  - lee su propio archivo de prueba (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);
+  - abre, sin leerlo, un cebo.
+- Nunca lee un cebo ni un archivo real, y nunca envía nada.
+
+## Desinstalar
+
+**ES**
+- **Configuración → Aplicaciones → Aplicaciones instaladas → FABX → Desinstalar.**
+- Si FABX tiene programas congelados, pregunta si cerrarlos (**Sí**, recomendado) o dejarlos seguir sin la protección de FABX (**No**). También avisa de que se borrarán los archivos de la cuarentena.
+- Quita: la bandeja, los cebos que creó y siguen intactos, las reglas de firewall del grupo `FABX`, las sesiones de FABX, el servicio, los accesos directos y `C:\ProgramData\FABX`. Los archivos tuyos no se tocan.
+- Si no pudo quitar algo, lo dice y conserva `C:\ProgramData\FABX`: vuelve a instalar y a desinstalar y termina la limpieza.
+- **Si activaste Smart App Control después de instalar** y bloquea el código del desinstalador, puede quedar algo. Quítalo a mano, en PowerShell como administrador, por este orden:
+  1. si el servicio sigue ahí: `sc.exe stop FABX` y después `sc.exe delete FABX`;
+  2. `Remove-NetFirewallRule -Group FABX` (las reglas de internet de FABX);
+  3. los cebos son archivos falsos e inofensivos: sus rutas están en la lista `inventory` de `C:\ProgramData\FABX\state.json`. Bórralos antes de borrar la carpeta;
+  4. borra la carpeta `C:\ProgramData\FABX`.
+- Windows Defender sigue activo en todo momento: FABX nunca lo toca.
+
+## Cuánto consume
+
+**ES** — Medido en una máquina de pruebas, con FABX instalado y en reposo durante un minuto:
+- servicio: 0,44 s de CPU en ese minuto (0,73 % de un núcleo);
+- memoria: 35 MB el servicio + 25 MB la bandeja = 60 MB.
+No hay escaneos en segundo plano.
+
+---
+
+**EN**
+
+## Install
+
+- **You need:** Windows 11 22H2 or later and .NET Framework 4.8.1 (it comes with Windows 11 22H2). If Smart App Control is **on**, Windows would block FABX (it is not signed): the installer says so and does not install. FABX never asks you to turn it off.
+- **Download** from the Releases page the `.msi` for your language (`FABX-0.1.0-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
+- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.1.0-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
+- **Double-click** the `.msi`. Windows will say "Windows protected your PC" because FABX is not signed. Only if the hash matches: **More info**, then **Run anyway**. (On a Spanish Windows the text is "Windows protegió su PC", "Más información", "Ejecutar de todas formas".)
+- **Accept the Windows prompt (UAC).** It installs into `C:\Program Files\FABX` (the folder cannot be changed).
+- **Afterwards:**
+  - the FABX service is running and starts with Windows;
+  - the tray icon appears at sign-in (the "Open FABX now" box opens it when the installer ends);
+  - **for 3 days FABX learns:** decoys and real files only warn, they do not freeze. When it ends, the tray offers to turn freezing on;
+  - the internet layer works from the first minute: a new unsigned program running from one of your folders is left without internet, and FABX asks you.
+- Windows Defender stays on. FABX does not touch it.
+
+## Try it with the fake stealer
+
+- Download `FABX-FakeStealer-0.1.0.zip` and unzip it into a folder of yours (for example Downloads). Do not run it from `Program Files`: the internet layer is not shown there.
+- Run `FABX.FakeStealer.exe`. It does what a stealer would, harmlessly, and tells you (in Spanish) what happened in each layer:
+  - it tries to connect to `192.0.2.1`, an address reserved for documentation that goes nowhere;
+  - it reads its own test file (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);
+  - it opens a decoy without reading it.
+- It never reads a decoy or a real file, and never sends anything.
+
+## Uninstall
+
+- **Settings → Apps → Installed apps → FABX → Uninstall.**
+- If FABX has frozen programs, it asks whether to close them (**Yes**, recommended) or let them go on without FABX's protection (**No**). It also says the quarantined files will be deleted.
+- It removes: the tray, the decoys it created that are still intact, the Windows Firewall rules of the `FABX` group, the FABX sessions, the service, the shortcuts and `C:\ProgramData\FABX`. Your own files are never touched.
+- If it could not remove something, it says so and keeps `C:\ProgramData\FABX`: install and uninstall again and the cleanup finishes.
+- **If you turned Smart App Control on after installing** and it blocks the uninstaller's code, something may be left. Remove it by hand, in PowerShell as administrator, in this order:
+  1. if the service is still there: `sc.exe stop FABX`, then `sc.exe delete FABX`;
+  2. `Remove-NetFirewallRule -Group FABX` (FABX's internet rules);
+  3. the decoys are harmless fake files: their paths are in the `inventory` list of `C:\ProgramData\FABX\state.json`. Delete them before deleting the folder;
+  4. delete the folder `C:\ProgramData\FABX`.
+- Windows Defender stays on the whole time: FABX never touches it.
+
+## Resource use
+
+Measured on a test machine, with FABX installed and idle for one minute:
+- service: 0.44 s of CPU in that minute (0.73 % of one core);
+- memory: 35 MB the service + 25 MB the tray = 60 MB.
+There are no background scans.
 
 Licencia / License: MIT.

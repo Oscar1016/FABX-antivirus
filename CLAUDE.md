@@ -66,6 +66,12 @@ Para quitar los cebos: `FABX.Service.exe --retire-decoys [--state <carpeta>]`, c
 
 Nunca lee un cebo ni un archivo real, y nunca envía nada. Aun así, **no lo apuntes con `--config` a una configuración cuyas rutas de cebo sean archivos reales tuyos**: solo debe abrir cebos y su archivo de prueba.
 
+## CI
+
+- `.github/workflows/build.yml` (GitHub Actions, `windows-2025`): compila, pasa las pruebas sin administrador, las de administrador (`RequiresAdmin`, de una en una) y el ciclo real de instalar, actualizar y desinstalar el `.msi` (`FABX_DISPOSABLE_MACHINE=1`), y empaqueta los dos `.msi`, el zip del ladrón falso y `SHA256SUMS.txt`. Con una etiqueta `v*` crea una Release en borrador.
+- La instalación real (`Category=Installs`) **se ejecuta solo allí, nunca en el PC del usuario** (el runner es una máquina desechable). Las pruebas de administrador también corren allí; en el PC del usuario solo con su permiso, como arriba.
+- Ver un run: `gh run list --branch <rama>`; si falla, `gh run view <id> --log-failed`. Si falla una prueba, la carpeta de logs se sube como artefacto `fabx-test-logs`.
+
 ## Reglas
 
 - Target `net481`, x64, Windows 11 22H2+. C# moderno con polyfills en `src/FABX.Core/Polyfills.cs`.

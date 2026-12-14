@@ -27,13 +27,16 @@ namespace Fabx.Service
         /// one at a time, never with the service running) until Enter or Ctrl+C; tests give their own firewall group so
         /// they never touch FABX's rules, and their own process so FABX acts only on the programs the test starts.
         /// <c>--retire-decoys [--state &lt;folder&gt;]</c>: remove every decoy FABX created (as administrator, with the
-        /// service stopped).
+        /// service stopped). <c>--pending [--state &lt;folder&gt;]</c>: the frozen programs that wait, as JSON.
+        /// <c>--uninstall-cleanup (--resume|--close) [--state &lt;folder&gt;]</c>: leave Windows as it was (see <see cref="Uninstall"/>).
         /// </summary>
         private static int Main(string[] args)
         {
             // Run as SYSTEM or as an administrator: never follow a folder link a standard user made.
             var guarded = RedirectionGuard.Enable();
             if (args.Contains("--retire-decoys", StringComparer.OrdinalIgnoreCase)) return RetireDecoys(args);
+            if (args.Contains("--pending", StringComparer.OrdinalIgnoreCase)) return Uninstall.PendingCommand(args);
+            if (args.Contains("--uninstall-cleanup", StringComparer.OrdinalIgnoreCase)) return Uninstall.CleanupCommand(args);
             if (!args.Contains("--console", StringComparer.OrdinalIgnoreCase))
             {
                 ServiceBase.Run(new FabxService());
@@ -162,7 +165,7 @@ namespace Fabx.Service
         }
 
         /// <summary>Not installed counts as stopped.</summary>
-        private static bool ServiceIsRunning()
+        internal static bool ServiceIsRunning()
         {
             try
             {
@@ -172,7 +175,7 @@ namespace Fabx.Service
             catch (InvalidOperationException) { return false; }
         }
 
-        private static string? ArgValue(string[] args, string name)
+        internal static string? ArgValue(string[] args, string name)
         {
             var i = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
             return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;

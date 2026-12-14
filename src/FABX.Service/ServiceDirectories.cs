@@ -42,7 +42,7 @@ namespace Fabx.Service
                     MoveAside(full);
                 else
                 {
-                    var foreign = Directory.EnumerateFileSystemEntries(full).Select(Path.GetFileName).FirstOrDefault(n => !FabxFile.IsMatch(n));
+                    var foreign = ForeignEntry(full);
                     if (foreign is not null)
                         throw new InvalidOperationException($"La carpeta de estado {full} contiene archivos que no son de FABX ({foreign}); no se cambian sus permisos.");
                     if (!IsTrusted(full)) MoveAside(full);
@@ -96,7 +96,12 @@ namespace Fabx.Service
             return path;
         }
 
-        private static bool IsTrusted(string folder)
+        /// <summary>The name of the first thing in the folder that FABX does not keep there, or null when it holds only FABX's files.</summary>
+        internal static string? ForeignEntry(string folder) =>
+            Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).FirstOrDefault(n => !FabxFile.IsMatch(n));
+
+        /// <summary>Whether the folder, its files and its quarantine belong to SYSTEM or Administrators (a user could have planted a crafted one).</summary>
+        internal static bool IsTrusted(string folder)
         {
             try
             {

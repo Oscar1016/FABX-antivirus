@@ -110,7 +110,7 @@ namespace Fabx.Installer.Tests
             Assert.True(seq["InstallServices"] < seq["FabxServiceRecovery"]);
             Assert.True(seq["FabxServiceRecovery"] < seq["StartServices"]);
             var condition = db.Query("SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`='FabxServiceRecovery'").Single()[0];
-            Assert.Contains("REMOVE", condition);
+            Assert.Equal("NOT REMOVE~=\"ALL\"", condition);
         }
 
         // ---- shortcuts and the Run keys ----
@@ -126,7 +126,7 @@ namespace Fabx.Installer.Tests
             Assert.All(shortcuts, r =>
             {
                 Assert.Equal("FABX", r[1]);
-                Assert.Equal("[INSTALLFOLDER]FABX.Tray.exe", r[3]);
+                Assert.Equal("[InstallFolder]FABX.Tray.exe", r[3]);
                 Assert.Equal("fabx.ico", r[4]);
             });
             // the target exists: FABX.Tray.exe, in the install folder
@@ -189,9 +189,13 @@ namespace Fabx.Installer.Tests
             Assert.Equal(3, rows.Count);
             Assert.All(all, r => Assert.False(string.IsNullOrWhiteSpace(r[1])));
             Assert.All(rows, r => Assert.StartsWith("Installed OR", r[0]));
-            Assert.Single(rows, r => r[0]!.Contains("22621"));
-            Assert.Single(rows, r => r[0]!.Contains("533320"));
-            Assert.Single(rows, r => r[0]!.Contains("SAC_STATE") && r[0]!.Contains("\"#1\""));
+            // The exact conditions: a "<" for ">=", a quoted number or a missing "Installed OR" would each change what is blocked.
+            Assert.Equal(new[]
+            {
+                "Installed OR (FABX_NET_RELEASE AND FABX_NET_RELEASE >= \"#533320\")",
+                "Installed OR (FABX_WINDOWS_BUILD AND FABX_WINDOWS_BUILD >= 22621)",
+                "Installed OR SAC_STATE <> \"#1\"",
+            }, rows.Select(r => r[0]!).OrderBy(c => c, StringComparer.Ordinal).ToArray());
         }
 
         [Fact]
@@ -213,8 +217,7 @@ namespace Fabx.Installer.Tests
             var seq = Sequence(db);
             Assert.True(seq["FabxSmartAppControlWarning"] < seq["InstallInitialize"]);
             var row = db.Query("SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`='FabxSmartAppControlWarning'").Single();
-            Assert.Contains("NOT Installed", row[0]);
-            Assert.Contains("\"#2\"", row[0]);
+            Assert.Equal("NOT Installed AND SAC_STATE = \"#2\"", row[0]);
             var type = int.Parse(db.Query("SELECT `Type` FROM `CustomAction` WHERE `Action`='FabxSmartAppControlWarning'").Single()[0]!);
             Assert.Equal(0, type & 0x400);   // immediate
         }
@@ -239,8 +242,7 @@ namespace Fabx.Installer.Tests
             foreach (var name in new[] { "FabxPrepareUninstall", "FabxUninstallCleanup" })
             {
                 var condition = db.Query($"SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`='{name}'").Single()[0];
-                Assert.Contains("REMOVE", condition);
-                Assert.Contains("NOT UPGRADINGPRODUCTCODE", condition);   // an upgrade keeps the state
+                Assert.Equal("REMOVE~=\"ALL\" AND NOT UPGRADINGPRODUCTCODE", condition);   // only an uninstall; an upgrade keeps the state
             }
             var prepare = db.Query("SELECT `Type` FROM `CustomAction` WHERE `Action`='FabxPrepareUninstall'").Single()[0];
             Assert.Equal(0, int.Parse(prepare!) & 0x400);   // immediate: it sets the data of the deferred one
@@ -276,6 +278,8 @@ namespace Fabx.Installer.Tests
             Assert.NotEqual(0, attributes & 0x8);   // end session message (what the tray answers)
             // Ending the process as the last resort: WiX only allows it when RebootPrompt is "no", so it also proves no restart is asked.
             Assert.NotNull(row[2]);
+            // not on a repair: only an uninstall or an upgrade
+            Assert.Equal("REMOVE~=\"ALL\" OR WIX_UPGRADE_DETECTED", db.Query("SELECT `Condition` FROM `Wix4CloseApplication`").Single()[0]);
         }
 
         [Theory, MemberData(nameof(Languages))]
@@ -289,7 +293,7 @@ namespace Fabx.Installer.Tests
             var publish = db.Query("SELECT `Dialog_`, `Control_`, `Event`, `Argument`, `Condition` FROM `ControlEvent` WHERE `Argument`='OpenFabxNow'");
             var row = Assert.Single(publish);
             Assert.Equal("ExitDialog", row[0]);
-            Assert.Contains("NOT Installed", row[4]);
+            Assert.Equal("WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed", row[4]);   // a new install or an upgrade, never a repair or uninstall
             var type = int.Parse(db.Query("SELECT `Type` FROM `CustomAction` WHERE `Action`='OpenFabxNow'").Single()[0]!);
             Assert.Equal(0, type & 0x800);   // with impersonation: the tray runs without privileges
         }
@@ -344,11 +348,91 @@ namespace Fabx.Installer.Tests
         {
             using var db = Open(language);
             var rows = db.Query("SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`");
-            var install = Assert.Single(rows, r => r[0] == "INSTALLFOLDER");
+            var install = Assert.Single(rows, r => r[0] == "InstallFolder");   // private (lower case): msiexec cannot move it out of Program Files
             Assert.Equal("ProgramFiles64Folder", install[1]);
+            Assert.Matches("[a-z]", install[0]);   // public properties are all upper case
             Assert.Equal("FABX", install[2]);
             // every component is 64-bit
             Assert.All(db.Query("SELECT `Attributes` FROM `Component`"), r => Assert.NotEqual(0, int.Parse(r[0]!) & 0x100));
+        }
+
+
+        // ---- upgrade: the old version goes inside the transaction, after the warning ----
+
+        [Theory, MemberData(nameof(Languages))]
+        public void MajorUpgrade_RemovesTheOldVersionInsideTheTransaction_AfterTheSmartAppControlWarning(string language)
+        {
+            using var db = Open(language);
+            var seq = Sequence(db);
+            Assert.True(seq["FabxSmartAppControlWarning"] < seq["InstallValidate"], "the warning comes first");
+            Assert.True(seq["FabxSmartAppControlWarning"] < seq["RemoveExistingProducts"], "Cancel must leave the old version alone");
+            Assert.True(seq["RemoveExistingProducts"] > seq["InstallInitialize"], "after InstallInitialize: rolled back if the new install fails");
+            Assert.True(seq["RemoveExistingProducts"] < seq["InstallFinalize"]);
+        }
+
+        [Theory, MemberData(nameof(Languages))]
+        public void Upgrade_EndsTheTrayAndHelpers_AfterTheWarning_BeforeFilesInUseAreChecked(string language)
+        {
+            using var db = Open(language);
+            var action = Assert.Single(db.Query("SELECT `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action`='FabxEndFabxProcesses'"));
+            var type = int.Parse(action[0]!);
+            Assert.Equal(1, type & 0x3F);
+            Assert.Equal(0, type & 0x400);       // immediate: ICE63 allows nothing between InstallInitialize and RemoveExistingProducts
+            Assert.Equal(0x40, type & 0x40);     // never fails the upgrade
+            Assert.Equal("FabxEndFabxProcesses", action[2]);
+            Assert.Equal("WIX_UPGRADE_DETECTED AND NOT REMOVE~=\"ALL\"", db.Query("SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`='FabxEndFabxProcesses'").Single()[0]);
+            var seq = Sequence(db);
+            Assert.True(seq["FabxEndFabxProcesses"] > seq["FabxSmartAppControlWarning"], "cancelling the warning must end nothing");
+            Assert.True(seq["FabxEndFabxProcesses"] < seq["InstallValidate"], "before the files in use are looked for");
+            Assert.True(seq["FabxEndFabxProcesses"] < seq["RemoveExistingProducts"]);
+        }
+
+        [Theory, MemberData(nameof(Languages))]
+        public void WhenThisVersionIsRemoved_ItsHelpersAreEndedAsSystem_BetweenStopServicesAndRemoveFiles(string language)
+        {
+            // This runs on a plain uninstall AND when a later version removes this one (UPGRADINGPRODUCTCODE is set then): the real
+            // protection against a tray or helper of another user (or an elevated FABX.Approve.exe) holding files and forcing a restart.
+            using var db = Open(language);
+            var action = Assert.Single(db.Query("SELECT `Type`, `Source`, `Target` FROM `CustomAction` WHERE `Action`='FabxEndHelpersOnRemove'"));
+            var type = int.Parse(action[0]!);
+            Assert.Equal(1, type & 0x3F);
+            Assert.Equal(0x400, type & 0x400);   // deferred
+            Assert.Equal(0x800, type & 0x800);   // no impersonation: SYSTEM
+            Assert.Equal(0x40, type & 0x40);     // never fails the removal
+            Assert.Equal("FabxEndHelpersOnRemove", action[2]);
+            Assert.Equal("REMOVE~=\"ALL\"", db.Query("SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`='FabxEndHelpersOnRemove'").Single()[0]);
+            var seq = Sequence(db);
+            Assert.True(seq["FabxEndHelpersOnRemove"] > seq["StopServices"]);
+            Assert.True(seq["FabxEndHelpersOnRemove"] < seq["RemoveFiles"]);
+            // its data: the install folder, set by a property of the same name just before
+            var data = db.Query("SELECT `Action`, `Type`, `Target` FROM `CustomAction` WHERE `Source`='FabxEndHelpersOnRemove' AND `Action`<>'FabxEndHelpersOnRemove'").Single();
+            Assert.Equal("InstallFolder=[InstallFolder]", data[2]);
+            Assert.True(seq[data[0]!] < seq["FabxEndHelpersOnRemove"]);
+            Assert.Equal("REMOVE~=\"ALL\"", db.Query($"SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`='{data[0]}'").Single()[0]);
+        }
+
+        // ---- one product per version, in both languages ----
+
+        [Fact]
+        public void BothLanguages_ShareTheProductCode_AndHaveDifferentPackageCodes()
+        {
+            using var es = Open("es");
+            using var en = Open("en");
+            var codeEs = es.Properties()["ProductCode"];
+            var codeEn = en.Properties()["ProductCode"];
+            Assert.Equal(codeEs, codeEn);   // the same product: one cannot sit beside the other
+            Assert.Equal(Uuid5.ProductCode("A6813801-824B-43E0-AA84-120AF79FD50F", "FABX " + Built.Version), codeEs, ignoreCase: true);
+            Assert.NotEqual(es.SummaryText(MsiDatabase.PidRevisionNumber), en.SummaryText(MsiDatabase.PidRevisionNumber));
+        }
+
+        [Fact]
+        public void ProductCode_ChangesWithTheVersion_ButNotWithTheBuild()
+        {
+            var a = Uuid5.ProductCode("A6813801-824B-43E0-AA84-120AF79FD50F", "FABX 0.1.0");
+            Assert.Equal(a, Uuid5.ProductCode("A6813801-824B-43E0-AA84-120AF79FD50F", "FABX 0.1.0"));
+            Assert.NotEqual(a, Uuid5.ProductCode("A6813801-824B-43E0-AA84-120AF79FD50F", "FABX 0.1.1"));
+            // a known value of RFC 4122 name-based (SHA-1) UUIDs: the DNS namespace and "python.org"
+            Assert.Equal("{886313E1-3B8A-5372-9B90-0C9AEE199E5D}", Uuid5.ProductCode("6BA7B810-9DAD-11D1-80B4-00C04FD430C8", "python.org"));
         }
 
         // ---- helpers ----
@@ -374,7 +458,7 @@ namespace Fabx.Installer.Tests
             {
                 var parts = new List<string> { DirectoryName(row[2]!) };
                 var directory = components[row[1]!];
-                while (directory != "INSTALLFOLDER")
+                while (directory != "InstallFolder")
                 {
                     var d = directories[directory];
                     parts.Insert(0, d.Name);

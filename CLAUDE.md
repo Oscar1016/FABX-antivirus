@@ -19,7 +19,7 @@ dotnet test tests/FABX.Ui.Tests --arch x64 --filter "Category!=RequiresAdmin"
 dotnet test tests/FABX.Installer.Tests --arch x64
 ```
 
-`dotnet build -c Release` genera dos `.msi` en `$FABX_OUT\dist\`: `FABX-<versión>-x64-es.msi` y `FABX-<versión>-x64-en.msi` (uno por idioma; mismo `UpgradeCode`, así que cada uno actualiza al otro). **Nunca ejecutes `msiexec` en el PC del usuario** (ni instalar, ni desinstalar, ni reparar): `tests/FABX.Installer.Tests` solo lee los `.msi` en modo lectura. Instalar y desinstalar de verdad se prueba únicamente en el CI (máquina desechable).
+`dotnet build -c Release` genera dos `.msi` en `$FABX_OUT\dist\`: `FABX-<versión>-x64-es.msi` y `FABX-<versión>-x64-en.msi` (uno por idioma; mismo `UpgradeCode` y, para una misma versión, mismo `ProductCode`: la misma versión en el otro idioma no se instala, Windows dice que ya está instalada; una versión más nueva, en cualquiera de los dos idiomas, actualiza a la anterior). **Nunca ejecutes `msiexec` en el PC del usuario** (ni instalar, ni desinstalar, ni reparar): `tests/FABX.Installer.Tests` solo lee los `.msi` en modo lectura. Instalar y desinstalar de verdad se prueba únicamente en el CI (máquina desechable).
 
 No uses `--no-build` con `dotnet test`: `dotnet build` no actualiza la salida x64 de los tests, y se probaría código viejo.
 

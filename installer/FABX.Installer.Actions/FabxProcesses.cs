@@ -5,14 +5,23 @@ using System.Text;
 
 namespace Fabx.Installer.Actions
 {
-    /// <summary>The tray and the approval helper that run from the install folder (any session): they are ended so no file is in use.</summary>
+    /// <summary>
+    /// The programs of FABX that run from the install folder (any session): the tray, the approval helper and the fake stealer
+    /// are ended so no file is in use and the uninstall or upgrade needs no restart.
+    /// </summary>
     internal static class FabxProcesses
     {
-        private static readonly string[] Names = { "FABX.Tray", "FABX.Approve" };
+        internal static readonly string[] Names = { "FABX.Tray", "FABX.Approve", "FABX.FakeStealer" };
+
+        private const uint ProcessTerminate = 0x0001;
         private const uint ProcessQueryLimitedInformation = 0x1000;
+        private const uint Synchronize = 0x00100000;
+        private const uint WaitTimeoutMs = 5000;
 
         [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder path, ref int size);
 
@@ -29,7 +38,7 @@ namespace Fabx.Installer.Actions
             catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is System.IO.PathTooLongException) { return false; }
         }
 
-        /// <summary>Ends every FABX.Tray.exe and FABX.Approve.exe whose image is inside <paramref name="folder"/>; returns how many.</summary>
+        /// <summary>Ends every program of <see cref="Names"/> whose image is inside <paramref name="folder"/>; returns how many.</summary>
         public static int EndAllIn(string folder, Action<string> log)
         {
             var ended = 0;
@@ -37,36 +46,35 @@ namespace Fabx.Installer.Actions
             {
                 foreach (var process in Process.GetProcessesByName(name))
                 {
-                    using (process)
-                    {
-                        try
-                        {
-                            var image = ImagePath(process.Id);
-                            if (!IsInside(image, folder)) continue;
-                            process.Kill();
-                            process.WaitForExit(5000);
-                            ended++;
-                            log($"Ended {name}.exe (PID {process.Id})");
-                        }
-                        catch (Exception e) when (e is InvalidOperationException || e is System.ComponentModel.Win32Exception || e is NotSupportedException)
-                        {
-                            log($"Could not end {name}.exe (PID {process.Id}): {e.Message}");
-                        }
-                    }
+                    var pid = process.Id;
+                    process.Dispose();
+                    if (EndIfInside(pid, name, folder, log)) ended++;
                 }
             }
             return ended;
         }
 
-        private static string? ImagePath(int pid)
+        /// <summary>
+        /// One handle for everything: the image path is read from it and the very same handle terminates, so a process id that was
+        /// reused by another program meanwhile is never ended (the handle keeps pointing at the process it was opened on).
+        /// </summary>
+        private static bool EndIfInside(int pid, string name, string folder, Action<string> log)
         {
-            var handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-            if (handle == IntPtr.Zero) return null;
+            var handle = OpenProcess(ProcessQueryLimitedInformation | ProcessTerminate | Synchronize, false, pid);
+            if (handle == IntPtr.Zero) return false;   // gone, or not ours to open
             try
             {
                 var buffer = new StringBuilder(1024);
                 var size = buffer.Capacity;
-                return QueryFullProcessImageNameW(handle, 0, buffer, ref size) ? buffer.ToString() : null;
+                if (!QueryFullProcessImageNameW(handle, 0, buffer, ref size) || !IsInside(buffer.ToString(), folder)) return false;
+                if (!TerminateProcess(handle, 1))
+                {
+                    log($"Could not end {name}.exe (PID {pid}): error {Marshal.GetLastWin32Error()}");
+                    return false;
+                }
+                WaitForSingleObject(handle, WaitTimeoutMs);
+                log($"Ended {name}.exe (PID {pid})");
+                return true;
             }
             finally { CloseHandle(handle); }
         }

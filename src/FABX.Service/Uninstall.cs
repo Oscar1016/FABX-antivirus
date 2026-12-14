@@ -45,6 +45,9 @@ namespace Fabx.Service
         public Func<string, bool> StopSession { get; set; } = Uninstall.StopEtwSession;
     }
 
+    /// <summary>What a process is, for "is this another real FABX": only an elevated or SYSTEM process can be one.</summary>
+    public enum ProcessTrust { Standard, Elevated, System, CannotOpen }
+
     /// <summary>The service's commands for the installer: <c>--pending</c> and <c>--uninstall-cleanup</c>.</summary>
     internal static class Uninstall
     {
@@ -165,8 +168,55 @@ namespace Fabx.Service
         {
             var own = System.Diagnostics.Process.GetCurrentProcess().Id;
             var others = System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(FabxExeName));
-            try { return others.Any(p => p.Id != own); }
+            try { return AnotherRealFabxRuns(others.Select(p => p.Id).Where(id => id != own).ToList(), ClassifyProcess); }
             finally { foreach (var p in others) p.Dispose(); }
+        }
+
+        /// <summary>
+        /// The installer reads what these commands print as UTF-8 (the Spanish messages have accents); the console code page would
+        /// give it bytes it cannot decode. No byte order mark.
+        /// </summary>
+        internal static void UseUtf8Output()
+        {
+            try { Console.OutputEncoding = new UTF8Encoding(false); }
+            catch (IOException) { /* no console: the default encoding is fine */ }
+        }
+
+        /// <summary>
+        /// Whether another FABX.Service.exe that could be a real FABX is running: only an elevated or SYSTEM process can be (the real
+        /// service and a console FABX both are), so a standard user's program of the same name, which anyone can run, never makes
+        /// the cleanup refuse. A process that cannot be inspected counts as running: better not to clean beside a real FABX.
+        /// </summary>
+        internal static bool AnotherRealFabxRuns(IEnumerable<int> otherPids, Func<int, ProcessTrust> classify) =>
+            otherPids.Any(pid => classify(pid) != ProcessTrust.Standard);
+
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+        private const uint TokenQuery = 0x0008;
+        private const int TokenElevation = 20;
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(IntPtr token, int infoClass, out int info, int size, out int returned);
+
+        /// <summary>Elevated (or SYSTEM, which is always elevated), standard, or not inspectable.</summary>
+        internal static ProcessTrust ClassifyProcess(int pid)
+        {
+            var process = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+            if (process == IntPtr.Zero) return ProcessTrust.CannotOpen;
+            try
+            {
+                if (!OpenProcessToken(process, TokenQuery, out var token)) return ProcessTrust.CannotOpen;
+                try
+                {
+                    if (!GetTokenInformation(token, TokenElevation, out var elevated, sizeof(int), out _)) return ProcessTrust.CannotOpen;
+                    if (elevated == 0) return ProcessTrust.Standard;
+                    using var identity = new WindowsIdentity(token);
+                    return identity.User?.IsWellKnown(WellKnownSidType.LocalSystemSid) == true ? ProcessTrust.System : ProcessTrust.Elevated;
+                }
+                finally { CloseHandle(token); }
+            }
+            finally { CloseHandle(process); }
         }
 
         private const string FabxExeName = "FABX.Service.exe";

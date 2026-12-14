@@ -16,6 +16,13 @@ namespace Fabx.Installer.Actions
             {
                 if (!Directory.Exists(folder)) return 0;
                 if (IsLink(new DirectoryInfo(folder))) return 0;
+                // %ProgramData%\FABX itself must not be a link either: what is behind it is not FABX's quarantine
+                var parent = Directory.GetParent(folder);
+                if (parent != null && parent.Exists && IsLink(parent))
+                {
+                    log?.Invoke($"{parent.FullName} is a link: the quarantine is not counted");
+                    return 0;
+                }
                 return CountIn(new DirectoryInfo(folder), log);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)

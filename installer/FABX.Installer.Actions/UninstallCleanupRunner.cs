@@ -18,6 +18,8 @@ namespace Fabx.Installer.Actions
         public Func<string, MessageKind, UiAnswer> Message { get; set; } = (_, _) => UiAnswer.Other;
         /// <summary>The quarantine folder (<c>%ProgramData%\FABX\quarantine</c>).</summary>
         public string QuarantineFolder { get; set; } = "";
+        public Func<string, bool> FileExists { get; set; } = File.Exists;
+        public string ProgramFilesFolder { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     }
 
     /// <summary>
@@ -38,8 +40,9 @@ namespace Fabx.Installer.Actions
 
         private static void RunCore(CleanupData data, CleanupEnvironment env)
         {
-            var folder = data.InstallFolder;
-            var service = Path.Combine(folder, "FABX.Service.exe");
+            var folder = InstallFolder.Resolve(data.InstallFolder, env.FileExists, env.ProgramFilesFolder, env.Log);
+            if (folder is null) return;   // nothing to run, and no program to end: the uninstall goes on
+            var service = folder + InstallFolder.ServiceExe;
 
             // 1. Which frozen programs wait.
             var known = false;

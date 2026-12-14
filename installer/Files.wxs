@@ -1,7 +1,8 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Fragment>
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="FABX" />
+      <!-- The id has lower-case letters on purpose: it is a private property, so msiexec INSTALLFOLDER=... cannot put FABX outside Program Files (the tray trusts only a folder only administrators write to). -->
+      <Directory Id="InstallFolder" Name="FABX" />
     </StandardDirectory>
   </Fragment>
 
@@ -12,7 +13,7 @@
     The service and the tray are written out (they carry the service and the shortcuts); WiX gathers the rest.
   -->
   <Fragment>
-    <ComponentGroup Id="ProgramFiles" Directory="INSTALLFOLDER">
+    <ComponentGroup Id="ProgramFiles" Directory="InstallFolder">
       <Component Id="FabxService" Guid="*">
         <File Id="FABX.Service.exe" Source="$(var.StageDir)FABX.Service.exe" KeyPath="yes" />
 
@@ -40,16 +41,18 @@
         one), never a Run key. The second shortcut is in the Start menu. Each shortcut is in its own component, whose key path is a
         registry value under HKEY_CURRENT_USER\Software\FABX (never under a Run or RunOnce key): the Windows Installer validation
         (ICE38, ICE43, ICE57) requires that for components that put shortcuts in these folders, even in a per-machine install. The
-        shortcut points at the program by its folder, [INSTALLFOLDER], not by file, so ICE69 does not object either.
+        shortcut points at the program by its folder, [InstallFolder], not by file, so ICE69 does not object either.
+        A value under HKEY_CURRENT_USER belongs to the user who installs: if another administrator uninstalls later, that value
+        stays in the installing user's registry (a number under Software\FABX, harmless; the shortcuts themselves are removed).
       -->
       <Component Id="StartupShortcut" Directory="StartupFolder" Guid="*">
         <Shortcut Id="FabxStartupShortcut" Name="FABX" Description="!(loc.ShortcutDescription)"
-                  Target="[INSTALLFOLDER]FABX.Tray.exe" WorkingDirectory="INSTALLFOLDER" Icon="fabx.ico" />
+                  Target="[InstallFolder]FABX.Tray.exe" WorkingDirectory="InstallFolder" Icon="fabx.ico" />
         <RegistryValue Root="HKCU" Key="Software\FABX" Name="StartupShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
       <Component Id="MenuShortcut" Directory="ProgramMenuFolder" Guid="*">
         <Shortcut Id="FabxMenuShortcut" Name="FABX" Description="!(loc.ShortcutDescription)"
-                  Target="[INSTALLFOLDER]FABX.Tray.exe" WorkingDirectory="INSTALLFOLDER" Icon="fabx.ico" />
+                  Target="[InstallFolder]FABX.Tray.exe" WorkingDirectory="InstallFolder" Icon="fabx.ico" />
         <RegistryValue Root="HKCU" Key="Software\FABX" Name="MenuShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
 

@@ -5,7 +5,6 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Builds the two .msi files (and the four executables) before the tests read them. -->
     <!-- Builds the two .msi files (and the four programs they hold) before the tests read them: the programs are built by the
          installer project, so no other reference to them here (the same project built twice at once would fight over its obj folder). -->
     <ProjectReference Include="..\..\installer\FABX.Installer.wixproj" ReferenceOutputAssembly="false" SetPlatform="Platform=x64" SkipGetTargetFrameworkProperties="true" />

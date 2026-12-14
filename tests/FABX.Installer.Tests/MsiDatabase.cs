@@ -100,7 +100,7 @@ namespace Fabx.Installer.Tests
 
         // ---- summary information ----
 
-        public const uint PidTitle = 2, PidSubject = 3, PidAuthor = 4, PidKeywords = 5, PidComments = 6, PidTemplate = 7, PidWordCount = 15;
+        public const uint PidTitle = 2, PidSubject = 3, PidAuthor = 4, PidKeywords = 5, PidComments = 6, PidTemplate = 7, PidRevisionNumber = 9, PidWordCount = 15;
 
         public string SummaryText(uint property)
         {

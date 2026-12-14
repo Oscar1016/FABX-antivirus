@@ -27,6 +27,7 @@ namespace Fabx.Installer.Tests
             {
                 Log = m => Log.Add(m),
                 QuarantineFolder = @"C:\ProgramData\FABX\quarantine",
+                FileExists = _ => true,
                 CountQuarantine = _ => Quarantine,
                 EndHelpers = f => { Ended.Add(f); Order.Add("end"); },
                 Message = (t, k) => { Messages.Add((t, k)); Order.Add("message"); return Answer; },

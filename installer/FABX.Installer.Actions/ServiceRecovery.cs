@@ -19,6 +19,9 @@ namespace Fabx.Installer.Actions
         private const int ScActionRestart = 1;
         private const uint ScManagerConnect = 0x0001;
         private const uint ServiceChangeConfig = 0x0002;
+        private const uint ServiceStart = 0x0010;
+        /// <summary>SC_ACTION_RESTART needs SERVICE_START as well as SERVICE_CHANGE_CONFIG (ChangeServiceConfig2 documentation).</summary>
+        internal const uint ServiceAccess = ServiceChangeConfig | ServiceStart;
         private const uint ServiceConfigFailureActions = 2;
 
         /// <summary>The SC_ACTION array as Windows reads it: pairs of (type, delay in milliseconds), 32 bits each. The last pair repeats forever.</summary>
@@ -60,7 +63,7 @@ namespace Fabx.Installer.Actions
             if (manager == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenSCManager");
             try
             {
-                var service = OpenServiceW(manager, serviceName, ServiceChangeConfig);
+                var service = OpenServiceW(manager, serviceName, ServiceAccess);
                 if (service == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenService " + serviceName);
                 var array = Marshal.AllocHGlobal(pairs.Length * sizeof(int));
                 var info = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(ServiceFailureActions)));

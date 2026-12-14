@@ -27,7 +27,7 @@ namespace Fabx.Installer.Tests
             using var db = new MsiDatabase(Built.Msi(language));
             Assert.NotEmpty(db.Query("SELECT `Name` FROM `Binary` WHERE `Name`='FabxActionsBinary'"));
             var entries = db.Query("SELECT `Target` FROM `CustomAction` WHERE `Source`='FabxActionsBinary'").Select(r => r[0]!).ToList();
-            Assert.Equal(new[] { "FabxPrepareUninstall", "FabxServiceRecovery", "FabxSmartAppControlWarning", "FabxUninstallCleanup" }, entries.OrderBy(e => e, StringComparer.Ordinal).ToArray());
+            Assert.Equal(new[] { "FabxEndFabxProcesses", "FabxEndHelpersOnRemove", "FabxPrepareUninstall", "FabxServiceRecovery", "FabxSmartAppControlWarning", "FabxUninstallCleanup" }, entries.OrderBy(e => e, StringComparer.Ordinal).ToArray());
 
             // The packaged DLL (the one the .msi embeds) must carry the entry points, the .NET 4 runtime request and the managed library.
             var ca = Built.ActionsPackage();
@@ -37,6 +37,19 @@ namespace Fabx.Installer.Tests
             Assert.Contains("CustomAction.config", ascii);
             Assert.Contains("FabxActions.dll", ascii);
             Assert.Contains("WixToolset.Dtf.WindowsInstaller.dll", ascii);
+        }
+    }
+}
+
+namespace Fabx.Installer.Tests
+{
+    public class ServiceRecoveryAccessTests
+    {
+        [Fact]
+        public void TheServiceIsOpenedWithChangeConfigAndStart_BecauseRestartActionsNeedBoth()
+        {
+            // ChangeServiceConfig2 with SC_ACTION_RESTART needs SERVICE_CHANGE_CONFIG (0x2) and SERVICE_START (0x10)
+            Assert.Equal(0x0012u, ServiceRecovery.ServiceAccess);
         }
     }
 }

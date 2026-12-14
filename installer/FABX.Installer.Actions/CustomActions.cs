@@ -17,16 +17,16 @@ namespace Fabx.Installer.Actions
             try
             {
                 var text = session["FabxSacWarning"];
-                session.Log("Smart App Control is in evaluation mode: warning the user");
+                Log(session, "Smart App Control is in evaluation mode: warning the user");
                 using var record = TextRecord(text);
                 var result = session.Message(InstallMessage.Warning | (InstallMessage)MessageButtons.OKCancel | (InstallMessage)MessageIcon.Warning, record);
-                session.Log("Smart App Control warning answer: " + result);
+                Log(session, "Smart App Control warning answer: " + result);
                 // Cancel is a user exit before anything is changed; no UI (None) or OK goes on.
                 return result == MessageResult.Cancel ? ActionResult.UserExit : ActionResult.Success;
             }
             catch (Exception e)
             {
-                session.Log("Smart App Control warning failed (the install goes on): " + e);
+                Log(session, "Smart App Control warning failed (the install goes on): " + e);
                 return ActionResult.Success;
             }
         }
@@ -38,11 +38,11 @@ namespace Fabx.Installer.Actions
             try
             {
                 ServiceRecovery.Apply(ServiceRecovery.ServiceName, ServiceRecovery.RestartDelaysMs, ServiceRecovery.ResetPeriodSeconds);
-                session.Log("Service recovery set: restart after 5 s, 30 s, then every 60 s; counter reset after one day");
+                Log(session, "Service recovery set: restart after 5 s, 30 s, then every 60 s; counter reset after one day");
             }
             catch (Exception e)
             {
-                session.Log("Could not set the service recovery (the install goes on, the service just has no automatic restart): " + e);
+                Log(session, "Could not set the service recovery (the install goes on, the service just has no automatic restart): " + e);
             }
             return ActionResult.Success;
         }
@@ -61,7 +61,7 @@ namespace Fabx.Installer.Actions
                 int.TryParse(session["UILevel"], out var level);
                 var data = new CleanupData
                 {
-                    InstallFolder = session["INSTALLFOLDER"],
+                    InstallFolder = session["InstallFolder"],
                     PendingProperty = session["FABX_PENDING"],
                     UiLevel = level,
                     Texts = texts,
@@ -72,7 +72,7 @@ namespace Fabx.Installer.Actions
             }
             catch (Exception e)
             {
-                session.Log("FabxPrepareUninstall failed (the uninstall goes on): " + e);
+                Log(session, "FabxPrepareUninstall failed (the uninstall goes on): " + e);
             }
             return ActionResult.Success;
         }
@@ -87,16 +87,64 @@ namespace Fabx.Installer.Actions
                 var data = CleanupData.From(key => custom.ContainsKey(key) ? custom[key] : null);
                 var env = new CleanupEnvironment
                 {
-                    Log = message => session.Log(message),
+                    Log = message => Log(session, message),
                     QuarantineFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "FABX", "quarantine"),
-                    EndHelpers = folder => FabxProcesses.EndAllIn(folder, message => session.Log(message)),
+                    EndHelpers = folder => FabxProcesses.EndAllIn(folder, message => Log(session, message)),
                     Message = (text, kind) => Show(session, text, kind),
                 };
                 UninstallCleanupRunner.Run(data, env);
             }
             catch (Exception e)
             {
-                session.Log("FabxUninstallCleanup failed (the uninstall goes on): " + e);
+                Log(session, "FabxUninstallCleanup failed (the uninstall goes on): " + e);
+            }
+            return ActionResult.Success;
+        }
+
+        /// <summary>
+        /// Writes to the MSI log through a "[1]" template: <c>session.Log</c> would run the text itself as a template, and a "[...]" in a
+        /// program name or in the output of a program would be replaced or swallowed.
+        /// </summary>
+        private static void Log(Session session, string text)
+        {
+            try
+            {
+                using var record = TextRecord(text);
+                session.Message(InstallMessage.Info, record);
+            }
+            catch (Exception) { }   // a log line is never worth failing for
+        }
+
+        /// <summary>Immediate, on an upgrade: ends the tray, helper and fake stealer that run from the install folder, before the old version is removed.</summary>
+        [CustomAction]
+        public static ActionResult FabxEndFabxProcesses(Session session)
+        {
+            try
+            {
+                var folder = InstallFolder.Resolve(session["InstallFolder"], File.Exists, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), message => Log(session, message));
+                if (folder != null) FabxProcesses.EndAllIn(folder, message => Log(session, message));
+            }
+            catch (Exception e)
+            {
+                Log(session, "FabxEndFabxProcesses failed (the upgrade goes on): " + e);
+            }
+            return ActionResult.Success;
+        }
+
+        /// <summary>Deferred, as SYSTEM, when this version is removed (uninstall or replaced by a later one): ends the tray, helper and fake stealer of any session that run from the install folder.</summary>
+        [CustomAction]
+        public static ActionResult FabxEndHelpersOnRemove(Session session)
+        {
+            try
+            {
+                var custom = session.CustomActionData;
+                var given = custom.ContainsKey("InstallFolder") ? custom["InstallFolder"] : null;
+                var folder = InstallFolder.Resolve(given, File.Exists, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), message => Log(session, message));
+                if (folder != null) FabxProcesses.EndAllIn(folder, message => Log(session, message));
+            }
+            catch (Exception e)
+            {
+                Log(session, "FabxEndHelpersOnRemove failed (the removal goes on): " + e);
             }
             return ActionResult.Success;
         }
@@ -131,7 +179,7 @@ namespace Fabx.Installer.Actions
             }
             catch (Exception e)
             {
-                session.Log("Could not show a message: " + e.Message);
+                Log(session, "Could not show a message: " + e.Message);
                 return UiAnswer.Other;
             }
         }

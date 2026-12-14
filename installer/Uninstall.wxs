@@ -39,7 +39,32 @@
     <CustomAction Id="FabxUninstallCleanup" BinaryRef="FabxActionsBinary" DllEntry="FabxUninstallCleanup"
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <!--
+      Upgrade: a tray or helper running in another user's session would hold files when the old version is removed (a restart
+      would be asked). This ends the tray, the approval helper and the fake stealer that run from the install folder, before
+      InstallValidate looks for files in use, and after the Smart App Control warning (cancelling there ends nothing).
+      It is immediate on purpose: the Windows Installer validation (ICE63) refuses any action between InstallInitialize and
+      RemoveExistingProducts, and a deferred action cannot come before InstallInitialize. The installer of a per-machine package
+      runs elevated, so it can end the programs of other users. It never fails the upgrade.
+    -->
+    <CustomAction Id="FabxEndFabxProcesses" BinaryRef="FabxActionsBinary" DllEntry="FabxEndFabxProcesses"
+                  Execute="immediate" Return="ignore" />
+
+    <!--
+      The real protection for upgrades: this runs when this version is removed, on a plain uninstall and also when a later version
+      replaces it (that version's RemoveExistingProducts runs this package's removal, with UPGRADINGPRODUCTCODE set). As SYSTEM
+      it ends the tray, the approval helper and the fake stealer that run from the install folder, whatever user or session they
+      belong to, after the service is stopped and before the files are removed: no file in use, no restart. It never fails the
+      removal. FabxUninstallCleanup also ends them (step 4), which is harmless: the first to run finds nothing left for the other.
+    -->
+    <SetProperty Id="FabxEndHelpersOnRemove" Value="InstallFolder=[InstallFolder]" Sequence="execute" Before="FabxEndHelpersOnRemove"
+                 Condition="REMOVE~=&quot;ALL&quot;" />
+    <CustomAction Id="FabxEndHelpersOnRemove" BinaryRef="FabxActionsBinary" DllEntry="FabxEndHelpersOnRemove"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
     <InstallExecuteSequence>
+      <Custom Action="FabxEndHelpersOnRemove" After="StopServices" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="FabxEndFabxProcesses" After="FabxSmartAppControlWarning" Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="FabxPrepareUninstall" After="DeleteServices" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="FabxUninstallCleanup" After="FabxPrepareUninstall" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>

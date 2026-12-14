@@ -39,7 +39,7 @@
     <CustomAction Id="FabxSmartAppControlWarning" BinaryRef="FabxActionsBinary" DllEntry="FabxSmartAppControlWarning"
                   Execute="immediate" Return="check" />
     <InstallExecuteSequence>
-      <Custom Action="FabxSmartAppControlWarning" Before="InstallInitialize" Condition="NOT Installed AND SAC_STATE = &quot;#2&quot;" />
+      <Custom Action="FabxSmartAppControlWarning" Before="InstallValidate" Condition="NOT Installed AND SAC_STATE = &quot;#2&quot;" />
     </InstallExecuteSequence>
   </Fragment>
 </Wix>

@@ -6,6 +6,7 @@
     InstallerVersion 500 (Windows Installer 5.0, in every Windows 11).
   -->
   <Package Name="FABX"
+           ProductCode="$(var.ProductCode)"
            Manufacturer="$(var.Company)"
            Version="$(var.Version)"
            UpgradeCode="A6813801-824B-43E0-AA84-120AF79FD50F"
@@ -15,8 +16,13 @@
 
     <SummaryInformation Description="FABX" Comments="!(loc.SummaryComments)" Keywords="FABX; infostealer; decoys" />
 
-    <!-- A newer version cannot be replaced by an older one. Upgrading keeps the state (see Uninstall.wxs: it never cleans on an upgrade). -->
-    <MajorUpgrade DowngradeErrorMessage="!(loc.NewerVersionInstalled)" />
+    <!--
+      A newer version cannot be replaced by an older one. Upgrading keeps the state (see Uninstall.wxs: it never cleans on an upgrade).
+      The old version is removed after InstallInitialize, inside the transaction of the new install: if the new install fails or the
+      user cancels the Smart App Control warning (which comes before InstallValidate), the old version is put back as it was. The
+      WiX default (after InstallValidate) removes it outside the transaction and would leave no FABX at all.
+    -->
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="!(loc.NewerVersionInstalled)" />
 
     <!-- One cabinet inside the .msi: one file to download, one hash to publish. -->
     <MediaTemplate EmbedCab="yes" />
@@ -33,10 +39,10 @@
 
     <!--
       The tray, when it is running, is closed through the Restart Manager before its files are replaced or removed (uninstall and
-      upgrade): it answers WM_QUERYENDSESSION (EndSessionWindow in FABX.Ui), so no restart is asked. Ending the process is the last resort.
+      upgrade, not repair): it answers WM_QUERYENDSESSION (EndSessionWindow in FABX.Ui), so no restart is asked. Ending the process is the last resort.
     -->
     <util:CloseApplication Id="CloseTray" Target="FABX.Tray.exe" CloseMessage="yes" EndSessionMessage="yes"
-                           RebootPrompt="no" TerminateProcess="1" Timeout="15" />
+                           RebootPrompt="no" TerminateProcess="1" Timeout="15" Condition="REMOVE~=&quot;ALL&quot; OR WIX_UPGRADE_DETECTED" />
 
     <!-- A fragment only goes into the package when something in it is referenced: these two pull in Conditions.wxs and Uninstall.wxs whole. -->
     <PropertyRef Id="FABX_WINDOWS_BUILD" />
@@ -52,7 +58,8 @@
 
     <!--
       The checkbox on the last page: on by default, it starts the tray (without privileges: this runs as the user who installs)
-      only after a new install. An upgrade or a repair does not ask.
+      after a new install or an upgrade (both are "not installed" yet when the dialog is built; the tray was closed for the
+      upgrade, so opening it again is wanted). A repair or an uninstall never shows it.
     -->
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.OpenFabxNow)" />

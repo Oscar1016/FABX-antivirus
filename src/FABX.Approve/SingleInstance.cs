@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using Fabx.Ui;
 
 namespace Fabx.Approve
 {
@@ -16,6 +17,10 @@ namespace Fabx.Approve
         private const string AdministratorsSid = "S-1-5-32-544";
         private const int ErrorAlreadyExists = 183;
 
+        private readonly Texts _t;
+
+        private SingleInstance(Texts texts) { _t = texts; }
+
         private IntPtr _boundary;
         private IntPtr _sid;
         private IntPtr _namespace;
@@ -25,9 +30,9 @@ namespace Fabx.Approve
         public bool Acquired { get; private set; }
 
         /// <exception cref="InvalidOperationException">The namespace or the mutex could not be made (fails closed: the caller does nothing).</exception>
-        public static SingleInstance Acquire()
+        public static SingleInstance Acquire(Texts texts)
         {
-            var instance = new SingleInstance();
+            var instance = new SingleInstance(texts);
             try { instance.Open(); }
             catch { instance.Dispose(); throw; }
             return instance;
@@ -55,8 +60,7 @@ namespace Fabx.Approve
             if (existed) { CloseHandle(_mutex); _mutex = IntPtr.Zero; }
         }
 
-        private static InvalidOperationException Fail(string api) =>
-            new(api + " falló (código " + Marshal.GetLastWin32Error() + ")");
+        private InvalidOperationException Fail(string api) => new(_t.ApiFailed(api, Marshal.GetLastWin32Error()));
 
         public void Dispose()
         {

@@ -98,6 +98,36 @@ namespace Fabx.Service.Tests
         }
 
         [Fact]
+        public void Decisions_that_let_something_pass_need_the_path_that_was_shown()
+        {
+            using var f = NewFixture();
+            foreach (var path in new string?[] { null, "" })
+            {
+                var allow = Ask(f, Approver, PeerLevel.Elevated, Ops.AllowNetwork, "n-other", expectedPath: path);
+                Assert.False(allow.Ok);
+                Assert.Equal("petición no válida", allow.Error);
+                var release = Ask(f, Approver, PeerLevel.Elevated, Ops.ReleaseGroup, "g-other", expectedPath: path);
+                Assert.False(release.Ok);
+                Assert.Equal("petición no válida", release.Error);
+            }
+            var status = Ask(f, Approver, PeerLevel.Elevated, Ops.Status).Status!;
+            Assert.Contains(status.WithoutInternet, n => n.Id == "n-other");
+            Assert.Contains(status.Frozen, g => g.Group == "g-other");
+            Assert.DoesNotContain(f.Actions.Calls, c => c.StartsWith("unblock ") || c.StartsWith("resumefully"));
+        }
+
+        [Fact]
+        public void ReleaseGroup_answers_ha_cambiado_when_the_subject_is_not_the_path_shown()
+        {
+            using var f = NewFixture();
+            var wrong = Ask(f, Approver, PeerLevel.Elevated, Ops.ReleaseGroup, "g-other", expectedPath: @"C:\Users\x\AppData\Local\Temp\evil.exe");
+            Assert.False(wrong.Ok);
+            Assert.Equal("ha cambiado", wrong.Error);
+            Assert.Contains(Ask(f, Approver, PeerLevel.Elevated, Ops.Status).Status!.Frozen, g => g.Group == "g-other");
+            Assert.DoesNotContain(f.Actions.Calls, c => c.StartsWith("resumefully"));
+        }
+
+        [Fact]
         public void Each_op_calls_the_engine()
         {
             using var f = NewFixture();
@@ -116,7 +146,7 @@ namespace Fabx.Service.Tests
             Assert.True(close.Ok, close.Error);
             Assert.DoesNotContain(close.Status!.Frozen, g => g.Group == "g-mine");
 
-            var release = Ask(f, Approver, PeerLevel.Elevated, Ops.ReleaseGroup, "g-other");
+            var release = Ask(f, Approver, PeerLevel.Elevated, Ops.ReleaseGroup, "g-other", expectedPath: @"C:\Users\x\AppData\Local\Temp\p902.exe");
             Assert.True(release.Ok, release.Error);
             Assert.Empty(release.Status!.Frozen);
 
@@ -124,7 +154,7 @@ namespace Fabx.Service.Tests
             Assert.True(keep.Ok, keep.Error);
             Assert.True(keep.Status!.WithoutInternet.Single(n => n.Id == "n-mine").Dismissed);
 
-            var allow = Ask(f, Approver, PeerLevel.Elevated, Ops.AllowNetwork, "n-other");
+            var allow = Ask(f, Approver, PeerLevel.Elevated, Ops.AllowNetwork, "n-other", expectedPath: @"C:\Users\x\AppData\Local\Temp\n-other.exe");
             Assert.True(allow.Ok, allow.Error);
             Assert.Contains(f.Actions.Calls, c => c.StartsWith("unblock "));
             Assert.DoesNotContain(allow.Status!.WithoutInternet, n => n.Id == "n-other");

@@ -68,6 +68,22 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
+        public void A_valid_signature_without_a_name_is_not_called_unsigned()
+        {
+            var view = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\a.exe", SignatureState = "Valid", Signer = "" } }, Es);
+            Assert.Equal("firma válida (sin nombre)", view.Signer);
+            var en = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\a.exe", SignatureState = "Valid", Signer = null } }, En);
+            Assert.Equal("valid signature (no name)", en.Signer);
+        }
+
+        [Fact]
+        public void Helper_failure_texts_are_localized()
+        {
+            Assert.Equal("CreatePrivateNamespace falló (código 5)", Es.ApiFailed("CreatePrivateNamespace", 5));
+            Assert.Equal("CreatePrivateNamespace failed (code 5)", En.ApiFailed("CreatePrivateNamespace", 5));
+        }
+
+        [Fact]
         public void The_network_confirmation_shows_the_real_hash()
         {
             var notice = new NetworkNoticeView { Id = "n", ImagePath = @"C:\a\b.exe", Sha256 = "9F2C41D7", SignatureState = "Unsigned", ProgramApprovable = true };

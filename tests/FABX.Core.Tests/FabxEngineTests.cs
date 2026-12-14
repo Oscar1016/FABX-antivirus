@@ -929,6 +929,55 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void Release_refuses_when_the_subject_is_not_the_path_the_user_saw()
+        {
+            var (engine, fake) = NewEngine();
+            using var culprit = TestHelper.Start("wait");
+            using var browser = TestHelper.Start("wait");
+            using var launcher = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(culprit, FreezeKind.Other, MemberRole.Culprit, "r1", @"C:\Users\ana\Downloads\x.exe"));
+                Assert.Equal(GroupOutcome.Changed, engine.Release("r1", @"C:\Users\ana\Downloads\other.exe"));
+                Assert.Equal(GroupOutcome.Changed, engine.Release("r1", ""));
+                Assert.Single(engine.CurrentState.Pending);
+                Assert.DoesNotContain(fake.Calls, c => c.StartsWith("resumefully"));
+
+                // A browser driven through debugging: the subject is the launcher, exactly what the confirmation shows.
+                engine.CurrentState.Pending.Add(Member(browser, FreezeKind.BrowserDebug, MemberRole.Culprit, "r2", @"C:\Program Files\Google\Chrome\Application\chrome.exe", signer: "Google LLC"));
+                engine.CurrentState.Pending.Add(Member(launcher, FreezeKind.BrowserDebug, MemberRole.Launcher, "r2", @"C:\Users\ana\Downloads\Launcher.exe"));
+                Assert.Equal(GroupOutcome.Changed, engine.Release("r2", @"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+                Assert.Empty(engine.CurrentState.Approvals);
+                Assert.Equal(GroupOutcome.Done, engine.Release("r2", @"c:\users\ana\downloads\LAUNCHER.EXE"));   // case-insensitive
+
+                // The refused group can still be decided (the claim was given back).
+                Assert.Equal(GroupOutcome.Done, engine.Release("r1", @"C:\Users\ana\Downloads\x.exe"));
+            }
+            finally { culprit.Kill(); browser.Kill(); launcher.Kill(); }
+        }
+
+        [Fact]
+        public void Release_refuses_a_group_whose_culprit_row_is_gone_and_Status_flags_it()
+        {
+            var (engine, fake) = NewEngine();
+            using var child = TestHelper.Start("wait");
+            using var culprit = TestHelper.Start("wait");
+            try
+            {
+                engine.CurrentState.Pending.Add(Member(child, FreezeKind.Decoy, MemberRole.Child, "r3", @"C:\Users\ana\Downloads\child.exe"));
+                var view = Assert.Single(engine.Status(null).Frozen);
+                Assert.True(view.SubjectMissing);
+                // Whatever path is claimed, an arbitrary member is never taken as the subject.
+                Assert.Equal(GroupOutcome.Changed, engine.Release("r3", @"C:\Users\ana\Downloads\child.exe"));
+                Assert.DoesNotContain(fake.Calls, c => c.StartsWith("resumefully"));
+
+                engine.CurrentState.Pending.Add(Member(culprit, FreezeKind.Decoy, MemberRole.Culprit, "r4", @"C:\Users\ana\Downloads\x.exe"));
+                Assert.False(engine.Status(null).Frozen.Single(g => g.Group == "r4").SubjectMissing);
+            }
+            finally { child.Kill(); culprit.Kill(); }
+        }
+
+        [Fact]
         public void Release_of_a_browser_debug_group_approves_the_launcher()
         {
             var (engine, fake) = NewEngine();

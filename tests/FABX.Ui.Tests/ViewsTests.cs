@@ -153,6 +153,23 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
+        public void Export_redacts_names_with_format_characters_before_marking_them()
+        {
+            var user = "xia\u200C59";   // a zero-width non-joiner inside the account name
+            var entries = new[]
+            {
+                new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = @"Copia en D:\backup\" + user + @"\datos", ImagePath = @"D:\backup\" + user + @"\a.exe", Resource = @"C:\Users\" + user + @"\x" },
+            };
+            var csv = Csv(entries, user);
+            Assert.DoesNotContain("xia", csv, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("U+200C", csv);
+            Assert.Contains(@"D:\backup\%USERNAME%\datos", csv);
+            // Other hidden characters that are not part of a name are still made visible.
+            var other = Csv(new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "a\u202Eb", ImagePath = "" } });
+            Assert.Contains("a[U+202E]b", other);
+        }
+
+        [Fact]
         public void Export_hides_the_user_name_and_keeps_the_root()
         {
             var entries = new[]

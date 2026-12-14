@@ -34,7 +34,7 @@ namespace Fabx.Approve
                 }
 
                 // One confirmation at a time: a second one (or one stacked over the first) is not shown.
-                using var single = SingleInstance.Acquire();
+                using var single = SingleInstance.Acquire(texts);
                 if (!single.Acquired)
                 {
                     Show(texts.ApproveAlreadyOpen, texts, theme);

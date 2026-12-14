@@ -56,7 +56,7 @@ namespace Fabx.Ui
         public static string Signer(string? signer, string? signatureState, string? imagePath, Texts t)
         {
             if (string.IsNullOrWhiteSpace(signatureState) && string.IsNullOrWhiteSpace(signer) && string.IsNullOrWhiteSpace(imagePath)) return Texts.Dash;
-            if (signatureState == "Valid" && !string.IsNullOrWhiteSpace(signer)) return Visible(signer);
+            if (signatureState == "Valid") return string.IsNullOrWhiteSpace(signer) ? t.ValidSignatureNoName : Visible(signer);
             if (signatureState == "Invalid") return t.InvalidSignature;
             return string.IsNullOrWhiteSpace(imagePath) ? Texts.Dash : t.NotSigned;
         }

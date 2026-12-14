@@ -45,6 +45,8 @@ namespace Fabx.Core.Engine
         Done,
         /// <summary>No such group (already decided, or never there).</summary>
         NotFound,
+        /// <summary>The group's subject is no longer the program the user was shown (or is gone): nothing was decided.</summary>
+        Changed,
     }
 
     /// <summary>
@@ -804,10 +806,33 @@ namespace Fabx.Core.Engine
         /// "Es mío": approves what the group did, thaws every member that is still the same process, and drops the group.
         /// A member that cannot be thawed stays pending (still frozen).
         /// </summary>
-        public GroupOutcome Release(string group)
+        internal GroupOutcome Release(string group) => Release(group, null);
+
+        /// <summary>
+        /// The subject of a group, exactly what the confirmation shows: the launcher of a browser driven through debugging, else the
+        /// culprit. Null when the culprit's row is gone: no other member is ever taken in its place.
+        /// </summary>
+        internal static PendingFreeze? SubjectOf(IReadOnlyList<PendingFreeze> members)
+        {
+            var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit);
+            if (culprit is null) return null;
+            if (culprit.Kind == FreezeKind.BrowserDebug && members.FirstOrDefault(p => p.Role == MemberRole.Launcher) is { } launcher) return launcher;
+            return culprit;
+        }
+
+        /// <summary>
+        /// Same as <see cref="Release(string)"/>, but when <paramref name="expectedSubjectPath"/> is given (the program the confirmation
+        /// showed) and the group's subject is not that path (case-insensitive) or is gone, nothing is decided: <see cref="GroupOutcome.Changed"/>.
+        /// </summary>
+        public GroupOutcome Release(string group, string? expectedSubjectPath)
         {
             var members = ClaimGroup(group);
             if (members is null) return GroupOutcome.NotFound;
+            if (expectedSubjectPath != null && (SubjectOf(members) is not { } subject || !SamePath(subject.ImagePath, expectedSubjectPath)))
+            {
+                lock (_gate) _deciding.Remove(group);   // the claim goes back: the group can still be decided
+                return GroupOutcome.Changed;
+            }
             var done = new List<PendingFreeze>();
             try
             {
@@ -1033,7 +1058,7 @@ namespace Fabx.Core.Engine
         /// False when there is no such notice, the approval was refused, or a rule could not be removed (the notice stays, so the
         /// user can try again).
         /// </summary>
-        public bool AllowNetwork(string noticeId, bool wholeFolder) => AllowNetwork(noticeId, wholeFolder, null) == AllowOutcome.Done;
+        internal bool AllowNetwork(string noticeId, bool wholeFolder) => AllowNetwork(noticeId, wholeFolder, null) == AllowOutcome.Done;
 
         /// <summary>
         /// Same, but when <paramref name="expectedImagePath"/> is given (what the confirmation showed) and the notice's path is not
@@ -1384,6 +1409,7 @@ namespace Fabx.Core.Engine
                         FrozenUtc = culprit.FrozenUtc,
                         SessionId = culprit.SessionId,
                         QuarantinesFile = ChooseFile(_config, members).File is not null,
+                        SubjectMissing = SubjectOf(members) is null,
                     });
                 }
                 status.Frozen.Sort((a, b) => a.FrozenUtc.CompareTo(b.FrozenUtc));

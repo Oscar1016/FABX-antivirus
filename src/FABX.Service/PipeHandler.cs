@@ -19,6 +19,7 @@ namespace Fabx.Service
         public static readonly TimeSpan LongPoll = TimeSpan.FromSeconds(25);
         private const string NotFound = "no encontrado";
         private const string Failed = "no se pudo";
+        private const string BadRequest = "petición no válida";
 
         /// <summary>A long poll looks at the stop signal this often.</summary>
         private static readonly TimeSpan PollSlice = TimeSpan.FromMilliseconds(250);
@@ -41,14 +42,17 @@ namespace Fabx.Service
                     return Outcome(engine, session, engine.Close(r.Id!));
 
                 case Ops.ReleaseGroup:
+                    // What lets something pass names what the user was shown: without it, nothing is decided.
+                    if (string.IsNullOrEmpty(r.ExpectedPath)) return PipeResponse.Fail(BadRequest);
                     if (!SeesGroup(engine, session, r.Id!)) return PipeResponse.Fail(NotFound);
-                    return Outcome(engine, session, engine.Release(r.Id!));
+                    return Outcome(engine, session, engine.Release(r.Id!, r.ExpectedPath));
 
                 case Ops.KeepBlocked:
                     if (!SeesNotice(engine, session, r.Id!)) return PipeResponse.Fail(NotFound);
                     return KeepBlocked(engine, session, r.Id!);
 
                 case Ops.AllowNetwork:
+                    if (string.IsNullOrEmpty(r.ExpectedPath)) return PipeResponse.Fail(BadRequest);
                     if (!SeesNotice(engine, session, r.Id!)) return PipeResponse.Fail(NotFound);
                     return engine.AllowNetwork(r.Id!, r.WholeFolder, r.ExpectedPath) switch
                     {
@@ -100,7 +104,7 @@ namespace Fabx.Service
             done ? Fresh(engine, session) : PipeResponse.Fail(failure);
 
         private static PipeResponse Outcome(FabxEngine engine, int? session, GroupOutcome outcome) =>
-            outcome == GroupOutcome.Done ? Fresh(engine, session) : PipeResponse.Fail(NotFound);
+            outcome == GroupOutcome.Done ? Fresh(engine, session) : PipeResponse.Fail(outcome == GroupOutcome.Changed ? Ops.ChangedError : NotFound);
 
         private static bool SeesGroup(FabxEngine engine, int? session, string id) => engine.Status(session).Frozen.Any(g => g.Group == id);
 

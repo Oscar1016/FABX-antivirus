@@ -128,6 +128,9 @@ namespace Fabx.Ui
         public string ApproveMaybeDoneFormat => Get();
         public string ApproveAlreadyOpen => Get();
         public string InvalidSignature => Get();
+        public string ValidSignatureNoName => Get();
+        public string ApproveSubjectGone => Get();
+        public string ApiFailedFormat => Get();
 
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
@@ -144,6 +147,7 @@ namespace Fabx.Ui
         public string MenuPendingAlerts(int count) => F(MenuPendingAlertsFormat, count);
         public string MenuWithoutInternet(int count) => F(MenuWithoutInternetFormat, count);
         public string ApproveFailed(string reason) => F(ApproveFailedFormat, Fmt.Visible(reason));
+        public string ApiFailed(string api, int code) => F(ApiFailedFormat, api, code);
         public string ApproveMaybeDone(string reason) => F(ApproveMaybeDoneFormat, Fmt.Visible(reason));
 
         private static readonly Dictionary<string, string> EsMap = new()
@@ -237,6 +241,9 @@ namespace Fabx.Ui
             ["ApproveMaybeDoneFormat"] = "No se recibió respuesta de FABX ({0}). Puede que sí se haya hecho: mira el historial antes de repetirlo.",
             ["ApproveAlreadyOpen"] = "Ya hay una confirmación abierta. Termina con ella primero.",
             ["InvalidSignature"] = "firma no válida",
+            ["ValidSignatureNoName"] = "firma válida (sin nombre)",
+            ["ApproveSubjectGone"] = "El programa de este aviso ya no está. No se ha hecho nada: ciérralo desde la bandeja de FABX.",
+            ["ApiFailedFormat"] = "{0} falló (código {1})",
         };
 
         private static readonly Dictionary<string, string> EnMap = new()
@@ -330,6 +337,9 @@ namespace Fabx.Ui
             ["ApproveMaybeDoneFormat"] = "FABX did not answer ({0}). It may have been done: check the history before trying again.",
             ["ApproveAlreadyOpen"] = "A confirmation is already open. Finish with it first.",
             ["InvalidSignature"] = "invalid signature",
+            ["ValidSignatureNoName"] = "valid signature (no name)",
+            ["ApproveSubjectGone"] = "The program of this alert is gone. Nothing was done: close it from the FABX tray.",
+            ["ApiFailedFormat"] = "{0} failed (code {1})",
         };
 
         // After the maps: static initializers run in textual order.

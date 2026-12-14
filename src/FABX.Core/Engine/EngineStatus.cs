@@ -57,6 +57,8 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
         /// <summary>Whether "Cerrar" will move a program file to the quarantine (the same rule <see cref="FabxEngine.Close"/> follows).</summary>
         [DataMember(Name = "quarantinesFile")] public bool QuarantinesFile { get; set; }
+        /// <summary>True when the culprit's row is gone: there is no program to show, so the helper must not release the group.</summary>
+        [DataMember(Name = "subjectMissing")] public bool SubjectMissing { get; set; }
     }
 
     /// <summary>A program without internet that the user has not decided about.</summary>

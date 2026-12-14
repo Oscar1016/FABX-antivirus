@@ -30,8 +30,9 @@ namespace Fabx.Ui
             WriteRow(writer, t.ColDate, t.ColWhat, t.ColProgram, t.ColResource);
             foreach (var e in entries)
             {
-                var cells = HistoryRows.Entry(e);
-                WriteRow(writer, cells[0], Safe(privacy, cells[1]), Safe(privacy, cells[2]), Safe(privacy, cells[3]));
+                // Raw values first (the privacy step must see the real names, hidden characters included); markers go on last.
+                WriteRow(writer, Fmt.LocalDateTime(e.TimeUtc),
+                    Safe(privacy, string.IsNullOrWhiteSpace(e.Reason) ? e.Verdict : e.Reason), Safe(privacy, e.ImagePath), Safe(privacy, e.Resource));
             }
             writer.Flush();
         }
@@ -42,7 +43,8 @@ namespace Fabx.Ui
             Write(entries, writer, userName, profilesRoot, texts, profileFolderName);
         }
 
-        private static string Safe(ExportPrivacy privacy, string cell) => Neutralize(privacy.Apply(cell));
+        private static string Safe(ExportPrivacy privacy, string? raw) =>
+            Neutralize(Fmt.Visible(privacy.Apply(string.IsNullOrWhiteSpace(raw) ? Texts.Dash : raw!)));
 
         /// <summary>A cell that starts like a formula would run in a spreadsheet: an apostrophe makes it plain text.</summary>
         private static string Neutralize(string s) => s.Length > 0 && "=+-@\t\r".IndexOf(s[0]) >= 0 ? "'" + s : s;

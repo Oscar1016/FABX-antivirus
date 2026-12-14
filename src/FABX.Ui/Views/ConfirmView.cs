@@ -6,9 +6,13 @@ namespace Fabx.Ui
     /// <summary>What the elevated helper's confirmation window shows: who, from where, and what saying yes means.</summary>
     public sealed record ConfirmView(string Title, string ProgramName, string ImagePath, string Signer, string Sha256, string Consequence, string YesText)
     {
+        /// <summary>The program the confirmation is about (and the one the service is told about): the launcher of a browser driven through debugging, else the culprit.</summary>
+        internal static MemberView SubjectOf(FrozenGroupView g) =>
+            g.Kind == FreezeKind.BrowserDebug && g.Launcher != null ? g.Launcher : g.Culprit ?? new MemberView();
+
         public static ConfirmView ForRelease(FrozenGroupView g, Texts t)
         {
-            var subject = g.Kind == FreezeKind.BrowserDebug && g.Launcher != null ? g.Launcher : g.Culprit ?? new MemberView();
+            var subject = SubjectOf(g);
             var name = Fmt.FileName(subject.ImagePath);
             string title, consequence, yes;
             switch (g.Kind)

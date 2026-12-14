@@ -302,6 +302,20 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void No_answer_after_the_request_was_written_is_an_AnswerLostException()
+        {
+            var name = NewName();
+            var server = StartServer(name, (_, _, _) => { Thread.Sleep(3000); return Ok(); }, _ => PeerLevel.Tray);
+            try
+            {
+                var client = TestClient(name);
+                var ex = Record.Exception(() => client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(1)));
+                Assert.IsType<AnswerLostException>(ex);   // the server had the whole request: it may have acted on it
+            }
+            finally { server.Dispose(); }
+        }
+
+        [Fact]
         public void A_handler_that_throws_gives_an_error_and_the_server_keeps_serving()
         {
             var name = NewName();
@@ -713,7 +727,7 @@ namespace Fabx.Core.Tests
                     t.Start();
                 }
                 foreach (var t in threads) Assert.True(t.Join(TimeSpan.FromSeconds(10)));
-                foreach (var e in errors) Assert.IsType<TimeoutException>(e);
+                foreach (var e in errors) Assert.IsType<TimeoutException>(Assert.IsType<AnswerLostException>(e).InnerException);   // written, never answered
                 Assert.Equal(4, Volatile.Read(ref waiting));
 
                 // The handler still holds all four (the gate is closed), yet the same client is served: at its limit, the connections

@@ -13,6 +13,15 @@ namespace Fabx.Core.Ipc
         public UntrustedServerException(string message) : base(message) { }
     }
 
+    /// <summary>
+    /// The request was written completely but the answer never came (timeout, the server closed, a bad answer): the server may have
+    /// acted on it. Failures before the write completes are never this.
+    /// </summary>
+    public sealed class AnswerLostException : IOException
+    {
+        public AnswerLostException(string message, Exception inner) : base(message, inner) { }
+    }
+
     /// <summary>The tray's and the helper's side: one request, one response, and a check of who the server is first.</summary>
     public sealed class FabxPipeClient
     {
@@ -73,7 +82,11 @@ namespace Fabx.Core.Ipc
                 ExceptionDispatchInfo.Capture(writeError).Throw();
                 throw;
             }
-            return Messages.ParseResponse(bytes) ?? throw new IOException("respuesta no válida");
+            catch (Exception e) when (e is TimeoutException || e is IOException || e is ObjectDisposedException || e is InvalidOperationException || e is InvalidDataException)
+            {
+                throw new AnswerLostException(e.Message, e);   // the write finished: the server had the request
+            }
+            return Messages.ParseResponse(bytes) ?? throw new AnswerLostException("respuesta no válida", new IOException("respuesta no válida"));
         }
 
         private static TimeSpan Left(DateTime deadline)

@@ -37,7 +37,7 @@ namespace Fabx.Ui
 
         /// <summary>
         /// The arguments for <c>FABX.Approve.exe</c>: the verb, the id as one quoted token and optionally <c>--folder</c>. Null when the
-        /// id could not be one single safe token (empty, a quote, a backslash or a control character).
+        /// id could not be one single safe token (see <see cref="IsSafeId"/>: empty, a quote, a trailing backslash or a control character).
         /// </summary>
         public static string? ApproveArguments(string verb, string id, bool folder)
         {

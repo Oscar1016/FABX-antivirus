@@ -259,12 +259,45 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
-        public void A_release_request_has_no_expected_path()
+        public void A_release_request_carries_the_subject_path_the_confirmation_showed()
         {
             var h = new Harness { Answer = true };
             h.Status.Frozen.Add(Group());
             h.Run("release", "g1");
-            Assert.Null(Assert.Single(h.Decisions).ExpectedPath);
+            Assert.Equal(@"C:\Users\ana\Downloads\Hack Launcher.exe", Assert.Single(h.Decisions).ExpectedPath);
+
+            // A browser driven through debugging: what is shown, and so sent, is the launcher.
+            h.Sent.Clear();
+            var browser = Group("g2");
+            browser.Kind = FreezeKind.BrowserDebug;
+            browser.Culprit = new MemberView { ImagePath = @"C:\Program Files\Chrome\chrome.exe", SignatureState = "Valid", Signer = "Google LLC" };
+            browser.Launcher = new MemberView { ImagePath = @"C:\Users\ana\Downloads\Launcher.exe", SignatureState = "Unsigned" };
+            h.Status.Frozen.Add(browser);
+            h.Run("release", "g2");
+            Assert.Equal(@"C:\Users\ana\Downloads\Launcher.exe", Assert.Single(h.Decisions).ExpectedPath);
+            Assert.Equal(@"C:\Users\ana\Downloads\Launcher.exe", h.Asked.Last().ImagePath);
+        }
+
+        [Fact]
+        public void A_group_whose_subject_is_gone_is_never_released()
+        {
+            var h = new Harness { Answer = true };
+            var group = Group();
+            group.SubjectMissing = true;
+            h.Status.Frozen.Add(group);
+            Assert.Equal(2, h.Run("release", "g1"));
+            Assert.Empty(h.Asked);
+            Assert.Empty(h.Decisions);
+            Assert.Equal(Es.ApproveSubjectGone, Assert.Single(h.Messages));
+
+            // A subject without a path cannot be named to the service either.
+            h.Messages.Clear();
+            var nameless = Group("g2");
+            nameless.Culprit.ImagePath = "";
+            h.Status.Frozen.Add(nameless);
+            Assert.Equal(2, h.Run("release", "g2"));
+            Assert.Empty(h.Asked);
+            Assert.Equal(Es.ApproveSubjectGone, Assert.Single(h.Messages));
         }
 
         [Fact]
@@ -287,6 +320,23 @@ namespace Fabx.Ui.Tests
             Assert.Equal(2, h.Run("allow-network", id + "\\"));   // a trailing backslash would escape the closing quote
         }
 
+        [Theory]
+        [InlineData(typeof(TimeoutException))]
+        [InlineData(typeof(IOException))]
+        [InlineData(typeof(UntrustedServerException))]
+        public void An_error_before_the_request_was_written_says_it_could_not_be_done(Type error)
+        {
+            var h = new Harness { Answer = true };
+            h.Status.Frozen.Add(Group());
+            var calls = 0;
+            var messages = new List<string>();
+            var flow = new ConfirmFlow(
+                r => ++calls == 1 ? new PipeResponse { Ok = true, Status = h.Status } : throw (Exception)Activator.CreateInstance(error, "no conecta")!,
+                _ => true, messages.Add, Es);
+            Assert.Equal(2, flow.Run(new[] { "release", "g1" }));
+            Assert.Equal(Es.ApproveFailed("no conecta"), Assert.Single(messages));
+        }
+
         [Fact]
         public void A_transport_error_after_the_yes_says_it_may_have_been_done()
         {
@@ -295,7 +345,7 @@ namespace Fabx.Ui.Tests
             var calls = 0;
             var messages = new List<string>();
             var flow = new ConfirmFlow(
-                r => ++calls == 1 ? new PipeResponse { Ok = true, Status = h.Status } : throw new TimeoutException("sin respuesta"),
+                r => ++calls == 1 ? new PipeResponse { Ok = true, Status = h.Status } : throw new AnswerLostException("sin respuesta", new TimeoutException()),
                 _ => true, messages.Add, Es);
             Assert.Equal(2, flow.Run(new[] { "release", "g1" }));
             Assert.Equal(Es.ApproveMaybeDone("sin respuesta"), Assert.Single(messages));

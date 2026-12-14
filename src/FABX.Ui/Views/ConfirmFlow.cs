@@ -62,7 +62,10 @@ namespace Fabx.Ui
             {
                 var group = status.Frozen.FirstOrDefault(g => g.Group == id);
                 if (group == null) return Missing();
+                var subjectPath = ConfirmView.SubjectOf(group).ImagePath;
+                if (group.SubjectMissing || string.IsNullOrWhiteSpace(subjectPath)) { _notify(_t.ApproveSubjectGone); return Failed; }
                 view = ConfirmView.ForRelease(group, _t);
+                shownPath = subjectPath;
             }
             else
             {
@@ -78,12 +81,13 @@ namespace Fabx.Ui
 
             PipeResponse decision;
             try { decision = _send(new PipeRequest { Op = verb, Id = id, WholeFolder = folder, ExpectedPath = shownPath }); }
-            catch (Exception e) when (IsTransportError(e))
+            catch (AnswerLostException e)
             {
-                // The request may have been written and carried out; only the answer is missing.
+                // The request was written completely and may have been carried out; only the answer is missing.
                 _notify(_t.ApproveMaybeDone(e.Message));
                 return Failed;
             }
+            catch (Exception e) when (IsTransportError(e)) { return Fail(e.Message); }   // it never got there
             if (decision.Ok) return Done;
             if (decision.Error == Ops.ChangedError) { _notify(_t.ApproveChanged); return Failed; }
             return Fail(decision.Error ?? "?");

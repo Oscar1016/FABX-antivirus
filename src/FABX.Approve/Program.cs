@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Security.Principal;
 using System.Windows.Forms;
 using Fabx.Core.Ipc;
@@ -34,9 +35,10 @@ namespace Fabx.Approve
                 }
 
                 // Defence in depth: a .NET profiler named in the environment loads before Main and could approve for itself (diseno 5.1).
-                if (HasProfilerVariables())
+                var profilers = ProfilerEnvironment.Offending(Environment.GetEnvironmentVariables().Keys.Cast<object>().Select(k => k?.ToString() ?? ""));
+                if (profilers.Count > 0)
                 {
-                    Show(texts.ApproveUnsafeEnvironment, texts, theme);
+                    Show(texts.ApproveUnsafeEnvironment(profilers), texts, theme);
                     return ConfirmFlow.Failed;
                 }
 
@@ -65,19 +67,6 @@ namespace Fabx.Approve
                 catch (Exception shown) { Trace.WriteLine("FABX approve: " + shown); }
                 return ConfirmFlow.Failed;
             }
-        }
-
-        /// <summary>COR_ENABLE_PROFILING, any COR_PROFILER* or COMPlus_* variable in this process's environment.</summary>
-        internal static bool HasProfilerVariables()
-        {
-            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
-            {
-                var name = (entry.Key as string) ?? "";
-                if (name.Equals("COR_ENABLE_PROFILING", StringComparison.OrdinalIgnoreCase)
-                    || name.StartsWith("COR_PROFILER", StringComparison.OrdinalIgnoreCase)
-                    || name.StartsWith("COMPlus_", StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            return false;
         }
 
         private static bool IsElevated()

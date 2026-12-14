@@ -169,6 +169,18 @@ namespace Fabx.Core.State
         }
     }
 
+    /// <summary>A firewall rule that "Permitir internet" meant to remove but could not: the self-check retries exactly this path.</summary>
+    [DataContract]
+    public sealed class PendingUnblock
+    {
+        /// <summary>The approval that asked for it (if it is gone, the rule stays).</summary>
+        [DataMember(Name = "approvalId")] public string ApprovalId { get; set; } = "";
+        [DataMember(Name = "path")] public string Path { get; set; } = "";
+
+        [OnDeserializing]
+        private void SetDefaults(StreamingContext _) => ApprovalId = Path = "";
+    }
+
     // Lists are created on first read: the serializer does not run constructors or initializers.
     [DataContract]
     public sealed class FabxState
@@ -179,6 +191,7 @@ namespace Fabx.Core.State
         private List<string>? _quarantinedNetwork;
         private List<QuarantinedFile>? _quarantinedFiles;
         private List<NetworkNotice>? _networkNotices;
+        private List<PendingUnblock>? _pendingUnblocks;
 
         [DataMember(Name = "installedUtc")] public DateTime InstalledUtc { get; set; }
         /// <summary>
@@ -194,6 +207,8 @@ namespace Fabx.Core.State
         /// <summary>Program files moved to the file quarantine.</summary>
         [DataMember(Name = "quarantinedFiles")] public List<QuarantinedFile> QuarantinedFiles { get => _quarantinedFiles ??= new List<QuarantinedFile>(); set => _quarantinedFiles = value; }
         /// <summary>Programs without internet waiting for the user's decision.</summary>
+        /// <summary>Rules to remove later (see <see cref="PendingUnblock"/>).</summary>
+        [DataMember(Name = "pendingUnblocks")] public List<PendingUnblock> PendingUnblocks { get => _pendingUnblocks ??= new List<PendingUnblock>(); set => _pendingUnblocks = value; }
         [DataMember(Name = "networkNotices")] public List<NetworkNotice> NetworkNotices { get => _networkNotices ??= new List<NetworkNotice>(); set => _networkNotices = value; }
     }
 }

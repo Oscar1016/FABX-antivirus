@@ -363,7 +363,7 @@ namespace Fabx.Core.Engine
 
                 try { ApplySelfCheck(_actions.SelfCheck(RunningQuarantinedImages())); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
-                try { RemoveRulesOfApprovedPrograms(); }
+                try { RetryPendingUnblocks(); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
                 lock (_gate) Save();
             }
@@ -757,13 +757,22 @@ namespace Fabx.Core.Engine
                 return new FileChoice(null, role == MemberRole.Launcher ? "no se encontró el programa que lanzó el navegador" : "no se encontró el programa que causó el aviso");
             if (member.ImagePath.Length == 0) return new FileChoice(null, "se desconoce la ruta del programa");
             if (!PathRules.IsUserWritable(member.ImagePath)) return new FileChoice(null, "el programa no está en una carpeta del usuario");
-            if (FileQuarantine.IsProtectedPath(member.ImagePath)) return new FileChoice(null, "el archivo está protegido por los administradores");
+            // Strings only: ChooseFile runs under the engine's lock. The owner check reads the disk and runs outside it (ChooseFileChecked).
+            if (FileQuarantine.IsProtectedByPath(member.ImagePath)) return new FileChoice(null, "el archivo está protegido por los administradores");
             // Only a validly signed interpreter (python.org, Node...): the threat is its script. A same-named file with no valid
             // signature (a stealer called cmd.exe in Downloads) is moved like any other culprit.
             if (member.SignatureState == nameof(SignatureState.Valid) && ProcessRules.IsScriptHost(config, IdentityOf(member)))
                 return new FileChoice(null, "es un intérprete de scripts firmado: el peligro es el script, no el intérprete");
             if (!FileQuarantine.IsSha256Hex(member.Sha256)) return new FileChoice(null, "no se conoce la huella (SHA-256) del programa");
             return new FileChoice(member, "");
+        }
+
+        /// <summary><see cref="ChooseFile"/> plus the owner rule of the file quarantine (disk access: never call it under <c>_gate</c>).</summary>
+        private static FileChoice ChooseFileChecked(FabxConfig config, IReadOnlyList<PendingFreeze> group)
+        {
+            var choice = ChooseFile(config, group);
+            return choice.File is { } file && FileQuarantine.IsOwnedByAdmins(file.ImagePath)
+                ? new FileChoice(null, "el archivo está protegido por los administradores") : choice;
         }
 
         internal static PendingFreeze? FileToQuarantine(FabxConfig config, IReadOnlyList<PendingFreeze> group) => ChooseFile(config, group).File;
@@ -911,7 +920,7 @@ namespace Fabx.Core.Engine
             try
             {
                 var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit) ?? members[0];
-                var choice = ChooseFile(_config, members);
+                var choice = ChooseFileChecked(_config, members);   // outside the lock: reads the file's owner
                 var file = choice.File;
                 var ended = new HashSet<PendingFreeze>();
                 var alreadyGone = false;
@@ -971,6 +980,15 @@ namespace Fabx.Core.Engine
         internal const int MaxStatusGroups = 100;
         internal const int MaxStatusNotices = 200;
         internal const int MaxStatusApprovals = 200;
+        internal const int MaxStatusMembers = 50;
+
+        /// <summary>Whether "Es mío" is remembered for the group's kind (the program it approves has a valid signer or a hash).</summary>
+        private static bool CanRememberRelease(PendingFreeze culprit, PendingFreeze? launcher) => culprit.Kind switch
+        {
+            FreezeKind.GuardedFile or FreezeKind.AdminRun => Approvals.CanApprove(IdentityOf(culprit)),
+            FreezeKind.BrowserDebug => launcher is not null && Approvals.CanApprove(IdentityOf(launcher)),
+            _ => false,
+        };
 
         private static readonly TimeSpan MaxWait = TimeSpan.FromDays(1);
 
@@ -1097,6 +1115,7 @@ namespace Fabx.Core.Engine
             List<string> paths;
             ProcessIdentity identity;
             string? folder = null;
+            string approvalId;
             lock (_gate)
             {
                 if (FindNotice(noticeId) is not { } notice) return AllowOutcome.Failed;
@@ -1109,16 +1128,20 @@ namespace Fabx.Core.Engine
                 {
                     folder = FolderOf(imagePath);
                     if (folder.Length == 0 || !PathRules.IsFolderApprovable(folder, _options.Profiles)) return AllowOutcome.Failed;
-                    if (!_state.Approvals.Any(a => a.Kind == ApprovalKind.Network && SamePath(a.Folder, folder)))
-                        _state.Approvals.Add(new Approval { Id = Approvals.NewId(), Kind = ApprovalKind.Network, Folder = folder, CreatedUtc = DateTime.UtcNow });
+                    var folderApproval = _state.Approvals.FirstOrDefault(a => a.Kind == ApprovalKind.Network && SamePath(a.Folder, folder));
+                    if (folderApproval is null)
+                        _state.Approvals.Add(folderApproval = new Approval { Id = Approvals.NewId(), Kind = ApprovalKind.Network, Folder = folder, CreatedUtc = DateTime.UtcNow });
+                    approvalId = folderApproval.Id ?? "";
                 }
                 else
                 {
-                    if (!Approvals.IsApproved(_state, ApprovalKind.Network, identity, null))
+                    var approval = Approvals.Find(_state, ApprovalKind.Network, identity, null);
+                    if (approval is null)
                     {
                         if (!Approvals.CanApprove(identity)) return AllowOutcome.Failed;
-                        _state.Approvals.Add(Approvals.For(ApprovalKind.Network, identity, null));
+                        _state.Approvals.Add(approval = Approvals.For(ApprovalKind.Network, identity, null));
                     }
+                    approvalId = approval.Id ?? "";
                 }
                 Save();
             }
@@ -1163,6 +1186,10 @@ namespace Fabx.Core.Engine
                     _quarantinedImages.Remove(key);
                     _quarantined.Remove(key);
                 }
+                // The rules that stay are exactly these paths: the self-check retries them, and nothing else.
+                foreach (var path in targets.Where(p => !Cleared(p)))
+                    if (!_state.PendingUnblocks.Any(u => u.ApprovalId == approvalId && SamePath(u.Path, path)))
+                        _state.PendingUnblocks.Add(new PendingUnblock { ApprovalId = approvalId, Path = path });
                 Save();
             }
             Bump();
@@ -1174,22 +1201,72 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>
-        /// The self-check's part of "Permitir internet": a program that is approved by now (its approval was saved, but its rule could not
-        /// be removed then) has its rules taken off and its notice cleared, the same way <see cref="AllowNetwork(string, bool, string)"/> does.
+        /// The self-check's part of "Permitir internet": retries the rules that an approval meant to remove and could not (<see
+        /// cref="FabxState.PendingUnblocks"/>), and nothing else. A path whose approval is gone, or that now belongs to a program nobody approved
+        /// (a reused path, a new notice), stays blocked and leaves the list; a path that is done leaves it too.
         /// </summary>
-        private void RemoveRulesOfApprovedPrograms()
+        private void RetryPendingUnblocks()
         {
-            var blocked = BlockedPathsNow();
-            if (blocked.Count == 0) return;
-            List<(string Id, string Name)> approved;
-            lock (_gate)
-                approved = _state.NetworkNotices
-                    .Where(n => Approvals.IsApproved(_state, ApprovalKind.Network, IdentityOf(n), null) && PathsOf(n).Any(p => blocked.Contains(p, StringComparer.OrdinalIgnoreCase)))
-                    .Select(n => (n.Id, Path.GetFileName(n.ImagePath))).ToList();
-            foreach (var (id, name) in approved)
+            List<PendingUnblock> work;
+            lock (_gate) work = _state.PendingUnblocks.ToList();
+            if (work.Count == 0) return;
+            foreach (var item in work)
             {
-                SafeAlert(new EngineAlert(Verdict.LogOnly, $"autocomprobación: {name} ya está aprobado para internet; se quita su regla del firewall", null, null, DateTime.UtcNow));
-                AllowNetwork(id, false, null);
+                var attempt = false;
+                lock (_gate)
+                {
+                    if (_state.Approvals.Any(a => a.Id == item.ApprovalId) && !BelongsToUnapprovedProgram(item.Path)) attempt = true;
+                    else _state.PendingUnblocks.Remove(item);   // kept blocked
+                }
+                if (!attempt) continue;
+                SafeUnblock(item.Path);
+                var done = !BlockedPathsNow().Contains(item.Path, StringComparer.OrdinalIgnoreCase);
+                if (!done) continue;   // still there: tried again at the next check
+                lock (_gate)
+                {
+                    _state.PendingUnblocks.Remove(item);
+                    ClearPathLocked(item.Path);
+                }
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"autocomprobación: quitada la regla pendiente de {Path.GetFileName(item.Path)}", null, null, DateTime.UtcNow));
+            }
+            lock (_gate) Save();
+            Bump();
+        }
+
+        /// <summary>Under <c>_gate</c>: whether a notice, or a quarantined process, of that path belongs to a program that is not approved for internet.</summary>
+        private bool BelongsToUnapprovedProgram(string path)
+        {
+            if (_state.NetworkNotices.Any(n => PathsOf(n).Contains(path, StringComparer.OrdinalIgnoreCase) && !Approvals.IsApproved(_state, ApprovalKind.Network, IdentityOf(n), null)))
+                return true;
+            foreach (var q in _quarantinedImages)
+                // (A quarantined process always has its notice too, checked above; its identity is only known when FABX identified it itself.)
+                if (SamePath(q.Value, path) && _identities.TryGetValue(q.Key, out var who) && !Approvals.IsApproved(_state, ApprovalKind.Network, who, null)) return true;
+            return false;
+        }
+
+        /// <summary>Under <c>_gate</c>: the rule of this path is gone, so its notice (when nothing else is left of it) and its quarantine memory go too.</summary>
+        private void ClearPathLocked(string path)
+        {
+            foreach (var n in _state.NetworkNotices.ToList())
+            {
+                var all = PathsOf(n);
+                if (!all.Contains(path, StringComparer.OrdinalIgnoreCase)) continue;
+                var left = all.Where(p => !SamePath(p, path)).ToList();
+                if (left.Count == 0)
+                {
+                    _state.NetworkNotices.Remove(n);
+                    if (n.Sha256.Length > 0) _state.QuarantinedNetwork.RemoveAll(h => SamePath(h, n.Sha256));
+                }
+                else
+                {
+                    n.Paths = left;
+                    if (!left.Contains(n.ImagePath, StringComparer.OrdinalIgnoreCase)) n.ImagePath = left[left.Count - 1];
+                }
+            }
+            foreach (var key in _quarantinedImages.Where(q => SamePath(q.Value, path)).Select(q => q.Key).ToList())
+            {
+                _quarantinedImages.Remove(key);
+                _quarantined.Remove(key);
             }
         }
 
@@ -1440,6 +1517,7 @@ namespace Fabx.Core.Engine
             var status = new EngineStatus { Version = version, EngineId = _engineId };
             bool Visible(int session) => sessionId is not { } wanted || session == wanted || session == -1;
             var folders = new List<(NetworkNoticeView View, string Path)>();
+            var moves = new List<(FrozenGroupView View, string Path)>();
             lock (_gate)
             {
                 status.Learning = DecisionEngine.InLearning(_state, _config, now);
@@ -1452,21 +1530,28 @@ namespace Fabx.Core.Engine
                     var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit) ?? members[0];
                     if (!Visible(culprit.SessionId)) continue;
                     var launcher = members.FirstOrDefault(p => p.Role == MemberRole.Launcher);
-                    status.Frozen.Add(new FrozenGroupView
+                    var choice = ChooseFile(_config, members);
+                    var view = new FrozenGroupView
                     {
                         Group = group.Key,
                         Kind = culprit.Kind,
                         Culprit = ViewOf(culprit),
                         Launcher = launcher is null ? null : ViewOf(launcher),
                         Parent = culprit.Kind == FreezeKind.QuarantinedChild && members.FirstOrDefault(m => m.HasParent) is { } withParent ? ParentViewOf(withParent) : null,
-                        Members = members.Select(ViewOf).ToList(),
+                        Members = members.Take(MaxStatusMembers).Select(ViewOf).ToList(),
+                        OmittedMembers = Math.Max(0, members.Count - MaxStatusMembers),
+                        CanRemember = CanRememberRelease(culprit, launcher),
+                        StaysWithoutInternet = culprit.Kind == FreezeKind.AdminRun && PathRules.IsUserWritable(culprit.ImagePath)
+                            && !Approvals.IsApproved(_state, ApprovalKind.Network, IdentityOf(culprit), null),
                         Reason = culprit.Reason,
                         ResourceLabel = culprit.ResourceLabel,
                         FrozenUtc = culprit.FrozenUtc,
                         SessionId = culprit.SessionId,
-                        QuarantinesFile = ChooseFile(_config, members).File is not null,
+                        QuarantinesFile = choice.File is not null,
                         SubjectMissing = SubjectOf(members) is null,
-                    });
+                    };
+                    status.Frozen.Add(view);
+                    if (choice.File is { } file) moves.Add((view, file.ImagePath));
                 }
                 status.Frozen.Sort((a, b) => a.FrozenUtc.CompareTo(b.FrozenUtc));
                 if (capped && status.Frozen.Count > MaxStatusGroups)
@@ -1502,7 +1587,9 @@ namespace Fabx.Core.Engine
                         Id = a.Id ?? "", Kind = a.Kind, Signer = a.Signer, ExeName = a.ExeName, Sha256 = a.Sha256, Folder = a.Folder, Resource = a.Resource, CreatedUtc = a.CreatedUtc,
                     });
             }
-            // Path work outside the lock.
+            // Path work and disk access outside the lock.
+            foreach (var (view, path) in moves)
+                if (FileQuarantine.IsOwnedByAdmins(path)) view.QuarantinesFile = false;
             foreach (var (view, path) in folders)
                 view.FolderApprovable = FolderOf(path) is { Length: > 0 } folder && PathRules.IsFolderApprovable(folder, _options.Profiles);
             lock (_recentGate)
@@ -1865,7 +1952,8 @@ namespace Fabx.Core.Engine
                 // Every shell of one quarantined program is one group: 30 "cmd /c" are one alert, not 30 windows.
                 var groupKey = QuarantinedGroupKey(quarantinedParent);
                 group = new FreezeGroup(groupKey, FreezeKind.QuarantinedChild, null, null);
-                role = _state.Pending.Any(p => p.GroupKey == groupKey) ? MemberRole.Child : MemberRole.Culprit;
+                // The first shell is the culprit; a later one only when the group has none left (its first shell is gone).
+                role = _state.Pending.Any(p => p.GroupKey == groupKey && p.Role == MemberRole.Culprit) ? MemberRole.Child : MemberRole.Culprit;
                 parentOfShell = quarantinedParent;
             }
             else

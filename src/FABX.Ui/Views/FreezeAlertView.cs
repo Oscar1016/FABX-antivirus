@@ -81,6 +81,7 @@ namespace Fabx.Ui
             var members = g.Members.Count > 0 ? g.Members : g.Culprit != null ? new List<MemberView> { g.Culprit } : new List<MemberView>();
             sb.Append("\r\n").Append(t.MembersLabel).Append(":\r\n");
             foreach (var m in members) AppendMember(sb, m, t, withRole: true);
+            if (g.OmittedMembers > 0) sb.Append("- ").Append(t.MoreMembers(g.OmittedMembers)).Append("\r\n");
             return sb.ToString();
         }
 

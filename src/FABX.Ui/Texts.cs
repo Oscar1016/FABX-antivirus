@@ -104,6 +104,13 @@ namespace Fabx.Ui
         public string ConsequenceDecoy => Get();
         public string ConsequenceGuardedFile => Get();
         public string ConsequenceAdmin => Get();
+        public string ConsequenceAdminNoInternet => Get();
+        public string ConsequenceAdminNotRemembered => Get();
+        public string ConsequenceGuardedFileNotRemembered => Get();
+        public string ConsequenceBrowserNotRememberedFormat => Get();
+        public string ConsequenceShellsFormat => Get();
+        public string AProgramWithoutInternet => Get();
+        public string MoreMembersFormat => Get();
         public string ConsequenceOther => Get();
         public string ConsequenceQuarantinedChildFormat => Get();
         public string ConsequenceBrowserFormat => Get();
@@ -136,7 +143,7 @@ namespace Fabx.Ui
         public string ApproveSubjectGone => Get();
         public string ApiFailedFormat => Get();
         public string ApproveRuleLater => Get();
-        public string ApproveUnsafeEnvironment => Get();
+        public string ApproveUnsafeEnvironmentFormat => Get();
 
         // Alerts for programs without internet, the tray's states
         public string CloseParentFormat => Get();
@@ -159,6 +166,11 @@ namespace Fabx.Ui
         /// <param name="program">The shell or browser that goes on.</param>
         /// <param name="parent">The program without internet that controls it.</param>
         public string ConsequenceQuarantinedChild(string program, string parent) => F(ConsequenceQuarantinedChildFormat, program, parent);
+        public string ConsequenceBrowserNotRemembered(string launcher, string browser) => F(ConsequenceBrowserNotRememberedFormat, launcher, browser);
+        public string ConsequenceShells(int count) => F(ConsequenceShellsFormat, count);
+        public string MoreMembers(int count) => F(MoreMembersFormat, count);
+        /// <summary>The variables found in the helper's environment, named.</summary>
+        public string ApproveUnsafeEnvironment(IEnumerable<string> names) => F(ApproveUnsafeEnvironmentFormat, string.Join(", ", names));
         public string CloseParent(string parent) => F(CloseParentFormat, parent);
         public string MoreInHistory(int count) => F(MoreInHistoryFormat, count);
         public string ConsequenceFolder(string folder) => F(ConsequenceFolderFormat, folder);
@@ -237,7 +249,14 @@ namespace Fabx.Ui
             ["YesAllowFolder"] = "Sí, permitir la carpeta",
             ["ConsequenceDecoy"] = "Se reanuda y FABX retira este cebo, porque lo toma por la aplicación real. No se recuerda nada más.",
             ["ConsequenceGuardedFile"] = "Se reanuda y se recuerda como permitido para este archivo: no volverá a avisarte de que lo lea. Si es un ladrón, podrá leer tus archivos protegidos.",
-            ["ConsequenceAdmin"] = "Se recordará que puede ejecutarse como administrador. Seguirá sin internet, salvo que también se lo permitas.",
+            ["ConsequenceAdmin"] = "Se recordará que puede ejecutarse como administrador.",
+            ["ConsequenceAdminNoInternet"] = "Seguirá sin internet, salvo que también se lo permitas.",
+            ["ConsequenceAdminNotRemembered"] = "FABX no puede recordarlo (no tiene huella ni firma válida): se reanuda sin más y volverá a avisarte.",
+            ["ConsequenceGuardedFileNotRemembered"] = "Se reanuda, pero FABX no puede recordarlo (no tiene huella ni firma válida): volverá a avisarte si lo lee otra vez. Si es un ladrón, podrá leer tus archivos protegidos.",
+            ["ConsequenceBrowserNotRememberedFormat"] = "Se reanuda, pero FABX no puede recordarlo (el lanzador {0} no tiene huella ni firma válida). {0} podrá seguir controlando {1}: si no es tuyo, puede leer tus cookies y contraseñas.",
+            ["ConsequenceShellsFormat"] = "Se reanudan {0} procesos de este grupo.",
+            ["AProgramWithoutInternet"] = "un programa sin internet",
+            ["MoreMembersFormat"] = "y {0} más",
             ["ConsequenceOther"] = "Se reanuda. No se recuerda nada: FABX volverá a avisarte si lo repite.",
             ["ConsequenceQuarantinedChildFormat"] = "{0} seguirá CON internet mientras {1}, que no tiene internet, lo controla: {1} podría enviar tus datos a través de él. No se recuerda nada.",
             ["ConsequenceBrowserFormat"] = "Se reanuda y se recuerda {0} como permitido para abrir navegadores en modo depuración. {0} podrá seguir controlando {1}: si no es tuyo, puede leer tus cookies y contraseñas.",
@@ -268,7 +287,7 @@ namespace Fabx.Ui
             ["ApproveSubjectGone"] = "El programa de este aviso ya no está. No se ha hecho nada: ciérralo desde la bandeja de FABX.",
             ["ApiFailedFormat"] = "{0} falló (código {1})",
             ["ApproveRuleLater"] = "Aprobado. La regla del firewall se quitará en la próxima comprobación.",
-            ["ApproveUnsafeEnvironment"] = "El ayudante de aprobación no se ejecuta con variables de depuración de .NET (COR_PROFILER, COMPlus_...). No se ha hecho nada.",
+            ["ApproveUnsafeEnvironmentFormat"] = "El ayudante de aprobación no se ejecuta con variables de depuración de .NET en el entorno: {0}. No se ha hecho nada.",
             ["CloseParentFormat"] = "Cerrar {0}",
             ["AlertSubjectGone"] = "No se puede dejar seguir: el programa de este aviso ya no está. Solo se puede cerrar.",
             ["ParentLabel"] = "Programa sin internet",
@@ -345,7 +364,14 @@ namespace Fabx.Ui
             ["YesAllowFolder"] = "Yes, allow the folder",
             ["ConsequenceDecoy"] = "It resumes and FABX removes this decoy, because it takes the program for the real application. Nothing else is remembered.",
             ["ConsequenceGuardedFile"] = "It resumes and is remembered as allowed for this file: FABX will not warn you when it reads it again. If it is a thief, it will be able to read your protected files.",
-            ["ConsequenceAdmin"] = "It will be remembered as allowed to run as administrator. It stays without internet unless you also allow that.",
+            ["ConsequenceAdmin"] = "It will be remembered as allowed to run as administrator.",
+            ["ConsequenceAdminNoInternet"] = "It stays without internet unless you also allow that.",
+            ["ConsequenceAdminNotRemembered"] = "FABX cannot remember it (it has no hash or valid signature): it just resumes and FABX will warn you again.",
+            ["ConsequenceGuardedFileNotRemembered"] = "It resumes, but FABX cannot remember it (it has no hash or valid signature): it will warn you if it reads the file again. If it is a thief, it will be able to read your protected files.",
+            ["ConsequenceBrowserNotRememberedFormat"] = "It resumes, but FABX cannot remember it (the launcher {0} has no hash or valid signature). {0} will keep controlling {1}: if it is not yours, it can read your cookies and passwords.",
+            ["ConsequenceShellsFormat"] = "{0} processes of this group resume.",
+            ["AProgramWithoutInternet"] = "a program without internet",
+            ["MoreMembersFormat"] = "and {0} more",
             ["ConsequenceOther"] = "It resumes. Nothing is remembered: FABX will warn you again if it does it again.",
             ["ConsequenceQuarantinedChildFormat"] = "{0} goes on WITH internet while {1}, which has no internet, controls it: {1} could send your data through it. Nothing is remembered.",
             ["ConsequenceBrowserFormat"] = "It resumes and {0} is remembered as allowed to open browsers in debugging mode. {0} will keep controlling {1}: if it is not yours, it can read your cookies and passwords.",
@@ -376,7 +402,7 @@ namespace Fabx.Ui
             ["ApproveSubjectGone"] = "The program of this alert is gone. Nothing was done: close it from the FABX tray.",
             ["ApiFailedFormat"] = "{0} failed (code {1})",
             ["ApproveRuleLater"] = "Approved. The firewall rule will be removed at the next check.",
-            ["ApproveUnsafeEnvironment"] = "The approval helper does not run with .NET debugging variables (COR_PROFILER, COMPlus_...). Nothing was done.",
+            ["ApproveUnsafeEnvironmentFormat"] = "The approval helper does not run with .NET debugging variables in its environment: {0}. Nothing was done.",
             ["CloseParentFormat"] = "Close {0}",
             ["AlertSubjectGone"] = "It cannot be let go: the program of this alert is gone. It can only be closed.",
             ["ParentLabel"] = "Program without internet",

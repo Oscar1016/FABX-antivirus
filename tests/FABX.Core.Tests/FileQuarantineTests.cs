@@ -120,6 +120,7 @@ namespace Fabx.Core.Tests
             var folder = TempFiles.NewDir("programa");
             var exe = Path.Combine(folder, "FABX.TestHelper.exe");
             File.Copy(TestHelper.Path, exe);
+            FileOwner.SetToCurrentUser(exe);
             var dir = TempFiles.NewDir("cuarentena");
             var psi = new System.Diagnostics.ProcessStartInfo(exe, "wait") { UseShellExecute = false, CreateNoWindow = true };
             using var running = System.Diagnostics.Process.Start(psi)!;   // its image is mapped: it cannot be deleted
@@ -192,25 +193,21 @@ namespace Fabx.Core.Tests
         [InlineData(TrustedInstaller)]
         public void A_file_owned_by_the_administrators_in_an_admin_only_folder_is_protected(string owner)
         {
-            var file = Secured(new FileSecurity(), owner, SystemSid);
-            var folder = Secured(new DirectorySecurity(), Admins, SystemSid, Admins);
-            Assert.True(FileQuarantine.IsAdminProtected(file, folder));
+            Assert.True(FileQuarantine.IsAdminProtected(Secured(new FileSecurity(), owner, SystemSid)));
         }
 
         [Fact]
-        public void A_file_the_user_owns_is_not_protected_even_in_an_admin_only_folder()
+        public void A_file_the_user_owns_is_not_protected_whatever_its_folder()
         {
-            var file = Secured(new FileSecurity(), WindowsIdentity.GetCurrent().User!.Value, SystemSid);
-            var folder = Secured(new DirectorySecurity(), Admins, SystemSid, Admins);
-            Assert.False(FileQuarantine.IsAdminProtected(file, folder));
+            Assert.False(FileQuarantine.IsAdminProtected(Secured(new FileSecurity(), WindowsIdentity.GetCurrent().User!.Value, SystemSid)));
+            Assert.False(FileQuarantine.IsAdminProtected(Secured(new FileSecurity(), Users, SystemSid)));
         }
 
         [Fact]
-        public void A_file_owned_by_the_administrators_in_a_folder_users_can_write_is_not_protected()
+        public void The_owner_alone_decides_even_in_a_folder_users_can_write()
         {
-            var file = Secured(new FileSecurity(), Admins, SystemSid);
-            var folder = Secured(new DirectorySecurity(), Admins, SystemSid, Users);
-            Assert.False(FileQuarantine.IsAdminProtected(file, folder));
+            // O1: a user-writable folder does not make an administrator-owned file the user's: SYSTEM must not move it for a user.
+            Assert.True(FileQuarantine.IsAdminProtected(Secured(new FileSecurity(), Admins, SystemSid, Users)));
         }
 
         [Fact]
@@ -218,11 +215,11 @@ namespace Fabx.Core.Tests
         {
             var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             var microsoft = Path.Combine(programData, "Microsoft");
-            Assert.True(FileQuarantine.IsProtectedPath(Path.Combine(microsoft, @"Windows Defender\x.exe")));
-            Assert.True(FileQuarantine.IsProtectedPath(Path.Combine(microsoft.ToUpperInvariant(), "x.exe")));
-            Assert.False(FileQuarantine.IsProtectedPath(Path.Combine(programData, @"Other\x.exe")));
-            Assert.False(FileQuarantine.IsProtectedPath(Path.Combine(microsoft + "Extra", "x.exe")));   // a sibling folder is not that folder
-            Assert.False(FileQuarantine.IsProtectedPath(TempFiles.NewFile("virus.exe")));
+            Assert.True(FileQuarantine.IsProtectedByPath(Path.Combine(microsoft, @"Windows Defender\x.exe")));
+            Assert.True(FileQuarantine.IsProtectedByPath(Path.Combine(microsoft.ToUpperInvariant(), "x.exe")));
+            Assert.False(FileQuarantine.IsProtectedByPath(Path.Combine(programData, @"Other\x.exe")));
+            Assert.False(FileQuarantine.IsProtectedByPath(Path.Combine(microsoft + "Extra", "x.exe")));   // a sibling folder is not that folder
+            Assert.False(FileQuarantine.IsProtectedByPath(TempFiles.NewFile("virus.exe")));
         }
 
         [Fact]
@@ -236,19 +233,13 @@ namespace Fabx.Core.Tests
         }
 
         [Fact, Trait("Category", "RequiresAdmin")]
-        public void An_administrator_owned_file_in_an_admin_only_folder_is_Protected_and_nothing_moves()
+        public void An_administrator_owned_file_is_Protected_whatever_its_folder_and_nothing_moves()
         {
             Elevation.RequireAdmin();
-            var folder = TempFiles.NewDir("solo-admins");
-            var info = new DirectoryInfo(folder);
-            var security = new DirectorySecurity();
-            security.SetOwner(new SecurityIdentifier(Admins));
-            security.SetAccessRuleProtection(true, false);
-            foreach (var sid in new[] { SystemSid, Admins })
-                security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-            info.SetAccessControl(security);
-            var file = Path.Combine(folder, "protegido.exe");
-            File.WriteAllText(file, "contenido");   // an elevated user's files are owned by Administrators
+            var file = TempFiles.NewFile("protegido.exe", "contenido");   // in an ordinary temp folder; NewFile makes the user its owner,
+            var admins = new FileSecurity();                              // so make Administrators the owner (an elevated user may)
+            admins.SetOwner(new SecurityIdentifier(Admins));
+            new FileInfo(file).SetAccessControl(admins);
             var dir = TempFiles.NewDir("cuarentena");
 
             var outcome = FileQuarantine.Move(file, ShaOf(file), dir);
@@ -256,7 +247,7 @@ namespace Fabx.Core.Tests
             Assert.Equal(QuarantineFileResult.Protected, outcome.Result);
             Assert.True(File.Exists(file));
             Assert.Empty(Directory.GetFiles(dir));
-            Assert.True(FileQuarantine.IsProtectedPath(file));   // ChooseFile uses the same rule on the path
+            Assert.True(FileQuarantine.IsOwnedByAdmins(file));   // ChooseFile's I/O part uses the same rule on the path
         }
 
         [Fact]

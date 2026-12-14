@@ -170,6 +170,7 @@ namespace Fabx.Service.Tests
                     var stealerDir = NewFolder("ladron");
                     StealerExe = CopyHelperAs(stealerDir, "ladron.exe");
                     using (var f = new FileStream(StealerExe, FileMode.Append, FileAccess.Write)) f.WriteByte(0);   // another hash
+                    FileOwner.SetToCurrentUser(StealerExe);   // elevated, the copy would be owned by Administrators and never moved
                     StealerSha = ProcessIdentity.Sha256Of(StealerExe);
                     Assert.NotEqual(ProcessIdentity.Sha256Of(Path.Combine(ClientsDir, Tray)), StealerSha);
 

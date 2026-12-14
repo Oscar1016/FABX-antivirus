@@ -147,6 +147,21 @@ namespace Fabx.Core.Tests
         }
     }
 
+    public static class FileOwner
+    {
+        /// <summary>
+        /// Makes the current user the file's owner. A file made by an elevated process is owned by Administrators, which FileQuarantine
+        /// refuses to move; tests of a move set the owner explicitly so they behave the same elevated and not.
+        /// </summary>
+        public static string SetToCurrentUser(string path)
+        {
+            var security = new FileSecurity();
+            security.SetOwner(WindowsIdentity.GetCurrent().User!);
+            new FileInfo(path).SetAccessControl(security);
+            return path;
+        }
+    }
+
     /// <summary>Temporary paths under a folder owned by this test run, deleted when the run ends.</summary>
     public static class TempFiles
     {
@@ -181,7 +196,7 @@ namespace Fabx.Core.Tests
         {
             var path = NewPath(relative);
             File.WriteAllText(path, content, Encoding.UTF8);
-            return path;
+            return FileOwner.SetToCurrentUser(path);
         }
 
         /// <summary>Reads lines while another process may still be writing the file.</summary>

@@ -23,10 +23,12 @@ No uses `--no-build` con `dotnet test`: `dotnet build` no actualiza la salida x6
 Tests que necesitan administrador (`Category=RequiresAdmin`): se ejecutan en una ventana elevada, solo con permiso del usuario (el aviso de UAC lo acepta él):
 
 ```powershell
-dotnet test --arch x64 --filter "Category=RequiresAdmin" --blame-hang-timeout 5m --blame-hang-dump-type none
+dotnet test tests/FABX.Core.Tests --arch x64 --filter "Category=RequiresAdmin" --blame-hang-timeout 5m --blame-hang-dump-type none
+dotnet test tests/FABX.Service.Tests --arch x64 --filter "Category=RequiresAdmin" --blame-hang-timeout 5m --blame-hang-dump-type none
+dotnet test tests/FABX.Ui.Tests --arch x64 --filter "Category=RequiresAdmin" --blame-hang-timeout 5m --blame-hang-dump-type none
 ```
 
-Elevados, añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSBUILDDISABLENODEREUSE=1`): si no, la ventana elevada se queda esperando a los procesos de compilación. `--blame-hang-timeout` corta un test colgado a los 5 minutos: si no, una ronda colgada sigue horas con un FABX vigilando el PC.
+Elevados también van de uno en uno (Core, Service y Ui, nunca en paralelo), y se añade `--disable-build-servers -p:UseSharedCompilation=false` (y `MSBUILDDISABLENODEREUSE=1`): si no, la ventana elevada se queda esperando a los procesos de compilación. `--blame-hang-timeout` corta un test colgado a los 5 minutos: si no, una ronda colgada sigue horas con un FABX vigilando el PC.
 
 - **Un proyecto detrás de otro:** primero `tests/FABX.Core.Tests`, después `tests/FABX.Service.Tests` y por último `tests/FABX.Ui.Tests`, nunca en paralelo. Si van en paralelo, el motor de un proyecto ve y congela los programas del otro. Dentro de `FABX.Service.Tests` los tests ya van uno detrás de otro (lo fija el propio proyecto): dos FABX en consola se quitan las sesiones ETW y se congelan los programas.
 - **Solo los programas del test:** el FABX en consola de los tests recibe `--only-descendants-of <PID del test>` y solo actúa sobre los programas que lanza el test; los del usuario no los toca. Un test nunca abre un cebo él mismo (ni para ver si existe): sería una apertura de cebo, y sin ese límite congelaría al propio test.

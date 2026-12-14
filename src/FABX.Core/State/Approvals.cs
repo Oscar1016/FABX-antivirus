@@ -13,11 +13,15 @@ namespace Fabx.Core.State
         /// invalidly signed one only by its exact hash (an updated file is asked about again). Network
         /// approvals also cover every program inside an approved folder.
         /// </summary>
-        public static bool IsApproved(FabxState state, ApprovalKind kind, ProcessIdentity who, string? resource)
+        public static bool IsApproved(FabxState state, ApprovalKind kind, ProcessIdentity who, string? resource) =>
+            Find(state, kind, who, resource) != null;
+
+        /// <summary>The approval <see cref="IsApproved"/> found, or null.</summary>
+        public static Approval? Find(FabxState state, ApprovalKind kind, ProcessIdentity who, string? resource)
         {
             var exe = ProcessRules.ExeName(who);
             var signed = IsSigned(who);
-            return state.Approvals.Any(a =>
+            return state.Approvals.FirstOrDefault(a =>
                 a.Kind == kind
                 && (resource is null || Same(a.Resource, resource))
                 && ((signed && Same(a.Signer, who.Signature.Signer) && Same(a.ExeName, exe))

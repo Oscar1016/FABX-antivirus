@@ -184,7 +184,10 @@ namespace Fabx.Service.Tests
         {
             var dir = TempFiles.NewDir("descargas");
             foreach (var name in new[] { exe }.Concat(alongside))
+            {
                 File.Copy(OutputFile(name), Path.Combine(dir, name));
+                FileOwner.SetToCurrentUser(Path.Combine(dir, name));   // an elevated run would leave it owned by Administrators, which is never moved
+            }
             return Path.Combine(dir, exe);
         }
     }

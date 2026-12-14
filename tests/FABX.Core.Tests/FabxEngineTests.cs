@@ -1601,6 +1601,138 @@ namespace Fabx.Core.Tests
             Assert.Empty(engine.CurrentState.NetworkNotices);   // nothing alive elsewhere: the notice goes
         }
 
+        [Fact] // N2: a retry only touches the paths the approval was meant for
+        public void A_folder_approval_whose_rules_stay_never_unblocks_a_path_outside_the_folder_later()
+        {
+            var profile = TestDecoys.Profile("ana");
+            var (engine, fake) = NewEngine(profile: profile);
+            var app = Path.Combine(profile.ProfileDir, @"AppData\Local\MyApp");
+            var inside = Path.Combine(app, "a.exe");
+            var outside = Path.Combine(profile.ProfileDir, "Downloads", "x.exe");
+            Started(engine, 987_520, inside, ShaA);
+            Started(engine, 987_521, outside, ShaB);
+            fake.UnblockWorks = false;
+            Assert.Equal(AllowOutcome.RuleLeft, engine.AllowNetwork(ShaA, wholeFolder: true, null));
+            var pending = Assert.Single(engine.CurrentState.PendingUnblocks);   // only what was meant: the path inside the folder
+            Assert.Equal(inside, pending.Path);
+            Assert.Equal(Assert.Single(engine.CurrentState.Approvals).Id, pending.ApprovalId);
+
+            fake.UnblockWorks = true;
+            fake.Unblocked.Clear();
+            engine.SelfCheck();
+
+            Assert.Equal(new[] { inside }, fake.Unblocked);
+            Assert.Contains(outside, fake.Blocked);
+            Assert.DoesNotContain(inside, fake.Blocked);
+            Assert.Empty(engine.CurrentState.PendingUnblocks);
+            Assert.Contains(fake.Alerts, a => a.Reason.Contains("autocomprobación: quitada la regla pendiente de a.exe"));
+            Assert.DoesNotContain(fake.Alerts, a => a.Reason.Contains("el usuario dio internet") && a.Reason.StartsWith("autocomprobación"));
+        }
+
+        [Fact] // N2: the path was reused by a program nobody approved
+        public void A_pending_unblock_for_a_path_now_used_by_an_unapproved_program_stays_blocked_and_is_dropped()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            Started(engine, 987_530, path, ShaA);
+            fake.UnblockWorks = false;
+            Assert.Equal(AllowOutcome.RuleLeft, engine.AllowNetwork(ShaA, false, null));
+            Started(engine, 987_531, path, ShaB);   // another program, unapproved, at the same path
+            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == ShaB);
+
+            fake.UnblockWorks = true;
+            fake.Unblocked.Clear();
+            engine.SelfCheck();
+
+            Assert.Empty(fake.Unblocked);
+            Assert.Contains(path, fake.Blocked);
+            Assert.Empty(engine.CurrentState.PendingUnblocks);
+            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == ShaB);
+        }
+
+        [Fact] // N1: a shell joining a group that lost its culprit becomes the culprit
+        public void A_shell_joining_a_group_without_a_culprit_becomes_its_culprit()
+        {
+            var (engine, _) = NewEngine();
+            using var parent = TestHelper.Start("wait");
+            try
+            {
+                var who = ProcessIdentity.Capture(parent.Id)!;
+                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
+                var key = FabxEngine.QuarantinedGroupKey(who);
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_540, StartTimeUtc = DateTime.UtcNow, ImagePath = @"C:\Windows\System32\cmd.exe", Group = key, Kind = FreezeKind.QuarantinedChild, Role = MemberRole.Child });
+                var shell = Shell(parent, 5);
+                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
+                Assert.Equal(MemberRole.Culprit, engine.CurrentState.Pending.Single(p => p.Pid == shell.Pid).Role);
+                Assert.Equal(shell.Pid, Assert.Single(engine.Status(null).Frozen).Culprit.Pid);
+                Assert.False(engine.Status(null).Frozen.Single().SubjectMissing);
+            }
+            finally { parent.Kill(); }
+        }
+
+        [Fact] // N4
+        public void A_group_view_lists_at_most_fifty_members_and_says_how_many_it_left_out()
+        {
+            var (engine, _) = NewEngine();
+            var now = DateTime.UtcNow;
+            for (var i = 0; i < 80; i++)
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 6000 + i, StartTimeUtc = now, ImagePath = $@"C:\Users\ana\Downloads\c{i}.exe", Group = "big", Kind = FreezeKind.Decoy, Role = i == 0 ? MemberRole.Culprit : MemberRole.Child, FrozenUtc = now });
+            var view = Assert.Single(engine.Status(null).Frozen);
+            Assert.Equal(50, view.Members.Count);
+            Assert.Equal(30, view.OmittedMembers);
+            Assert.Equal(6000, view.Members[0].Pid);   // the culprit stays in
+            Assert.Equal(0, NewEngineWithOneGroup().OmittedMembers);
+
+            FrozenGroupView NewEngineWithOneGroup()
+            {
+                var (e, _) = NewEngine();
+                e.CurrentState.Pending.Add(new PendingFreeze { Pid = 1, StartTimeUtc = now, ImagePath = @"C:\a.exe", Group = "s", FrozenUtc = now });
+                return e.Status(null).Frozen.Single();
+            }
+        }
+
+        [Fact] // N6: the texts say only what is true
+        public void The_view_says_whether_release_can_remember_and_whether_an_admin_program_has_no_internet()
+        {
+            var (engine, _) = NewEngine();
+            var now = DateTime.UtcNow;
+            PendingFreeze M(int pid, string group, FreezeKind kind, string image, string sha = "", string signer = "") => new()
+            {
+                Pid = pid, StartTimeUtc = now, ImagePath = image, Group = group, Kind = kind, Role = MemberRole.Culprit, Sha256 = sha, FrozenUtc = now,
+                SignatureState = signer.Length > 0 ? "Valid" : "Unsigned", Signer = signer.Length > 0 ? signer : null,
+            };
+            engine.CurrentState.Pending.Add(M(1, "guard-ok", FreezeKind.GuardedFile, @"C:\Users\ana\Downloads\a.exe", ShaA));
+            engine.CurrentState.Pending.Add(M(2, "guard-unknown", FreezeKind.GuardedFile, @"C:\Users\ana\Downloads\b.exe"));   // no hash, no signature
+            engine.CurrentState.Pending.Add(M(3, "admin-user", FreezeKind.AdminRun, @"C:\Users\ana\Downloads\c.exe", ShaB));
+            engine.CurrentState.Pending.Add(M(4, "admin-trusted-folder", FreezeKind.AdminRun, @"C:\Program Files\Foo\d.exe", new string('C', 64)));
+            engine.CurrentState.Pending.Add(M(5, "admin-approved", FreezeKind.AdminRun, @"C:\Users\ana\Downloads\e.exe", new string('D', 64)));
+            engine.CurrentState.Approvals.Add(new Approval { Id = "n", Kind = ApprovalKind.Network, Sha256 = new string('D', 64), CreatedUtc = now });
+
+            var groups = engine.Status(null, capped: false).Frozen.ToDictionary(g => g.Group);
+            Assert.True(groups["guard-ok"].CanRemember);
+            Assert.False(groups["guard-unknown"].CanRemember);
+            Assert.True(groups["admin-user"].CanRemember);
+            Assert.True(groups["admin-user"].StaysWithoutInternet);
+            Assert.False(groups["admin-trusted-folder"].StaysWithoutInternet);   // not in a user folder: never quarantined
+            Assert.False(groups["admin-approved"].StaysWithoutInternet);         // it has internet by approval
+        }
+
+        [Fact] // N3: the owner check reads the disk, so it never runs under the engine's lock; the path rules stay inside
+        public void The_status_promise_follows_the_path_rule_and_ChooseFile_does_no_disk_io()
+        {
+            var (engine, _) = NewEngine();
+            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            var now = DateTime.UtcNow;
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 1, StartTimeUtc = now, ImagePath = Path.Combine(programData, @"Microsoft\x\y.exe"), Group = "pd", Kind = FreezeKind.Decoy, Sha256 = ShaA, FrozenUtc = now });
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 2, StartTimeUtc = now, ImagePath = @"C:\Users\ana\Downloads\x.exe", Group = "ok", Kind = FreezeKind.Decoy, Sha256 = ShaA, FrozenUtc = now });
+            var groups = engine.Status(null).Frozen.ToDictionary(g => g.Group);
+            Assert.False(groups["pd"].QuarantinesFile);
+            Assert.True(groups["ok"].QuarantinesFile);
+            // A real file owned by this (non-elevated) user is moved by the rule too: the owner check says no to "protected".
+            var mine = TempFiles.NewFile("mio.exe");
+            Assert.False(FileQuarantine.IsOwnedByAdmins(mine));   // NewFile makes the current user the owner, elevated or not
+        }
+
         [Fact]
         public void AllowNetwork_for_a_whole_folder_refuses_Downloads_and_unblocks_every_program_inside_an_app_folder()
         {

@@ -58,6 +58,12 @@ namespace Fabx.Core.Engine
         /// <summary>For <see cref="FreezeKind.QuarantinedChild"/>: the program without internet that started the frozen shells; null for every other kind.</summary>
         [DataMember(Name = "parent", EmitDefaultValue = false)] public MemberView? Parent { get; set; }
         [DataMember(Name = "members")] public List<MemberView> Members { get; set; } = new();
+        /// <summary>Members left out of <see cref="Members"/> (it lists the first 50): the details say so.</summary>
+        [DataMember(Name = "omittedMembers")] public int OmittedMembers { get; set; }
+        /// <summary>Whether "Es mío" is remembered for this program (it has a valid signer or a hash); false: it only goes on, and FABX asks again.</summary>
+        [DataMember(Name = "canRemember")] public bool CanRemember { get; set; }
+        /// <summary>An administrator-run program that really has no internet (user folder, no network approval): trusting it does not give it any.</summary>
+        [DataMember(Name = "staysWithoutInternet")] public bool StaysWithoutInternet { get; set; }
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
         [DataMember(Name = "resourceLabel", EmitDefaultValue = false)] public string? ResourceLabel { get; set; }
         [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get => _FrozenUtc; set => _FrozenUtc = UtcTime.Of(value); } private DateTime _FrozenUtc = UtcTime.Min;

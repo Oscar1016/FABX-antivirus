@@ -23,7 +23,7 @@ namespace Fabx.Core.Quarantine
         NotARegularFile,
         Missing,
         Failed,
-        /// <summary>Owned by SYSTEM, the administrators or TrustedInstaller in a folder only they can change, or under %ProgramData%\Microsoft: SYSTEM never moves it.</summary>
+        /// <summary>Owned by SYSTEM, Administrators or TrustedInstaller (whatever its folder), or under %ProgramData%\Microsoft: SYSTEM never moves it.</summary>
         Protected,
     }
 
@@ -52,12 +52,11 @@ namespace Fabx.Core.Quarantine
             text is { Length: 64 } && text.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F');
 
         /// <summary>
-        /// A file only the administrators control: it is owned by SYSTEM, Administrators or TrustedInstaller and its folder is
-        /// admin-protected by the rule of <see cref="FolderAccess.SecurityIsSafe"/> (no one else can write, delete or change its
-        /// permissions). Moving it as SYSTEM would let a user-level request make SYSTEM remove an admin-only file.
+        /// A file the administrators own: its owner is SYSTEM, Administrators or TrustedInstaller, whatever its folder. Moving it as SYSTEM
+        /// would let a user-level request make SYSTEM remove a file that is not the user's (a user-writable folder does not make it so).
         /// </summary>
-        internal static bool IsAdminProtected(FileSystemSecurity file, FileSystemSecurity parent) =>
-            file.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner && FolderAccess.IsTrustedSid(owner.Value) && FolderAccess.SecurityIsSafe(parent);
+        internal static bool IsAdminProtected(FileSystemSecurity file) =>
+            file.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner && FolderAccess.IsTrustedSid(owner.Value);
 
         private static bool IsUnderProgramDataMicrosoft(string fullPath)
         {
@@ -65,20 +64,24 @@ namespace Fabx.Core.Quarantine
             return programData.Length > 0 && PathRules.IsInsideFolder(fullPath, Path.Combine(programData, "Microsoft"));
         }
 
+        /// <summary>The path rule of <see cref="Move"/> alone (under %ProgramData%\Microsoft): strings only, no disk access, safe under a lock.</summary>
+        internal static bool IsProtectedByPath(string path)
+        {
+            try { return IsUnderProgramDataMicrosoft(Path.GetFullPath(path)); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+        }
+
         /// <summary>
-        /// The same refusal as <see cref="Move"/> on the path alone, so the alert never promises a move that will be refused: under
-        /// %ProgramData%\Microsoft, or (when the file can be read) <see cref="IsAdminProtected"/>. A file that cannot be read is not
-        /// called protected here; <see cref="Move"/> decides again on the handle it holds.
+        /// The owner rule of <see cref="Move"/> on the path, so the alert never promises a move that will be refused: reads the file's
+        /// owner (disk access: never under a lock). A file that cannot be read is not called protected here; <see cref="Move"/> decides
+        /// again on the handle it holds.
         /// </summary>
-        internal static bool IsProtectedPath(string path)
+        internal static bool IsOwnedByAdmins(string path)
         {
             try
             {
-                var full = Path.GetFullPath(path);
-                if (IsUnderProgramDataMicrosoft(full)) return true;
-                var info = new FileInfo(full);
-                if (!info.Exists || info.Directory is not { } folder) return false;
-                return IsAdminProtected(info.GetAccessControl(AccessControlSections.Owner), folder.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner));
+                var info = new FileInfo(Path.GetFullPath(path));
+                return info.Exists && IsAdminProtected(info.GetAccessControl(AccessControlSections.Owner));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException) { return false; }
         }
@@ -119,10 +122,7 @@ namespace Fabx.Core.Quarantine
                 FileSecurity fileSecurity;
                 using (var probe = new FileStream(new SafeFileHandle(handle.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, 4096, isAsync: false))
                     fileSecurity = probe.GetAccessControl();
-                var parent = Path.GetDirectoryName(full);
-                if (parent is null) return QuarantineFileResult.Failed;
-                if (IsAdminProtected(fileSecurity, new DirectoryInfo(parent).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner)))
-                    return QuarantineFileResult.Protected;
+                if (IsAdminProtected(fileSecurity)) return QuarantineFileResult.Protected;
 
                 var expected = expectedSha256.ToUpperInvariant();
                 var final = Path.Combine(quarantineDirectory, expected + ".bin");

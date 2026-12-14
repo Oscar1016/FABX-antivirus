@@ -31,6 +31,8 @@ namespace Fabx.Ui.Tests
                 ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
                 FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
                 QuarantinesFile = quarantines,
+                CanRemember = true,
+                StaysWithoutInternet = kind == FreezeKind.AdminRun,
             };
             g.Culprit.Role = MemberRole.Culprit;
             g.Members.Add(g.Culprit);
@@ -501,6 +503,76 @@ namespace Fabx.Ui.Tests
             Assert.Contains(es2, ConfirmView.ForRelease(Group(kind), Es).Consequence);
             Assert.Contains(en1, ConfirmView.ForRelease(Group(kind), En).Consequence);
             Assert.Contains(en2, ConfirmView.ForRelease(Group(kind), En).Consequence);
+        }
+
+        [Fact] // N6: GuardedFile and BrowserDebug say "remembered" only when the service can remember
+        public void The_confirmation_does_not_promise_to_remember_what_cannot_be_remembered()
+        {
+            foreach (var kind in new[] { FreezeKind.GuardedFile, FreezeKind.BrowserDebug, FreezeKind.AdminRun })
+            {
+                var g = Group(kind);
+                g.CanRemember = false;
+                foreach (var t in new[] { Es, En })
+                {
+                    var text = ConfirmView.ForRelease(g, t).Consequence;
+                    Assert.DoesNotContain(t == Es ? "se recuerda" : "is remembered", text.Replace("No se recuerda", "").Replace("not remembered", ""), StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains(t == Es ? "no puede recordarlo" : "cannot remember it", text);
+                }
+            }
+        }
+
+        [Fact] // N6: "stays without internet" only when it really has none
+        public void An_admin_program_that_is_not_quarantined_is_not_said_to_stay_without_internet()
+        {
+            var quarantined = Group(FreezeKind.AdminRun);
+            Assert.Contains("sin internet", ConfirmView.ForRelease(quarantined, Es).Consequence);
+            Assert.Contains("without internet", ConfirmView.ForRelease(quarantined, En).Consequence);
+            var free = Group(FreezeKind.AdminRun);
+            free.StaysWithoutInternet = false;
+            Assert.DoesNotContain("sin internet", ConfirmView.ForRelease(free, Es).Consequence);
+            Assert.DoesNotContain("without internet", ConfirmView.ForRelease(free, En).Consequence);
+            Assert.Contains("administrador", ConfirmView.ForRelease(free, Es).Consequence);   // the rest is still said
+        }
+
+        [Fact] // nits: a missing parent is named in words, and several shells are counted
+        public void The_quarantined_child_confirmation_names_the_parent_in_words_and_counts_the_shells()
+        {
+            var g = Group(FreezeKind.QuarantinedChild);
+            g.Parent = null;
+            var text = ConfirmView.ForRelease(g, Es).Consequence;
+            Assert.Contains("un programa sin internet", text);
+            Assert.DoesNotContain("—", text);
+            Assert.DoesNotContain("procesos de este grupo", text);   // one process: nothing to count
+            Assert.Contains("a program without internet", ConfirmView.ForRelease(g, En).Consequence);
+
+            var many = Group(FreezeKind.QuarantinedChild);
+            many.Members.Add(new MemberView { Pid = 11, ImagePath = @"C:\Windows\System32\cmd.exe", Role = MemberRole.Child });
+            many.Members.Add(new MemberView { Pid = 12, ImagePath = @"C:\Windows\System32\cmd.exe", Role = MemberRole.Child });
+            Assert.Contains("3 procesos de este grupo", ConfirmView.ForRelease(many, Es).Consequence);
+            Assert.Contains("3 processes of this group", ConfirmView.ForRelease(many, En).Consequence);
+        }
+
+        [Fact] // N4
+        public void The_details_say_how_many_members_were_left_out()
+        {
+            var g = Group(FreezeKind.Decoy);
+            g.OmittedMembers = 30;
+            Assert.Contains("y 30 más", FreezeAlertView.From(g, Es).Details);
+            Assert.Contains("and 30 more", FreezeAlertView.From(g, En).Details);
+            Assert.DoesNotContain("más", FreezeAlertView.From(Group(FreezeKind.Decoy), Es).Details.Replace("Programas", ""));
+        }
+
+        [Fact] // item 7: the helper's profiler check is a pure function, and the message names what it found
+        public void The_profiler_guard_finds_the_dotnet_profiler_variables_and_names_them()
+        {
+            Assert.Empty(ProfilerEnvironment.Offending(new[] { "PATH", "TEMP", "CORECLR_ENABLE_PROFILING", "COR_X" }));   // CORECLR_* is .NET Core's, COR_X is not a profiler variable
+            var found = ProfilerEnvironment.Offending(new[] { "path", "cor_enable_profiling", "COR_PROFILER_PATH", "COMPlus_Foo", "complus_zap", "COR_PROFILER" });
+            Assert.Equal(new[] { "COMPlus_Foo", "COR_PROFILER", "COR_PROFILER_PATH", "cor_enable_profiling", "complus_zap" }.OrderBy(x => x, StringComparer.OrdinalIgnoreCase),
+                found.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+            var message = Es.ApproveUnsafeEnvironment(found);
+            Assert.Contains("COR_PROFILER_PATH", message);
+            Assert.Contains("complus_zap", message);
+            Assert.Contains("COR_PROFILER_PATH", En.ApproveUnsafeEnvironment(found));
         }
 
         [Fact] // a new kind must get its own consequence text, not the old catch-all

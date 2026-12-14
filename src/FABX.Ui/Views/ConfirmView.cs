@@ -19,19 +19,25 @@ namespace Fabx.Ui
             switch (g.Kind)
             {
                 case FreezeKind.AdminRun:
-                    title = t.ConfirmAdminTitle; consequence = t.AdminWarning + " " + t.ConsequenceAdmin; yes = t.YesTrust;
+                    // Each sentence only when it is true: it is remembered only if the service can, and it stays without internet only if it has none.
+                    title = t.ConfirmAdminTitle; yes = t.YesTrust;
+                    consequence = t.AdminWarning + " " + (g.CanRemember ? t.ConsequenceAdmin : t.ConsequenceAdminNotRemembered)
+                        + (g.StaysWithoutInternet ? " " + t.ConsequenceAdminNoInternet : "");
                     break;
                 case FreezeKind.BrowserDebug:
-                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceBrowser(name, Fmt.FileName(g.Culprit?.ImagePath)); yes = t.YesRelease;
+                    title = t.ConfirmReleaseTitle; yes = t.YesRelease;
+                    consequence = g.CanRemember ? t.ConsequenceBrowser(name, Fmt.FileName(g.Culprit?.ImagePath)) : t.ConsequenceBrowserNotRemembered(name, Fmt.FileName(g.Culprit?.ImagePath));
                     break;
                 case FreezeKind.QuarantinedChild:
-                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceQuarantinedChild(name, Fmt.FileName(g.Parent?.ImagePath)); yes = t.YesRelease;
+                    title = t.ConfirmReleaseTitle; yes = t.YesRelease;
+                    consequence = t.ConsequenceQuarantinedChild(name, g.Parent == null ? t.AProgramWithoutInternet : Fmt.FileName(g.Parent.ImagePath))
+                        + (g.Members.Count > 1 ? " " + t.ConsequenceShells(g.Members.Count) : "");
                     break;
                 case FreezeKind.Decoy:
                     title = t.ConfirmReleaseTitle; consequence = t.ConsequenceDecoy; yes = t.YesRelease;
                     break;
                 case FreezeKind.GuardedFile:
-                    title = t.ConfirmReleaseTitle; consequence = t.ConsequenceGuardedFile; yes = t.YesRelease;
+                    title = t.ConfirmReleaseTitle; consequence = g.CanRemember ? t.ConsequenceGuardedFile : t.ConsequenceGuardedFileNotRemembered; yes = t.YesRelease;
                     break;
                 default:
                     title = t.ConfirmReleaseTitle; consequence = t.ConsequenceOther; yes = t.YesRelease;

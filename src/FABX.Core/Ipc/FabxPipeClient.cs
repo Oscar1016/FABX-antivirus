@@ -51,8 +51,9 @@ namespace Fabx.Core.Ipc
             Send(request, request.Op == Ops.Status && request.AfterVersion >= 0 ? LongPollTimeout : DefaultTimeout);
 
         /// <exception cref="UntrustedServerException">The program serving the pipe is not the expected one; nothing was sent.</exception>
-        /// <exception cref="TimeoutException">No server, or no answer in time.</exception>
-        /// <exception cref="IOException">The connection failed.</exception>
+        /// <exception cref="TimeoutException">No server accepted the connection in time, or the request could not be written in time: the answer is not waited for.</exception>
+        /// <exception cref="IOException">The connection failed before the request was written completely: nothing was done.</exception>
+        /// <exception cref="AnswerLostException">The request was written completely but the answer never came (timeout, the server closed, a bad answer): the server may have acted. It is an <see cref="IOException"/> too.</exception>
         public PipeResponse Send(PipeRequest request, TimeSpan timeout)
         {
             var deadline = DateTime.UtcNow + timeout;

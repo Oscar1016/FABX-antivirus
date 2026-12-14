@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FABX.Ui.Tests" />
+    <InternalsVisibleTo Include="FABX.Approve" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\FABX.Core\FABX.Core.csproj" />

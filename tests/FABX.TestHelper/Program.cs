@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
+using Fabx.Core.Ipc;
 
 namespace Fabx.TestHelper
 {
@@ -23,7 +24,34 @@ namespace Fabx.TestHelper
                 case "wait": Thread.Sleep(Timeout.Infinite); return 0;
                 case "connect" when args.Length == 4: return Connect(args[1], args[2], args[3]);
                 case "hold" when args.Length == 3: return Hold(args[1], args[2]);
+                case "pipe" when args.Length >= 3: return Pipe(args);
                 default: return Usage();
+            }
+        }
+
+        // pipe <expectedServerImage> <op> [id] [--folder] [--expected <path>]: one request on FABX's pipe, as this program's image
+        // (a test copies it as FABX.Tray.exe or FABX.Approve.exe). Prints the response JSON; exit 0 if Ok, 1 if not, 2 on an exception.
+        private static int Pipe(string[] args)
+        {
+            try
+            {
+                var request = new PipeRequest { Op = args[2] };
+                for (var i = 3; i < args.Length; i++)
+                {
+                    if (args[i] == "--folder") request.WholeFolder = true;
+                    else if (args[i] == "--expected" && i + 1 < args.Length) request.ExpectedPath = args[++i];
+                    else if (request.Id == null) request.Id = args[i];
+                    else return Usage();
+                }
+                var response = new FabxPipeClient(PipeNames.Main, args[1]).Send(request);
+                var bytes = Messages.Serialize(response);
+                using (var stdout = Console.OpenStandardOutput()) stdout.Write(bytes, 0, bytes.Length);
+                return response.Ok ? 0 : 1;
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(e.GetType().Name + ": " + e.Message);
+                return 2;
             }
         }
 
@@ -108,7 +136,7 @@ namespace Fabx.TestHelper
 
         private static int Usage()
         {
-            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile>");
+            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | pipe <serverExe> <op> [id] [--folder] [--expected <path>]");
             return 1;
         }
     }

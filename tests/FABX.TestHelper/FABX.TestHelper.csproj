@@ -4,4 +4,7 @@
     <RootNamespace>Fabx.TestHelper</RootNamespace>
     <AssemblyTitle>FABX test helper (plays "another process" in tests)</AssemblyTitle>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FABX.Core\FABX.Core.csproj" />
+  </ItemGroup>
 </Project>

@@ -1,8 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
-using Fabx.Ui;
 
-namespace Fabx.Approve
+namespace Fabx.Ui
 {
     /// <summary>
     /// One helper at a time. The mutex lives in a private namespace whose boundary is the Administrators group, so only an elevated

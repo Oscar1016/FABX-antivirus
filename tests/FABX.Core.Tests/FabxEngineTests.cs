@@ -1619,6 +1619,7 @@ namespace Fabx.Core.Tests
 
             fake.UnblockWorks = true;
             fake.Unblocked.Clear();
+            var alertsBefore = fake.Alerts.Count;
             engine.SelfCheck();
 
             Assert.Equal(new[] { inside }, fake.Unblocked);
@@ -1626,7 +1627,7 @@ namespace Fabx.Core.Tests
             Assert.DoesNotContain(inside, fake.Blocked);
             Assert.Empty(engine.CurrentState.PendingUnblocks);
             Assert.Contains(fake.Alerts, a => a.Reason.Contains("autocomprobación: quitada la regla pendiente de a.exe"));
-            Assert.DoesNotContain(fake.Alerts, a => a.Reason.Contains("el usuario dio internet") && a.Reason.StartsWith("autocomprobación"));
+            Assert.DoesNotContain(fake.Alerts.Skip(alertsBefore), a => a.Reason.Contains("el usuario dio internet"));   // the self-check's own words only
         }
 
         [Fact] // N2: the path was reused by a program nobody approved
@@ -1707,6 +1708,7 @@ namespace Fabx.Core.Tests
             engine.CurrentState.Pending.Add(M(4, "admin-trusted-folder", FreezeKind.AdminRun, @"C:\Program Files\Foo\d.exe", new string('C', 64)));
             engine.CurrentState.Pending.Add(M(5, "admin-approved", FreezeKind.AdminRun, @"C:\Users\ana\Downloads\e.exe", new string('D', 64)));
             engine.CurrentState.Approvals.Add(new Approval { Id = "n", Kind = ApprovalKind.Network, Sha256 = new string('D', 64), CreatedUtc = now });
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaB, ImagePath = @"C:\Users\ana\Downloads\c.exe", Sha256 = ShaB, Enforced = true });
 
             var groups = engine.Status(null, capped: false).Frozen.ToDictionary(g => g.Group);
             Assert.True(groups["guard-ok"].CanRemember);
@@ -1717,8 +1719,136 @@ namespace Fabx.Core.Tests
             Assert.False(groups["admin-approved"].StaysWithoutInternet);         // it has internet by approval
         }
 
+        [Fact] // N3: the owner check reads the disk, so it never runs under the engine's lock
+        public void The_owner_check_never_runs_under_the_engines_lock_and_only_for_the_groups_that_are_shown()
+        {
+            var (engine, _) = NewEngine();
+            var now = DateTime.UtcNow;
+            for (var i = 0; i < 120; i++)
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 7000 + i, StartTimeUtc = now.AddSeconds(i), ImagePath = $@"C:\Users\ana\Downloads\o{i}.exe", Group = "o" + i, Kind = FreezeKind.Decoy, Sha256 = ShaA, FrozenUtc = now.AddSeconds(i) });
+            var calls = 0;
+            engine.OwnerCheck = _ =>
+            {
+                Interlocked.Increment(ref calls);
+                Assert.False(Monitor.IsEntered(engine.GateForTests), "the owner is read under the engine's lock");
+                return false;
+            };
+            var status = engine.Status(null);
+            Assert.Equal(100, status.Frozen.Count);
+            Assert.Equal(100, calls);   // not for the 20 groups the cap left out
+            Assert.All(status.Frozen, g => Assert.True(g.QuarantinesFile));
+
+            engine.OwnerCheck = path => { Assert.False(Monitor.IsEntered(engine.GateForTests)); return true; };
+            Assert.All(engine.Status(null).Frozen, g => Assert.False(g.QuarantinesFile));   // an administrator-owned file is not promised
+            Assert.Equal(GroupOutcome.Done, engine.Close("o119"));
+            Assert.DoesNotContain(engine.CurrentState.QuarantinedFiles, f => f.OriginalPath.EndsWith("o119.exe"));
+        }
+
+        [Fact] // item 4: CloseProgram keeps a group whole only when its file can really move, owner included
+        public void CloseProgram_keeps_a_group_for_its_file_only_when_the_owner_rule_lets_it_move()
+        {
+            foreach (var adminOwned in new[] { false, true })
+            {
+                var (engine, fake) = NewEngine();
+                engine.OwnerCheck = _ => adminOwned;
+                var who = Started(engine, 987_560, @"C:\Users\ana\Downloads\x.exe", ShaA);   // the quarantined program is also the frozen culprit
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_560, StartTimeUtc = who.StartTimeUtc, ImagePath = @"C:\Users\ana\Downloads\x.exe", Group = "keep", Kind = FreezeKind.Decoy, Role = MemberRole.Culprit, Sha256 = ShaA, FrozenUtc = DateTime.UtcNow });
+                fake.KillResult = true;
+                Assert.True(engine.CloseProgram(ShaA, null));
+                Assert.Contains(fake.Killed, k => k.Pid == 987_560);
+                // The program was ended, but its group goes only when there is no file to move.
+                Assert.Equal(!adminOwned, engine.CurrentState.Pending.Any(p => p.Group == "keep"));
+            }
+        }
+
+        [Fact] // item 1: failing to ask the firewall is "unknown", never "no rules"
+        public void A_failed_firewall_enumeration_is_unknown_not_empty()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            Started(engine, 987_570, path, ShaA);
+            fake.BlockedPathsFail = true;
+            Assert.Equal(AllowOutcome.RuleLeft, engine.AllowNetwork(ShaA, false, null));   // unblocked, but nothing can confirm it
+            Assert.Single(engine.CurrentState.Approvals);
+            Assert.Equal(path, Assert.Single(engine.CurrentState.PendingUnblocks).Path);
+            Assert.Single(engine.CurrentState.NetworkNotices);                              // not cleared on a guess
+
+            engine.SelfCheck();   // still cannot ask: the entry and the notice stay
+            Assert.Equal(path, Assert.Single(engine.CurrentState.PendingUnblocks).Path);
+            Assert.Single(engine.CurrentState.NetworkNotices);
+
+            fake.BlockedPathsFail = false;
+            fake.Blocked.Clear();   // the rule is really gone
+            engine.SelfCheck();
+            Assert.Empty(engine.CurrentState.PendingUnblocks);
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+        }
+
+        [Fact] // item 7: a dropped pending unblock is said in the history
+        public void A_pending_unblock_that_is_dropped_is_written_to_the_history()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\x.exe";
+            Started(engine, 987_580, path, ShaA);
+            fake.UnblockWorks = false;
+            Assert.Equal(AllowOutcome.RuleLeft, engine.AllowNetwork(ShaA, false, null));
+            Assert.True(engine.RemoveApproval(Assert.Single(engine.CurrentState.Approvals).Id!));   // the approval is gone: the rule must stay
+            fake.UnblockWorks = true;
+            engine.SelfCheck();
+            Assert.Empty(engine.CurrentState.PendingUnblocks);
+            Assert.Contains(path, fake.Blocked);
+            Assert.Contains(fake.Alerts, a => a.Reason.Contains("autocomprobación") && a.Reason.Contains("x.exe") && a.Reason.Contains("se queda"));
+        }
+
+        [Fact] // item 6: a status always fits in one pipe message, whatever the state holds
+        public void A_status_of_a_huge_state_serializes_well_under_one_megabyte()
+        {
+            var (engine, _) = NewEngine();
+            var now = DateTime.UtcNow;
+            var longPath = @"C:\Users\ana\Downloads\" + new string('d', 200) + ".exe";
+            var longReason = new string('r', 150);
+            for (var g = 0; g < 400; g++)
+                for (var m = 0; m < 60; m++)
+                    engine.CurrentState.Pending.Add(new PendingFreeze
+                    {
+                        Pid = 10_000 + g * 100 + m, StartTimeUtc = now, ImagePath = longPath, Reason = longReason, Group = "g" + g, Kind = FreezeKind.Decoy,
+                        Role = m == 0 ? MemberRole.Culprit : MemberRole.Child, Sha256 = ShaA, Signer = new string('s', 60), SignatureState = "Valid", FrozenUtc = now.AddSeconds(g), SessionId = 1,
+                    });
+            for (var i = 0; i < 500; i++)
+                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "n" + i, ImagePath = longPath, Reason = longReason, Signer = new string('s', 60), TimeUtc = now.AddSeconds(i), SessionId = 1 });
+            for (var i = 0; i < 500; i++)
+                engine.CurrentState.Approvals.Add(new Approval { Id = "a" + i, Kind = ApprovalKind.Network, Signer = new string('s', 60), ExeName = new string('e', 100), Sha256 = ShaA, Folder = longPath, CreatedUtc = now.AddSeconds(i) });
+
+            var status = engine.Status(null);
+            var bytes = Fabx.Core.Ipc.Messages.Serialize(new Fabx.Core.Ipc.PipeResponse { Ok = true, Status = status });
+            Assert.True(bytes.Length < 700_000, "status is " + bytes.Length + " bytes");
+            Assert.True(status.Frozen.Sum(f => f.Members.Count) <= FabxEngine.MaxStatusTotalMembers);
+            Assert.Equal(400, status.Frozen.Count + status.OmittedFrozen);
+            Assert.Equal("g399", status.Frozen.Last().Group);   // the oldest groups are the ones left out
+        }
+
+        [Fact] // item 3: "stays without internet" only when the block really applies
+        public void An_admin_program_is_said_to_stay_without_internet_only_when_its_rule_applies()
+        {
+            var (engine, _) = NewEngine();
+            var now = DateTime.UtcNow;
+            PendingFreeze Admin(int pid, string group, string sha) => new() { Pid = pid, StartTimeUtc = now, ImagePath = @"C:\Users\ana\Downloads\" + group + ".exe", Group = group, Kind = FreezeKind.AdminRun, Role = MemberRole.Culprit, Sha256 = sha, SignatureState = "Unsigned", FrozenUtc = now };
+            engine.CurrentState.Pending.Add(Admin(1, "enforced", ShaA));
+            engine.CurrentState.Pending.Add(Admin(2, "fwoff", ShaB));
+            engine.CurrentState.Pending.Add(Admin(3, "nonotice", new string('C', 64)));
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = @"C:\Users\ana\Downloads\enforced.exe", Sha256 = ShaA, Enforced = true });
+            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaB, ImagePath = @"C:\Users\ana\Downloads\fwoff.exe", Sha256 = ShaB, Enforced = false });
+            var groups = engine.Status(null, capped: false).Frozen.ToDictionary(g => g.Group);
+            Assert.True(groups["enforced"].StaysWithoutInternet);
+            Assert.False(groups["enforced"].KeepsInternet);
+            Assert.False(groups["fwoff"].StaysWithoutInternet);   // the rule exists but Windows does not apply it
+            Assert.True(groups["fwoff"].KeepsInternet);
+            Assert.False(groups["nonotice"].StaysWithoutInternet);   // no rule could be made
+            Assert.True(groups["nonotice"].KeepsInternet);
+        }
+
         [Fact] // N3: the owner check reads the disk, so it never runs under the engine's lock; the path rules stay inside
-        public void The_status_promise_follows_the_path_rule_and_ChooseFile_does_no_disk_io()
+        public void The_status_promise_follows_the_path_rule()
         {
             var (engine, _) = NewEngine();
             var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
@@ -2459,7 +2589,9 @@ namespace Fabx.Core.Tests
             }
         }
         public int BlockedPathsCalls;
-        public IReadOnlyList<string> BlockedPaths() { Interlocked.Increment(ref BlockedPathsCalls); lock (Frozen) return Blocked.ToArray(); }
+        /// <summary>The firewall cannot be asked: <see cref="BlockedPaths"/> says "unknown" (null), which is not "no rules".</summary>
+        public bool BlockedPathsFail { get; set; }
+        public IReadOnlyList<string>? BlockedPaths() { Interlocked.Increment(ref BlockedPathsCalls); lock (Frozen) return BlockedPathsFail ? null : Blocked.ToArray(); }
         /// <summary>What the next file quarantines report.</summary>
         public QuarantineFileResult FileResult { get; set; } = QuarantineFileResult.Moved;
         public FileQuarantineOutcome QuarantineFile(string path, string sha256)
@@ -2523,7 +2655,7 @@ namespace Fabx.Core.Tests
         public bool ResumeFully(int pid, DateTime startUtc) => _inner.ResumeFully(pid, startUtc);
         public bool Kill(int pid, DateTime startUtc) => _inner.Kill(pid, startUtc);
         public bool Unblock(string imagePath) => _inner.Unblock(imagePath);
-        public IReadOnlyList<string> BlockedPaths() => _inner.BlockedPaths();
+        public IReadOnlyList<string>? BlockedPaths() => _inner.BlockedPaths();
         public FileQuarantineOutcome QuarantineFile(string path, string sha256) => _inner.QuarantineFile(path, sha256);
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }

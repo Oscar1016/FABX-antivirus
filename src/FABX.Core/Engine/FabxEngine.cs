@@ -767,11 +767,17 @@ namespace Fabx.Core.Engine
             return new FileChoice(member, "");
         }
 
+        /// <summary>Whether the administrators own the file at this path (reads the disk). Tests replace it to see where it is called from.</summary>
+        internal Func<string, bool> OwnerCheck { get; set; } = FileQuarantine.IsOwnedByAdmins;
+
+        /// <summary>Tests only: the engine's lock, to check that disk access never happens while it is held.</summary>
+        internal object GateForTests => _gate;
+
         /// <summary><see cref="ChooseFile"/> plus the owner rule of the file quarantine (disk access: never call it under <c>_gate</c>).</summary>
-        private static FileChoice ChooseFileChecked(FabxConfig config, IReadOnlyList<PendingFreeze> group)
+        private FileChoice ChooseFileChecked(FabxConfig config, IReadOnlyList<PendingFreeze> group)
         {
             var choice = ChooseFile(config, group);
-            return choice.File is { } file && FileQuarantine.IsOwnedByAdmins(file.ImagePath)
+            return choice.File is { } file && OwnerCheck(file.ImagePath)
                 ? new FileChoice(null, "el archivo está protegido por los administradores") : choice;
         }
 
@@ -981,6 +987,21 @@ namespace Fabx.Core.Engine
         internal const int MaxStatusNotices = 200;
         internal const int MaxStatusApprovals = 200;
         internal const int MaxStatusMembers = 50;
+        /// <summary>Members listed across all the groups of one status (about 700 bytes each): with the other lists it stays well under the pipe's 1 MiB.</summary>
+        internal const int MaxStatusTotalMembers = 600;
+
+        /// <summary>
+        /// For an administrator-run program FABX meant to cut off (a user folder, no network approval): true when its rule really applies
+        /// (its notice is enforced), false when it keeps its internet (no rule, or the firewall does not apply it); null when not applicable.
+        /// Under <c>_gate</c>.
+        /// </summary>
+        private bool? AdminBlock(PendingFreeze culprit)
+        {
+            if (culprit.Kind != FreezeKind.AdminRun || !PathRules.IsUserWritable(culprit.ImagePath)) return null;
+            var identity = IdentityOf(culprit);
+            if (Approvals.IsApproved(_state, ApprovalKind.Network, identity, null)) return null;
+            return FindNotice(NoticeIdOf(identity)) is { Enforced: true };
+        }
 
         /// <summary>Whether "Es mío" is remembered for the group's kind (the program it approves has a valid signer or a hash).</summary>
         private static bool CanRememberRelease(PendingFreeze culprit, PendingFreeze? launcher) => culprit.Kind switch
@@ -1015,7 +1036,7 @@ namespace Fabx.Core.Engine
             lock (_gate)
                 if (FindNotice(id) is { } known && PathsOf(known) is { } known2 && known2.Count >= MaxNoticePaths
                     && who.ImagePath.Length > 0 && !known2.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) blocked = new List<string>();
-            if (blocked is not null) blocked = BlockedPathsNow();
+            if (blocked is not null) blocked = BlockedPathsNow() ?? new List<string>();
             bool approved;
             lock (_gate)
             {
@@ -1084,10 +1105,11 @@ namespace Fabx.Core.Engine
                 new SignatureInfo(Enum.TryParse<SignatureState>(n.SignatureState, out var state) ? state : SignatureState.Unsigned, n.Signer),
                 DateTime.MinValue);
 
-        private List<string> BlockedPathsNow()
+        /// <summary>The paths with a firewall rule; null when the firewall could not be asked ("unknown", never "no rules").</summary>
+        private List<string>? BlockedPathsNow()
         {
-            try { return _actions.BlockedPaths().ToList(); }
-            catch (Exception e) when (e is not OutOfMemoryException) { return new List<string>(); }
+            try { return _actions.BlockedPaths()?.ToList(); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return null; }
         }
 
         private bool SafeUnblock(string path)
@@ -1153,12 +1175,14 @@ namespace Fabx.Core.Engine
             else
             {
                 targets.Add(imagePath);
-                targets.AddRange(BlockedPathsNow().Where(p => PathRules.IsInsideFolder(p, folder)));
+                // If the firewall cannot be asked, the other programs of the folder cannot be found now: said below (never "done").
+                if (BlockedPathsNow() is { } inFolder) targets.AddRange(inFolder.Where(p => PathRules.IsInsideFolder(p, folder)));
             }
             targets = targets.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             foreach (var path in targets) SafeUnblock(path);
             var stillBlocked = BlockedPathsNow();
-            bool Cleared(string path) => !stillBlocked.Contains(path, StringComparer.OrdinalIgnoreCase);
+            // Unknown is not empty: when the firewall cannot be asked, nothing is called cleared.
+            bool Cleared(string path) => stillBlocked != null && !stillBlocked.Contains(path, StringComparer.OrdinalIgnoreCase);
             bool InScope(string path) => folder is null ? paths.Contains(path, StringComparer.OrdinalIgnoreCase) : PathRules.IsInsideFolder(path, folder);
 
             lock (_gate)
@@ -1193,9 +1217,10 @@ namespace Fabx.Core.Engine
                 Save();
             }
             Bump();
-            var done = targets.All(Cleared);
+            var done = stillBlocked != null && targets.All(Cleared);
             SafeAlert(new EngineAlert(Verdict.LogOnly,
-                $"el usuario dio internet a {Path.GetFileName(imagePath)}" + (folder is null ? "" : $" y a todo lo que hay en {folder}") + (done ? "" : "; no se pudo quitar alguna regla del firewall"),
+                $"el usuario dio internet a {Path.GetFileName(imagePath)}" + (folder is null ? "" : $" y a todo lo que hay en {folder}")
+                + (done ? "" : stillBlocked == null ? "; no se pudo consultar el firewall: la regla se quitará en la próxima comprobación" : "; no se pudo quitar alguna regla del firewall"),
                 identity, null, DateTime.UtcNow));
             return done ? AllowOutcome.Done : AllowOutcome.RuleLeft;
         }
@@ -1210,24 +1235,34 @@ namespace Fabx.Core.Engine
             List<PendingUnblock> work;
             lock (_gate) work = _state.PendingUnblocks.ToList();
             if (work.Count == 0) return;
+            var attempted = new List<PendingUnblock>();
+            var dropped = new List<PendingUnblock>();
             foreach (var item in work)
             {
-                var attempt = false;
+                bool attempt;
                 lock (_gate)
                 {
-                    if (_state.Approvals.Any(a => a.Id == item.ApprovalId) && !BelongsToUnapprovedProgram(item.Path)) attempt = true;
-                    else _state.PendingUnblocks.Remove(item);   // kept blocked
+                    attempt = _state.Approvals.Any(a => a.Id == item.ApprovalId) && !BelongsToUnapprovedProgram(item.Path);
+                    if (!attempt) { _state.PendingUnblocks.Remove(item); dropped.Add(item); }   // kept blocked
                 }
                 if (!attempt) continue;
                 SafeUnblock(item.Path);
-                var done = !BlockedPathsNow().Contains(item.Path, StringComparer.OrdinalIgnoreCase);
-                if (!done) continue;   // still there: tried again at the next check
-                lock (_gate)
+                attempted.Add(item);
+            }
+            foreach (var item in dropped)
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"autocomprobación: la regla de {Path.GetFileName(item.Path)} se queda; ya no corresponde a un programa aprobado", null, null, DateTime.UtcNow));
+            // The firewall is asked once for the whole pass. If it cannot be asked the result is unknown: every entry stays for the next check.
+            if (attempted.Count > 0 && BlockedPathsNow() is { } stillBlocked)
+            {
+                foreach (var item in attempted.Where(i => !stillBlocked.Contains(i.Path, StringComparer.OrdinalIgnoreCase)))
                 {
-                    _state.PendingUnblocks.Remove(item);
-                    ClearPathLocked(item.Path);
+                    lock (_gate)
+                    {
+                        _state.PendingUnblocks.Remove(item);
+                        ClearPathLocked(item.Path);
+                    }
+                    SafeAlert(new EngineAlert(Verdict.LogOnly, $"autocomprobación: quitada la regla pendiente de {Path.GetFileName(item.Path)}", null, null, DateTime.UtcNow));
                 }
-                SafeAlert(new EngineAlert(Verdict.LogOnly, $"autocomprobación: quitada la regla pendiente de {Path.GetFileName(item.Path)}", null, null, DateTime.UtcNow));
             }
             lock (_gate) Save();
             Bump();
@@ -1354,6 +1389,12 @@ namespace Fabx.Core.Engine
             var ended = targets.Where(t => SafeKill(t.Pid, t.Start)).ToList();
             if (ended.Count > 0)
             {
+                // Which groups still have a file to move, by the same rule as Close (owner included): the owner is read before the lock.
+                List<string> candidates;
+                lock (_gate)
+                    candidates = _state.Pending.GroupBy(p => p.GroupKey).Select(g => ChooseFile(_config, g.OrderBy(p => p.Role).ToList()).File?.ImagePath)
+                        .Where(p => p != null).Select(p => p!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var adminOwned = new HashSet<string>(candidates.Where(OwnerCheck), StringComparer.OrdinalIgnoreCase);
                 lock (_gate)
                 {
                     var removed = 0;
@@ -1363,7 +1404,7 @@ namespace Fabx.Core.Engine
                         if (_deciding.Contains(group.Key)) continue;
                         var members = group.ToList();
                         // A group with a file to move stays whole: its culprit is gone, but "Cerrar" still moves the file.
-                        if (ChooseFile(_config, members).File is not null) continue;
+                        if (ChooseFile(_config, members).File is { } movable && !adminOwned.Contains(movable.ImagePath)) continue;
                         foreach (var p in members.Where(p => ended.Any(t => t.Pid == p.Pid && SameStart(t.Start, p.StartTimeUtc))))
                             if (_state.Pending.Remove(p)) dropped.Add(p);
                     }
@@ -1464,7 +1505,7 @@ namespace Fabx.Core.Engine
         {
             foreach (var alert in result.Alerts) SafeAlert(alert);
             if (result.Enforcing is not { } enforcing) return;
-            var blocked = BlockedPathsNow();
+            if (BlockedPathsNow() is not { } blocked) return;   // unknown: the notices keep what they said
             var changed = false;
             lock (_gate)
             {
@@ -1517,7 +1558,7 @@ namespace Fabx.Core.Engine
             var status = new EngineStatus { Version = version, EngineId = _engineId };
             bool Visible(int session) => sessionId is not { } wanted || session == wanted || session == -1;
             var folders = new List<(NetworkNoticeView View, string Path)>();
-            var moves = new List<(FrozenGroupView View, string Path)>();
+            var moves = new Dictionary<FrozenGroupView, string>();
             lock (_gate)
             {
                 status.Learning = DecisionEngine.InLearning(_state, _config, now);
@@ -1541,8 +1582,8 @@ namespace Fabx.Core.Engine
                         Members = members.Take(MaxStatusMembers).Select(ViewOf).ToList(),
                         OmittedMembers = Math.Max(0, members.Count - MaxStatusMembers),
                         CanRemember = CanRememberRelease(culprit, launcher),
-                        StaysWithoutInternet = culprit.Kind == FreezeKind.AdminRun && PathRules.IsUserWritable(culprit.ImagePath)
-                            && !Approvals.IsApproved(_state, ApprovalKind.Network, IdentityOf(culprit), null),
+                        StaysWithoutInternet = AdminBlock(culprit) == true,
+                        KeepsInternet = AdminBlock(culprit) == false,
                         Reason = culprit.Reason,
                         ResourceLabel = culprit.ResourceLabel,
                         FrozenUtc = culprit.FrozenUtc,
@@ -1551,13 +1592,25 @@ namespace Fabx.Core.Engine
                         SubjectMissing = SubjectOf(members) is null,
                     };
                     status.Frozen.Add(view);
-                    if (choice.File is { } file) moves.Add((view, file.ImagePath));
+                    if (choice.File is { } file) moves[view] = file.ImagePath;
                 }
                 status.Frozen.Sort((a, b) => a.FrozenUtc.CompareTo(b.FrozenUtc));
                 if (capped && status.Frozen.Count > MaxStatusGroups)
                 {
                     status.OmittedFrozen = status.Frozen.Count - MaxStatusGroups;
                     status.Frozen.RemoveRange(0, status.OmittedFrozen);   // oldest first in the list: the oldest go
+                }
+                if (capped)
+                {
+                    // A total budget on top of the per-group one: the newest groups first, the older ones left out, so a status always fits.
+                    var total = 0;
+                    var keepFrom = status.Frozen.Count;
+                    while (keepFrom > 0 && total + status.Frozen[keepFrom - 1].Members.Count <= MaxStatusTotalMembers) total += status.Frozen[--keepFrom].Members.Count;
+                    if (keepFrom > 0)
+                    {
+                        status.OmittedFrozen += keepFrom;
+                        status.Frozen.RemoveRange(0, keepFrom);
+                    }
                 }
                 var visibleNotices = _state.NetworkNotices.Where(n => Visible(n.SessionId)).OrderBy(n => n.TimeUtc).ToList();
                 if (capped && visibleNotices.Count > MaxStatusNotices)
@@ -1588,8 +1641,9 @@ namespace Fabx.Core.Engine
                     });
             }
             // Path work and disk access outside the lock.
-            foreach (var (view, path) in moves)
-                if (FileQuarantine.IsOwnedByAdmins(path)) view.QuarantinesFile = false;
+            // Only for the groups that are shown.
+            foreach (var view in status.Frozen)
+                if (moves.TryGetValue(view, out var movePath) && OwnerCheck(movePath)) view.QuarantinesFile = false;
             foreach (var (view, path) in folders)
                 view.FolderApprovable = FolderOf(path) is { Length: > 0 } folder && PathRules.IsFolderApprovable(folder, _options.Profiles);
             lock (_recentGate)

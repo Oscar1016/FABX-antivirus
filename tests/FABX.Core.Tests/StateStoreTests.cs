@@ -117,6 +117,20 @@ namespace Fabx.Core.Tests
             Assert.Equal(new[] { CreatedKind.File, CreatedKind.Folder }, s.Inventory.Select(i => i.Kind));
         }
 
+        [Fact] // item 5
+        public void Null_pending_unblocks_and_notices_are_dropped_on_load()
+        {
+            var dir = TempFiles.NewDir("state");
+            File.WriteAllText(Path.Combine(dir, "state.json"),
+                "{\"pendingUnblocks\":[null,{\"approvalId\":\"a\",\"path\":\"p\"}],\"networkNotices\":[null,{\"id\":\"n\"}],\"quarantinedFiles\":[null]}");
+            var store = new StateStore(dir);
+            var state = store.Load();
+            Assert.Null(store.LastLoadError);
+            Assert.Equal("p", Assert.Single(state.PendingUnblocks).Path);
+            Assert.Equal("n", Assert.Single(state.NetworkNotices).Id);
+            Assert.Empty(state.QuarantinedFiles);
+        }
+
         [Fact] // review (minor): null items in valid JSON must not crash the engine later
         public void Null_items_in_the_state_are_dropped()
         {

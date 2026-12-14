@@ -54,8 +54,8 @@ namespace Fabx.Core.Engine
         /// <summary>Gives the program its internet back (removes its firewall rule); false when there was no rule or it could not be removed.</summary>
         bool Unblock(string imagePath);
 
-        /// <summary>The program paths that have a firewall rule of FABX (empty without a network quarantine).</summary>
-        IReadOnlyList<string> BlockedPaths();
+        /// <summary>The program paths that have a firewall rule of FABX (empty without a network quarantine); null when the firewall could not be asked.</summary>
+        IReadOnlyList<string>? BlockedPaths();
 
         /// <summary>Every decision except Ignore, and FABX's own problems.</summary>
         void Alert(EngineAlert alert);
@@ -102,7 +102,7 @@ namespace Fabx.Core.Engine
 
         public bool Unblock(string imagePath) => _network is not null && _network.Unblock(imagePath);
 
-        public IReadOnlyList<string> BlockedPaths() => _network?.BlockedPaths() ?? Array.Empty<string>();
+        public IReadOnlyList<string>? BlockedPaths() => _network is null ? Array.Empty<string>() : _network.BlockedPaths();
 
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {
@@ -133,7 +133,7 @@ namespace Fabx.Core.Engine
         // A firewall turned off (or taken over) after the rules were made is said once, and so is its return.
         private void ReportEnforcementChange(bool enforcing, List<EngineAlert> alerts)
         {
-            var quarantined = _network!.BlockedPaths().Count;
+            var quarantined = _network!.BlockedPaths()?.Count ?? 0;   // unknown: nothing to say now
             if (quarantined == 0) return;
             if (_lastEnforcing == enforcing) return;
             if (!enforcing)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace Fabx.Ui
@@ -105,6 +106,8 @@ namespace Fabx.Ui
         public string ConsequenceGuardedFile => Get();
         public string ConsequenceAdmin => Get();
         public string ConsequenceAdminNoInternet => Get();
+        public string ConsequenceAdminKeepsInternet => Get();
+        public string ConsequenceBrowserNoLauncherFormat => Get();
         public string ConsequenceAdminNotRemembered => Get();
         public string ConsequenceGuardedFileNotRemembered => Get();
         public string ConsequenceBrowserNotRememberedFormat => Get();
@@ -167,10 +170,19 @@ namespace Fabx.Ui
         /// <param name="parent">The program without internet that controls it.</param>
         public string ConsequenceQuarantinedChild(string program, string parent) => F(ConsequenceQuarantinedChildFormat, program, parent);
         public string ConsequenceBrowserNotRemembered(string launcher, string browser) => F(ConsequenceBrowserNotRememberedFormat, launcher, browser);
+        public string ConsequenceBrowserNoLauncher(string browser) => F(ConsequenceBrowserNoLauncherFormat, browser);
         public string ConsequenceShells(int count) => F(ConsequenceShellsFormat, count);
         public string MoreMembers(int count) => F(MoreMembersFormat, count);
         /// <summary>The variables found in the helper's environment, named.</summary>
-        public string ApproveUnsafeEnvironment(IEnumerable<string> names) => F(ApproveUnsafeEnvironmentFormat, string.Join(", ", names));
+        public string ApproveUnsafeEnvironment(IEnumerable<string> names) => F(ApproveUnsafeEnvironmentFormat, NamesShown(names));
+
+        /// <summary>The first five names, each made safe to show, then "y N más".</summary>
+        private string NamesShown(IEnumerable<string> names)
+        {
+            var all = names.ToList();
+            var shown = string.Join(", ", all.Take(5).Select(Fmt.Visible));
+            return all.Count > 5 ? shown + ", " + MoreMembers(all.Count - 5) : shown;
+        }
         public string CloseParent(string parent) => F(CloseParentFormat, parent);
         public string MoreInHistory(int count) => F(MoreInHistoryFormat, count);
         public string ConsequenceFolder(string folder) => F(ConsequenceFolderFormat, folder);
@@ -251,6 +263,8 @@ namespace Fabx.Ui
             ["ConsequenceGuardedFile"] = "Se reanuda y se recuerda como permitido para este archivo: no volverá a avisarte de que lo lea. Si es un ladrón, podrá leer tus archivos protegidos.",
             ["ConsequenceAdmin"] = "Se recordará que puede ejecutarse como administrador.",
             ["ConsequenceAdminNoInternet"] = "Seguirá sin internet, salvo que también se lo permitas.",
+            ["ConsequenceAdminKeepsInternet"] = "El firewall de Windows no aplica la regla de FABX para este programa: seguirá con internet.",
+            ["ConsequenceBrowserNoLauncherFormat"] = "Se reanuda {0}. No había ningún programa que lo lanzara, así que no se recuerda nada: FABX volverá a avisarte.",
             ["ConsequenceAdminNotRemembered"] = "FABX no puede recordarlo (no tiene huella ni firma válida): se reanuda sin más y volverá a avisarte.",
             ["ConsequenceGuardedFileNotRemembered"] = "Se reanuda, pero FABX no puede recordarlo (no tiene huella ni firma válida): volverá a avisarte si lo lee otra vez. Si es un ladrón, podrá leer tus archivos protegidos.",
             ["ConsequenceBrowserNotRememberedFormat"] = "Se reanuda, pero FABX no puede recordarlo (el lanzador {0} no tiene huella ni firma válida). {0} podrá seguir controlando {1}: si no es tuyo, puede leer tus cookies y contraseñas.",
@@ -366,6 +380,8 @@ namespace Fabx.Ui
             ["ConsequenceGuardedFile"] = "It resumes and is remembered as allowed for this file: FABX will not warn you when it reads it again. If it is a thief, it will be able to read your protected files.",
             ["ConsequenceAdmin"] = "It will be remembered as allowed to run as administrator.",
             ["ConsequenceAdminNoInternet"] = "It stays without internet unless you also allow that.",
+            ["ConsequenceAdminKeepsInternet"] = "Windows Firewall does not apply FABX's rule for this program: it keeps its internet.",
+            ["ConsequenceBrowserNoLauncherFormat"] = "{0} resumes. No program that launched it is known, so nothing is remembered: FABX will warn you again.",
             ["ConsequenceAdminNotRemembered"] = "FABX cannot remember it (it has no hash or valid signature): it just resumes and FABX will warn you again.",
             ["ConsequenceGuardedFileNotRemembered"] = "It resumes, but FABX cannot remember it (it has no hash or valid signature): it will warn you if it reads the file again. If it is a thief, it will be able to read your protected files.",
             ["ConsequenceBrowserNotRememberedFormat"] = "It resumes, but FABX cannot remember it (the launcher {0} has no hash or valid signature). {0} will keep controlling {1}: if it is not yours, it can read your cookies and passwords.",

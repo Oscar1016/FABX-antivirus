@@ -90,12 +90,12 @@ namespace Fabx.Core.Network
             }
         }
 
-        public IReadOnlyList<string> BlockedPaths()
+        public IReadOnlyList<string>? BlockedPaths()
         {
             lock (_gate)
             {
                 try { return OwnRules(NewPolicy()).Select(r => Expand((string)r.ApplicationName)).ToList(); }
-                catch (Exception e) when (IsComProblem(e)) { return Array.Empty<string>(); }
+                catch (Exception e) when (IsComProblem(e)) { return null; }
             }
         }
 

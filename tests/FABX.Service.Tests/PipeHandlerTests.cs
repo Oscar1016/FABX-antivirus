@@ -40,7 +40,7 @@ namespace Fabx.Service.Tests
                 Calls.Add("unblock " + imagePath);
                 return UnblockWorks && Blocked.RemoveAll(b => string.Equals(b, imagePath, StringComparison.OrdinalIgnoreCase)) >= 0;
             }
-            public IReadOnlyList<string> BlockedPaths() => Blocked.ToArray();
+            public IReadOnlyList<string>? BlockedPaths() => Blocked.ToArray();
             public void Alert(EngineAlert alert) { }
             public SelfCheckResult SelfCheck(IReadOnlyCollection<string> runningQuarantined) => new(null, Array.Empty<EngineAlert>());
         }

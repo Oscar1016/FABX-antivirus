@@ -62,8 +62,10 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "omittedMembers")] public int OmittedMembers { get; set; }
         /// <summary>Whether "Es mío" is remembered for this program (it has a valid signer or a hash); false: it only goes on, and FABX asks again.</summary>
         [DataMember(Name = "canRemember")] public bool CanRemember { get; set; }
-        /// <summary>An administrator-run program that really has no internet (user folder, no network approval): trusting it does not give it any.</summary>
+        /// <summary>An administrator-run program whose block really applies (its rule exists and the firewall enforces it): trusting it does not give it internet.</summary>
         [DataMember(Name = "staysWithoutInternet")] public bool StaysWithoutInternet { get; set; }
+        /// <summary>An administrator-run program FABX meant to cut off whose block does not apply (no rule, or the firewall ignores it): it keeps its internet.</summary>
+        [DataMember(Name = "keepsInternet")] public bool KeepsInternet { get; set; }
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
         [DataMember(Name = "resourceLabel", EmitDefaultValue = false)] public string? ResourceLabel { get; set; }
         [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get => _FrozenUtc; set => _FrozenUtc = UtcTime.Of(value); } private DateTime _FrozenUtc = UtcTime.Min;

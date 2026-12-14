@@ -22,16 +22,17 @@ namespace Fabx.Ui
                     // Each sentence only when it is true: it is remembered only if the service can, and it stays without internet only if it has none.
                     title = t.ConfirmAdminTitle; yes = t.YesTrust;
                     consequence = t.AdminWarning + " " + (g.CanRemember ? t.ConsequenceAdmin : t.ConsequenceAdminNotRemembered)
-                        + (g.StaysWithoutInternet ? " " + t.ConsequenceAdminNoInternet : "");
+                        + (g.StaysWithoutInternet ? " " + t.ConsequenceAdminNoInternet : g.KeepsInternet ? " " + t.ConsequenceAdminKeepsInternet : "");
                     break;
                 case FreezeKind.BrowserDebug:
                     title = t.ConfirmReleaseTitle; yes = t.YesRelease;
-                    consequence = g.CanRemember ? t.ConsequenceBrowser(name, Fmt.FileName(g.Culprit?.ImagePath)) : t.ConsequenceBrowserNotRemembered(name, Fmt.FileName(g.Culprit?.ImagePath));
+                    consequence = g.Launcher == null ? t.ConsequenceBrowserNoLauncher(name)
+                        : g.CanRemember ? t.ConsequenceBrowser(name, Fmt.FileName(g.Culprit?.ImagePath)) : t.ConsequenceBrowserNotRemembered(name, Fmt.FileName(g.Culprit?.ImagePath));
                     break;
                 case FreezeKind.QuarantinedChild:
                     title = t.ConfirmReleaseTitle; yes = t.YesRelease;
                     consequence = t.ConsequenceQuarantinedChild(name, g.Parent == null ? t.AProgramWithoutInternet : Fmt.FileName(g.Parent.ImagePath))
-                        + (g.Members.Count > 1 ? " " + t.ConsequenceShells(g.Members.Count) : "");
+                        + (g.Members.Count + g.OmittedMembers > 1 ? " " + t.ConsequenceShells(g.Members.Count + g.OmittedMembers) : "");
                     break;
                 case FreezeKind.Decoy:
                     title = t.ConfirmReleaseTitle; consequence = t.ConsequenceDecoy; yes = t.YesRelease;

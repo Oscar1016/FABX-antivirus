@@ -41,7 +41,7 @@ namespace Fabx.Core.Tests
                 Assert.Equal("10013", File.ReadAllText(result).Trim());   // WSAEACCES: the firewall refuses it without sending anything
                 Assert.True(sw.ElapsedMilliseconds < 2000, $"{sw.ElapsedMilliseconds} ms");
                 Assert.True(fw.Unblock(exe));
-                Assert.Empty(fw.BlockedPaths());
+                Assert.Empty(fw.BlockedPaths()!);
             }
             finally { fw.RemoveAll(); }
         }
@@ -105,7 +105,7 @@ namespace Fabx.Core.Tests
                 File.Delete(exe);
                 Assert.Equal(0, fw.RemoveOrphans());   // missing once could be a moment (an update)
                 Assert.Equal(1, fw.RemoveOrphans());   // missing twice in a row: gone
-                Assert.Empty(fw.BlockedPaths());
+                Assert.Empty(fw.BlockedPaths()!);
             }
             finally { fw.RemoveAll(); }
         }
@@ -153,7 +153,7 @@ namespace Fabx.Core.Tests
             if (Elevation.IsElevated()) return;
             var fw = new WindowsFirewallQuarantine(NewGroup());
             Assert.False(fw.Block(@"C:\nope\x.exe", "AA"));
-            Assert.Empty(fw.BlockedPaths());
+            Assert.Empty(fw.BlockedPaths()!);
             Assert.Equal(0, fw.RemoveOrphans());
         }
 

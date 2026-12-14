@@ -548,8 +548,48 @@ namespace Fabx.Ui.Tests
             var many = Group(FreezeKind.QuarantinedChild);
             many.Members.Add(new MemberView { Pid = 11, ImagePath = @"C:\Windows\System32\cmd.exe", Role = MemberRole.Child });
             many.Members.Add(new MemberView { Pid = 12, ImagePath = @"C:\Windows\System32\cmd.exe", Role = MemberRole.Child });
-            Assert.Contains("3 procesos de este grupo", ConfirmView.ForRelease(many, Es).Consequence);
-            Assert.Contains("3 processes of this group", ConfirmView.ForRelease(many, En).Consequence);
+            many.OmittedMembers = 40;   // the view lists 50 at most: the count is of the whole group
+            Assert.Contains("43 procesos de este grupo", ConfirmView.ForRelease(many, Es).Consequence);
+            Assert.Contains("43 processes of this group", ConfirmView.ForRelease(many, En).Consequence);
+        }
+
+        [Fact] // item 3: the true wording when the rule does not apply
+        public void An_admin_program_whose_block_does_not_apply_is_said_to_keep_its_internet()
+        {
+            var g = Group(FreezeKind.AdminRun);
+            g.StaysWithoutInternet = false;
+            g.KeepsInternet = true;
+            var es = ConfirmView.ForRelease(g, Es).Consequence;
+            Assert.Contains("seguirá con internet", es);
+            Assert.Contains("firewall", es);
+            Assert.DoesNotContain("Seguirá sin internet", es);
+            Assert.Contains("keeps its internet", ConfirmView.ForRelease(g, En).Consequence);
+        }
+
+        [Fact] // nit: a browser with no launcher is not approved through a launcher that is not there
+        public void A_browser_without_a_launcher_says_nothing_is_remembered_and_names_no_launcher()
+        {
+            var g = Group(FreezeKind.BrowserDebug);
+            g.Launcher = null;
+            g.CanRemember = false;
+            var es = ConfirmView.ForRelease(g, Es).Consequence;
+            Assert.Contains("no se recuerda nada", es);
+            Assert.DoesNotContain("—", es);
+            Assert.DoesNotContain("lanzador", es);
+            Assert.Contains("nothing is remembered", ConfirmView.ForRelease(g, En).Consequence);
+        }
+
+        [Fact] // nit: the variable names come from the environment: shown safely, and not too many
+        public void The_profiler_message_shows_names_safely_and_lists_at_most_five()
+        {
+            var many = Enumerable.Range(1, 8).Select(i => "COMPlus_V" + i).ToList();
+            var message = Es.ApproveUnsafeEnvironment(many);
+            Assert.Contains("COMPlus_V5", message);
+            Assert.DoesNotContain("COMPlus_V6", message);
+            Assert.Contains("3 más", message);
+            var hidden = Es.ApproveUnsafeEnvironment(new[] { "COMPlus_\u202Eevil" });
+            Assert.DoesNotContain('\u202E', hidden);   // by character: a string search would treat the invisible mark as nothing
+            Assert.Contains("[U+202E]", hidden);
         }
 
         [Fact] // N4

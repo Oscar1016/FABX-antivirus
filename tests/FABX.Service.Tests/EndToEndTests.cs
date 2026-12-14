@@ -44,7 +44,7 @@ namespace Fabx.Service.Tests
                 Assert.Contains(output, l => l.Contains("BLOQUEADO"));
                 Assert.DoesNotContain(output, l => l.Contains("he podido abrir el cebo"));
                 Assert.True(IsSuspended(p));
-                Assert.Contains(stealer, new WindowsFirewallQuarantine(group).BlockedPaths(), StringComparer.OrdinalIgnoreCase);
+                Assert.Contains(stealer, new WindowsFirewallQuarantine(group).BlockedPaths()!, StringComparer.OrdinalIgnoreCase);
             }
             finally
             {

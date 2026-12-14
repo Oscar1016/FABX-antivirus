@@ -69,6 +69,9 @@ namespace Fabx.Core.State
                         state.Pending.RemoveAll(p => p is null);
                         state.Inventory.RemoveAll(i => i is null || string.IsNullOrEmpty(i.Path));
                         state.QuarantinedNetwork.RemoveAll(string.IsNullOrEmpty);
+                        state.QuarantinedFiles.RemoveAll(f => f is null);
+                        state.NetworkNotices.RemoveAll(n => n is null);
+                        state.PendingUnblocks.RemoveAll(u => u is null);
                         return state;
                     }
                     LastLoadError = "El estado estaba vacío; se empieza con uno nuevo.";

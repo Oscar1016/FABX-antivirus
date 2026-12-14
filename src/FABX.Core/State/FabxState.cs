@@ -80,8 +80,7 @@ namespace Fabx.Core.State
         /// <summary>-1 when it could not be read.</summary>
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
 
-        // A QuarantinedChild member only: the program without internet that started it. Empty (0 / "") for every other kind and in
-        // Plan 3 and 4 state files.
+        /// <summary>A QuarantinedChild member only: the program without internet that started it (pid, start, image, hash, signer, signature state). Empty (0 / "") for every other kind and in Plan 3 and 4 state files.</summary>
         [DataMember(Name = "parentPid")] public int ParentPid { get; set; }
         [DataMember(Name = "parentStartUtc")] public DateTime ParentStartUtc { get; set; }
         [DataMember(Name = "parentImagePath")] public string ParentImagePath { get; set; } = "";
@@ -206,9 +205,9 @@ namespace Fabx.Core.State
         [DataMember(Name = "quarantinedNetwork")] public List<string> QuarantinedNetwork { get => _quarantinedNetwork ??= new List<string>(); set => _quarantinedNetwork = value; }
         /// <summary>Program files moved to the file quarantine.</summary>
         [DataMember(Name = "quarantinedFiles")] public List<QuarantinedFile> QuarantinedFiles { get => _quarantinedFiles ??= new List<QuarantinedFile>(); set => _quarantinedFiles = value; }
-        /// <summary>Programs without internet waiting for the user's decision.</summary>
         /// <summary>Rules to remove later (see <see cref="PendingUnblock"/>).</summary>
         [DataMember(Name = "pendingUnblocks")] public List<PendingUnblock> PendingUnblocks { get => _pendingUnblocks ??= new List<PendingUnblock>(); set => _pendingUnblocks = value; }
+        /// <summary>Programs without internet waiting for the user's decision.</summary>
         [DataMember(Name = "networkNotices")] public List<NetworkNotice> NetworkNotices { get => _networkNotices ??= new List<NetworkNotice>(); set => _networkNotices = value; }
     }
 }

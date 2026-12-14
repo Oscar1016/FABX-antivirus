@@ -110,7 +110,7 @@ namespace Fabx.Service.Tests
 
             var answer = rig.Pipe(Rig.Approve, Ops.AllowNetwork, notice.Id, expected: notice.ImagePath);
             Assert.True(answer.Response?.Ok, answer.Describe());
-            Assert.DoesNotContain(rig.StealerExe, firewall.BlockedPaths(), StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(rig.StealerExe, firewall.BlockedPaths()!, StringComparer.OrdinalIgnoreCase);
             Assert.DoesNotContain(rig.Status().WithoutInternet, n => n.Id == notice.Id);
         }
 

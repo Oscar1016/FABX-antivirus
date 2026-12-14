@@ -141,7 +141,7 @@ namespace Fabx.Core.Tests
             net.Blocked.Add(@"C:\Users\ana\x.exe");
             net.Blocked.Add(@"C:\Users\ana\y.exe");
             var actions = new DefaultEngineActions(new History(TempFiles.NewDir("h")), net);
-            Assert.Equal(2, actions.BlockedPaths().Count);
+            Assert.Equal(2, actions.BlockedPaths()!.Count);
             Assert.True(actions.Unblock(@"C:\Users\ana\x.exe"));
             Assert.False(actions.Unblock(@"C:\Users\ana\x.exe"));
             Assert.Equal(new[] { @"C:\Users\ana\y.exe" }, actions.BlockedPaths());
@@ -152,7 +152,7 @@ namespace Fabx.Core.Tests
         {
             var actions = new DefaultEngineActions(new History(TempFiles.NewDir("h")));
             Assert.False(actions.Unblock(@"C:\Users\ana\x.exe"));
-            Assert.Empty(actions.BlockedPaths());
+            Assert.Empty(actions.BlockedPaths()!);
         }
 
         [Fact]
@@ -199,7 +199,7 @@ namespace Fabx.Core.Tests
         public bool IsEnforcing() => Enforcing;
         public bool Block(string imagePath, string sha256) { lock (Blocked) Blocked.Add(imagePath); return BlockResult; }
         public bool Unblock(string imagePath) { lock (Blocked) return Blocked.Remove(imagePath); }
-        public IReadOnlyList<string> BlockedPaths() { lock (Blocked) return Blocked.ToArray(); }
+        public IReadOnlyList<string>? BlockedPaths() { lock (Blocked) return Blocked.ToArray(); }
         public Func<string, bool>? LastInUse { get; private set; }
         public int RemoveOrphans(Func<string, bool>? stillInUse = null) { OrphanCalls++; LastInUse = stillInUse; return Orphans; }
         public int RemoveAll() { lock (Blocked) { var n = Blocked.Count; Blocked.Clear(); return n; } }

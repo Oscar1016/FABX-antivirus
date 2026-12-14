@@ -17,7 +17,8 @@ namespace Fabx.Core.Network
 
         bool Unblock(string imagePath);
 
-        IReadOnlyList<string> BlockedPaths();
+        /// <summary>The paths with a rule; null when the firewall could not be asked (unknown: not the same as no rules).</summary>
+        IReadOnlyList<string>? BlockedPaths();
 
         /// <summary>
         /// Removes the rules of programs that no longer exist: missing at this call and at the one before (an

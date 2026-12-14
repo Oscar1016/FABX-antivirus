@@ -71,6 +71,33 @@ namespace Fabx.Core.Tests
             arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0 ? arg : "\"" + arg.Replace("\"", "\\\"") + "\"";
     }
 
+    /// <summary>
+    /// A test whose meaning is "an ordinary program" while the engine identifies the process itself: run elevated (GitHub's runner
+    /// runs everything as administrator) the engine rightly sees an elevated program instead, so the test is skipped there and runs
+    /// on a normal PC.
+    /// </summary>
+    public sealed class NotElevatedFactAttribute : Xunit.FactAttribute
+    {
+        public NotElevatedFactAttribute()
+        {
+            if (Elevation.IsElevated()) Skip = "the engine captures this process itself, and run elevated it is an elevated program";
+        }
+    }
+
+    public static class Owners
+    {
+        /// <summary>
+        /// Makes the current user the file's owner. An elevated process creates files owned by Administrators, and FABX never moves
+        /// a file owned by Administrators; a test about a user's file gives it to the user (a no-op when the test is not elevated).
+        /// </summary>
+        public static void GiveToCurrentUser(string file)
+        {
+            var security = File.GetAccessControl(file);
+            security.SetOwner(WindowsIdentity.GetCurrent().User!);
+            File.SetAccessControl(file, security);
+        }
+    }
+
     public static class Elevation
     {
         public static bool IsElevated()

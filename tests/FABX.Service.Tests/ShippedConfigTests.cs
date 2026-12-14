@@ -97,13 +97,15 @@ namespace Fabx.Service.Tests
         public void Log_only_signers_match_defender_and_the_indexer()
         {
             var cfg = ConfigLoader.Load(ShippedConfigPath()).Config;
-            var defender = Directory.Exists(DefenderPlatform) ? Directory.GetFiles(DefenderPlatform, "MsMpEng.exe", SearchOption.AllDirectories).LastOrDefault() : null;
+            // Every Defender platform on the machine (updates keep older ones), and the indexer.
+            var defenders = Directory.Exists(DefenderPlatform) ? Directory.GetFiles(DefenderPlatform, "MsMpEng.exe", SearchOption.AllDirectories) : new string[0];
             var indexer = Environment.ExpandEnvironmentVariables(@"%SystemRoot%\System32\SearchProtocolHost.exe");
-            foreach (var path in new[] { defender, indexer })
+            foreach (var path in defenders.Concat(new[] { indexer }))
             {
-                if (path is null || !File.Exists(path)) continue;
-                var signer = FileSignature.Check(path).Signer;
-                Assert.Contains(cfg.LogOnly, m => string.Equals(m.ExeName, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) && m.Signer == signer);
+                if (!File.Exists(path)) continue;
+                var check = FileSignature.Check(path);
+                Assert.True(cfg.LogOnly.Any(m => string.Equals(m.ExeName, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) && m.Signer == check.Signer),
+                    $"{path}: signature {check.State}, signer '{check.Signer}' is not in logOnly for {Path.GetFileName(path)}");
             }
         }
 

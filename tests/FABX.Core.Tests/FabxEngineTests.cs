@@ -540,7 +540,7 @@ namespace Fabx.Core.Tests
             finally { first.Kill(); second.Kill(); }
         }
 
-        [Fact] // review I6 / Review Focus 4: held from the moment it is seen until its rule exists, frozen only once
+        [NotElevatedFact] // review I6 / Review Focus 4: held from the moment it is seen until its rule exists, frozen only once
         public void A_new_unsigned_program_is_held_from_identification_until_its_rule_exists()
         {
             var (engine, fake) = NewEngine();
@@ -1338,6 +1338,7 @@ namespace Fabx.Core.Tests
             var folder = TempFiles.NewDir("Downloads");
             var file = Path.Combine(folder, "cmd.exe");
             File.WriteAllText(file, "no soy cmd");
+            Owners.GiveToCurrentUser(file);   // a user's download: elevated, it would belong to Administrators, which FABX never moves
             using var p = TestHelper.Start("wait");
             try
             {

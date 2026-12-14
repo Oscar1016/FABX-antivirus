@@ -103,7 +103,7 @@ namespace Fabx.Service.Tests
             using var rig = new Rig(withDecoy: false, stealerKeepsInternet: false);   // it runs elevated (allowed) but has no internet
             rig.StartStealerWaiting();
             var firewall = new WindowsFirewallQuarantine(rig.Group);
-            Assert.True(Rig.PollUntil(() => firewall.BlockedPaths().Contains(rig.StealerExe, StringComparer.OrdinalIgnoreCase), 20000),
+            Assert.True(Rig.PollUntil(() => firewall.BlockedPaths()?.Contains(rig.StealerExe, StringComparer.OrdinalIgnoreCase) == true, 20000),
                 "the program was not left without internet");
             var notice = rig.WaitForNotice();
             Assert.Equal(rig.StealerSha, notice.Id, ignoreCase: true);

@@ -51,6 +51,8 @@ namespace Fabx.Core.Ipc
         private readonly Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> _handle;
         private readonly Func<PeerInfo, PeerLevel> _level;
         private readonly Action<string> _report;
+        /// <summary>For an Elevated client about to do something only Elevated may: null to go on, or the text of the refusal. Checked on every such request, never cached.</summary>
+        private readonly Func<PeerInfo, string?>? _elevatedCheck;
         private readonly TimeSpan _retry;
         private readonly string _sddl;
         private readonly ManualResetEventSlim _stop = new(false);
@@ -74,14 +76,21 @@ namespace Fabx.Core.Ipc
             Func<PeerInfo, PeerLevel> level, Action<string> report)
             : this(pipeName, handle, level, report, null, null) { }
 
+        /// <summary>As above, with a check run when an Elevated client asks for something only Elevated may do (the service checks the helper's modules).</summary>
+        public FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
+            Func<PeerInfo, PeerLevel> level, Action<string> report, Func<PeerInfo, string?> elevatedCheck)
+            : this(pipeName, handle, level, report, null, null, null, elevatedCheck) { }
+
         /// <summary>
         /// For tests: a shorter retry interval, and another SDDL. The service runs as SYSTEM, which the real SDDL lets create further
         /// instances; a test process (an ordinary user) needs that right added to open more than the first one.
         /// <paramref name="beforeWaitForConnection"/> is set before the acceptor starts, so it sees every wait from the first.
         /// </summary>
         internal FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
-            Func<PeerInfo, PeerLevel> level, Action<string> report, TimeSpan? retryInterval, string? sddl, Action? beforeWaitForConnection = null)
+            Func<PeerInfo, PeerLevel> level, Action<string> report, TimeSpan? retryInterval, string? sddl, Action? beforeWaitForConnection = null,
+            Func<PeerInfo, string?>? elevatedCheck = null)
         {
+            _elevatedCheck = elevatedCheck;
             _beforeWaitForConnection = beforeWaitForConnection;
             _name = pipeName;
             _handle = handle;
@@ -405,6 +414,8 @@ namespace Fabx.Core.Ipc
             var level = _level(peer);
             if (level == PeerLevel.Refused) return PipeResponse.Fail(Ops.NotRecognizedError);
             if (!Authorization.Allows(level, request.Op)) return PipeResponse.Fail("necesita confirmación de Windows");
+            if (level == PeerLevel.Elevated && Ops.MinLevel(request.Op) == PeerLevel.Elevated && _elevatedCheck?.Invoke(peer) is { } refusal)
+                return PipeResponse.Fail(refusal);
 
             var polling = false;
             if (request.Op == Ops.Status && request.AfterVersion >= 0)

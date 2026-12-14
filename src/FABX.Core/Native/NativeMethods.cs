@@ -60,6 +60,17 @@ namespace Fabx.Core.Native
         public static extern int NtQueryInformationProcess(SafeProcessHandle process, int processInformationClass,
             IntPtr info, int length, out int returnLength);
 
+        public const uint PROCESS_QUERY_INFORMATION = 0x0400;
+        public const uint PROCESS_VM_READ = 0x0010;
+        public const uint LIST_MODULES_ALL = 3;
+        public const int ERROR_PARTIAL_COPY = 299;
+
+        [DllImport("psapi.dll", SetLastError = true)]
+        public static extern bool EnumProcessModulesEx(SafeProcessHandle process, [Out] IntPtr[] modules, int size, out int needed, uint filter);
+
+        [DllImport("psapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern int GetModuleFileNameEx(SafeProcessHandle process, IntPtr module, StringBuilder fileName, int size);
+
         public const int TokenElevation = 20;
 
         [DllImport("advapi32.dll", SetLastError = true)]

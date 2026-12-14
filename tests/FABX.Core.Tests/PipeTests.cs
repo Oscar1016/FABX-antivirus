@@ -87,6 +87,28 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void An_elevated_request_is_refused_when_the_module_check_says_so_and_tray_requests_still_pass()
+        {
+            var name = NewName();
+            var called = 0;
+            var checks = 0;
+            var server = new FabxPipeServer(name, (_, _, _) => { called++; return Ok(); }, _ => PeerLevel.Elevated, _ => { }, TimeSpan.FromSeconds(1), SddlForTests,
+                null, _ => { checks++; return ModuleCheck.Refusal; });
+            try
+            {
+                var client = TestClient(name);
+                Assert.True(client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);   // a Tray-level op is not checked
+                Assert.Equal(0, checks);
+                var r = client.Send(new PipeRequest { Op = Ops.AllowNetwork, Id = "x" }, TimeSpan.FromSeconds(10));
+                Assert.False(r.Ok);
+                Assert.Equal("el ayudante tiene cargado código de fuera de Windows y de FABX", r.Error);
+                Assert.Equal(1, checks);
+                Assert.Equal(1, called);
+            }
+            finally { server.Dispose(); }
+        }
+
+        [Fact]
         public void Refused_client_gets_no_answer_but_the_error()
         {
             var name = NewName();

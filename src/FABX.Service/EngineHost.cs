@@ -67,7 +67,7 @@ namespace Fabx.Service
             {
                 var server = new FabxPipeServer(PipeNames.Main,
                     (request, peer, level) => PipeHandler.Handle(engine, history, request, peer, level, stopToken),
-                    LevelFunction(trustedClients, history), message => Report(history, message));
+                    LevelFunction(trustedClients, history), message => Report(history, message), ElevatedCheck(trustedClients));
                 return new RunningFabx(engine, server, stopping);
             }
             catch
@@ -113,6 +113,13 @@ namespace Fabx.Service
                     return safe ? Authorization.LevelOf(peer, folder) : PeerLevel.Refused;
                 }
             };
+        }
+
+        /// <summary>The helper that asks for approvals must have loaded only Windows, Program Files and FABX code (a profiler from a user folder shows up here).</summary>
+        private static Func<PeerInfo, string?> ElevatedCheck(string? trustedClients)
+        {
+            var folder = FolderAccess.LongPath(Path.GetFullPath(trustedClients ?? AppDomain.CurrentDomain.BaseDirectory)).TrimEnd('\\', '/');
+            return peer => ModuleCheck.RefusalFor(peer.Pid, folder);
         }
 
         private static void Report(History history, string message)

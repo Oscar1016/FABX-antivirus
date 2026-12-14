@@ -7,6 +7,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\FABX.Ui\FABX.Ui.csproj" />
     <ProjectReference Include="..\..\src\FABX.Core\FABX.Core.csproj" />
+    <!-- Referenced so the built executables land next to the tests (ExecutableIconTests reads their metadata). -->
+    <ProjectReference Include="..\..\src\FABX.Tray\FABX.Tray.csproj" />
+    <ProjectReference Include="..\..\src\FABX.Approve\FABX.Approve.csproj" />
+    <ProjectReference Include="..\..\src\FABX.Service\FABX.Service.csproj" />
+    <ProjectReference Include="..\..\src\FABX.FakeStealer\FABX.FakeStealer.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />

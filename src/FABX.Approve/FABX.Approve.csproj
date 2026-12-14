@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>Fabx.Approve</RootNamespace>
     <AssemblyTitle>FABX approval helper</AssemblyTitle>
+    <ApplicationIcon>..\FABX.Ui\fabx.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>

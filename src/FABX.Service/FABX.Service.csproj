@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>Fabx.Service</RootNamespace>
     <AssemblyTitle>FABX service</AssemblyTitle>
+    <ApplicationIcon>..\FABX.Ui\fabx.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.ServiceProcess" />

@@ -153,6 +153,11 @@ namespace Fabx.Service.Tests
             public string Decoy { get; }
             public string StealerResult { get; } = TempFiles.NewPath("ladron-resultado.txt");
             public Process? StealerProcess { get; private set; }
+            private HashSet<string>? _sessionsBefore;   // FABX-Console-* sessions that existed before this rig's FABX started
+
+            private static HashSet<string> ConsoleSessions() =>
+                new(Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSessionNames().Where(n => n.StartsWith("FABX-Console-", StringComparison.Ordinal)), StringComparer.Ordinal);
+
             private readonly string _serviceExe = Fabx.Core.Ipc.FolderAccess.LongPath(Path.GetFullPath(ServiceExe));
 
             public Rig(bool withDecoy, bool stealerKeepsInternet)
@@ -184,6 +189,7 @@ namespace Fabx.Service.Tests
                     Seed(State, adminRunFor: new[] { StealerExe, tray }, internetFor: stealerKeepsInternet ? new[] { StealerExe, tray } : new[] { tray });
 
                     var args = ConsoleArgs(config, State, Group).Concat(new[] { "--trusted-clients", ClientsDir }).ToArray();
+                    _sessionsBefore = ConsoleSessions();
                     _service = StartServiceExe(args);
                     _lines = ReadLines(_service);
                     var seen = new List<string>();
@@ -300,11 +306,12 @@ namespace Fabx.Service.Tests
                 {
                     try { p.Kill(); } catch (InvalidOperationException) { }
                     p.WaitForExit(5000);
+                    error.Wait(10000);
                     throw new TimeoutException("the pipe client did not finish");
                 }
                 copy.Wait(10000);
                 var bytes = output.ToArray();
-                return new PipeAnswer(p.ExitCode, bytes.Length > 0 ? Messages.ParseResponse(bytes) : null, error.Result);
+                return new PipeAnswer(p.ExitCode, bytes.Length > 0 ? Messages.ParseResponse(bytes) : null, error.Wait(10000) ? error.Result : "(stderr not closed)");
             }
 
             public void Dispose()
@@ -320,9 +327,11 @@ namespace Fabx.Service.Tests
                 }
                 finally
                 {
-                    // A killed FABX leaves its ETW sessions: stop them (only console sessions, and only now that the service is gone).
-                    foreach (var name in Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSessionNames().Where(n => n.StartsWith("FABX-Console-", StringComparison.Ordinal)).ToList())
-                        try { Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSession(name)?.Stop(); } catch (Exception e) when (e is InvalidOperationException || e is System.ComponentModel.Win32Exception) { }
+                    // A killed FABX leaves its ETW sessions: stop only the ones that appeared after this rig's FABX started, and none when
+                    // it was refused (exit 2: another console FABX runs and owns its own sessions).
+                    if (_sessionsBefore != null && !(_service is { HasExited: true, ExitCode: 2 }))
+                        foreach (var name in ConsoleSessions().Where(n => !_sessionsBefore.Contains(n)).ToList())
+                            try { Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSession(name)?.Stop(); } catch (Exception e) when (e is InvalidOperationException || e is System.ComponentModel.Win32Exception) { }
                     // The helpers' console hosts were frozen too: undo every freeze FABX recorded, then end what this test started.
                     if (State != null) ResumeEverythingFrozen(State);
                     foreach (var p in _started)

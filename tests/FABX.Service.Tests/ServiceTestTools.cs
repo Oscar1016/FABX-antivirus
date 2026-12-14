@@ -126,9 +126,20 @@ namespace Fabx.Service.Tests
         /// </summary>
         public static void ResumeEverythingFrozen(string stateDir)
         {
-            foreach (var pending in new StateStore(stateDir).Load().Pending)
-                if (ProcessIdentity.StartTimeOf(pending.Pid) is { } start && (start - pending.StartTimeUtc).Duration() < TimeSpan.FromSeconds(1))
-                    ProcessFreezer.Resume(pending.Pid);
+            // Cleanup never throws: a state that cannot be read is reported in the test output, not turned into a second failure.
+            try
+            {
+                var store = new StateStore(stateDir);
+                var state = store.Load();
+                if (store.LastLoadError != null) Console.Error.WriteLine("ResumeEverythingFrozen: the state could not be read: " + store.LastLoadError);
+                foreach (var pending in state.Pending)
+                    if (ProcessIdentity.StartTimeOf(pending.Pid) is { } start && (start - pending.StartTimeUtc).Duration() < TimeSpan.FromSeconds(1))
+                        ProcessFreezer.Resume(pending.Pid);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Runtime.Serialization.SerializationException || e is InvalidOperationException)
+            {
+                Console.Error.WriteLine("ResumeEverythingFrozen: " + e.GetType().Name + ": " + e.Message);
+            }
         }
 
         /// <summary>A configuration with one decoy at an absolute path (no tokens: no profile needed), learning over.</summary>

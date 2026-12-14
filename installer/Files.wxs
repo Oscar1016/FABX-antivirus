@@ -1,0 +1,74 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Fragment>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="FABX" />
+    </StandardDirectory>
+  </Fragment>
+
+  <!--
+    Everything that goes to C:\Program Files\FABX is in the staging folder (the union of what the four programs build,
+    see StageFiles in the .wixproj): FABX.Service.exe, FABX.Tray.exe, FABX.Approve.exe, FABX.FakeStealer.exe, each with its own
+    .exe.config, the shared libraries once, amd64\KernelTraceControl.dll, amd64\msdia140.dll and config\fabx.json. No .pdb.
+    The service and the tray are written out (they carry the service and the shortcuts); WiX gathers the rest.
+  -->
+  <Fragment>
+    <ComponentGroup Id="ProgramFiles" Directory="INSTALLFOLDER">
+      <Component Id="FabxService" Guid="*">
+        <File Id="FABX.Service.exe" Source="$(var.StageDir)FABX.Service.exe" KeyPath="yes" />
+
+        <!--
+          The service: LocalSystem (no Account), automatic start, no arguments (the program with no arguments runs as the service: it
+          reads config\fabx.json next to itself and keeps its state in %ProgramData%\FABX). Vital: if it cannot be installed, the
+          install fails and nothing stays half-done. It needs the certificate service (the signature checks) and the firewall.
+        -->
+        <ServiceInstall Id="FabxServiceInstall" Name="FABX" DisplayName="!(loc.ServiceDisplayName)" Description="!(loc.ServiceDescription)"
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Vital="yes">
+          <ServiceDependency Id="CryptSvc" />
+          <ServiceDependency Id="mpssvc" />
+        </ServiceInstall>
+
+        <!-- Started when installed; stopped (and removed) when uninstalled, and stopped when upgraded, to be started again by the new version. -->
+        <ServiceControl Id="FabxServiceControl" Name="FABX" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+
+      <Component Id="FabxTray" Guid="*">
+        <File Id="FABX.Tray.exe" Source="$(var.StageDir)FABX.Tray.exe" KeyPath="yes" />
+      </Component>
+
+      <!--
+        The tray starts when anyone signs in: a shortcut in the common Startup folder (per machine, StartupFolder is the common
+        one), never a Run key. The second shortcut is in the Start menu. Each shortcut is in its own component, whose key path is a
+        registry value under HKEY_CURRENT_USER\Software\FABX (never under a Run or RunOnce key): the Windows Installer validation
+        (ICE38, ICE43, ICE57) requires that for components that put shortcuts in these folders, even in a per-machine install. The
+        shortcut points at the program by its folder, [INSTALLFOLDER], not by file, so ICE69 does not object either.
+      -->
+      <Component Id="StartupShortcut" Directory="StartupFolder" Guid="*">
+        <Shortcut Id="FabxStartupShortcut" Name="FABX" Description="!(loc.ShortcutDescription)"
+                  Target="[INSTALLFOLDER]FABX.Tray.exe" WorkingDirectory="INSTALLFOLDER" Icon="fabx.ico" />
+        <RegistryValue Root="HKCU" Key="Software\FABX" Name="StartupShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="MenuShortcut" Directory="ProgramMenuFolder" Guid="*">
+        <Shortcut Id="FabxMenuShortcut" Name="FABX" Description="!(loc.ShortcutDescription)"
+                  Target="[INSTALLFOLDER]FABX.Tray.exe" WorkingDirectory="INSTALLFOLDER" Icon="fabx.ico" />
+        <RegistryValue Root="HKCU" Key="Software\FABX" Name="MenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Files Include="$(var.StageDir)**">
+        <Exclude Files="$(var.StageDir)FABX.Service.exe" />
+        <Exclude Files="$(var.StageDir)FABX.Tray.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <!--
+      The service's recovery: restart after 5 s, after 30 s and then every 60 s; the failure counter goes back to zero after one
+      day. Done by a custom action once the service exists (see ServiceRecovery.cs for why not the MSI table or the util extension),
+      before it is started. If it fails, the install goes on and the log says so.
+    -->
+    <CustomAction Id="FabxServiceRecovery" BinaryRef="FabxActionsBinary" DllEntry="FabxServiceRecovery"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="FabxServiceRecovery" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Fragment>
+
+</Wix>

@@ -1,0 +1,47 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!--
+    Uninstalling leaves Windows as it was. One action does it all (FabxUninstallCleanup in FabxActions.CA.dll, with its logic in
+    FABX.Installer.Actions, tested without MSI):
+      1. asks FABX.Service.exe (option pending) which programs FABX froze and still waits on;
+      2. counts the files in %ProgramData%\FABX\quarantine;
+      3. asks the user (Close them? Yes closes, No lets them go on), unless FABX_PENDING=close|resume was given, or there is no
+         window (silent): then it closes them, never leaving anything frozen;
+      4. ends FABX.Tray.exe and FABX.Approve.exe if they run from the install folder, so no file is in use;
+      5. runs FABX.Service.exe (option uninstall-cleanup, with close or resume): removes the decoys FABX created and that are intact, the
+         firewall rules of the FABX group, the FABX ETW sessions and the state folder (quarantine included).
+    It never fails the uninstall (Return="ignore"; it also catches everything): a problem goes to the MSI log and, with a window,
+    to a message. If something could not be removed, %ProgramData%\FABX stays so that reinstalling and uninstalling again can finish.
+
+    Why not a dialog of our own: Windows Settings uninstalls with the basic interface, where custom dialogs are never shown.
+    The question is an MSI message box (MsiProcessMessage), which basic and full interfaces both show.
+
+    When: after DeleteServices (the service is stopped and gone: the cleanup refuses to run beside a running service) and before
+    RemoveFiles (FABX.Service.exe must still be there). Never on an upgrade (UPGRADINGPRODUCTCODE is set while the old version
+    is removed by a newer one): the state, the approvals and the decoys stay.
+    If the uninstall fails after this action, MSI puts the service back but the decoys and the state are already gone. That is
+    acceptable: FABX creates the decoys again and learns again.
+  -->
+  <Fragment>
+    <!-- Public, so msiexec can take it: msiexec /x FABX.msi FABX_PENDING=close  (or resume). Anything else counts as not given. -->
+    <Property Id="FABX_PENDING" Secure="yes" />
+
+    <Property Id="FabxTextQuestionOne" Value="!(loc.UninstallQuestionOne)" />
+    <Property Id="FabxTextQuestionMany" Value="!(loc.UninstallQuestionMany)" />
+    <Property Id="FabxTextMore" Value="!(loc.UninstallMore)" />
+    <Property Id="FabxTextQuarantineOne" Value="!(loc.UninstallQuarantineOne)" />
+    <Property Id="FabxTextQuarantineMany" Value="!(loc.UninstallQuarantineMany)" />
+    <Property Id="FabxTextLeftOver" Value="!(loc.UninstallLeftOver)" />
+
+    <!-- Immediate: gathers the folder, FABX_PENDING, UILevel and the texts, and sets them as the deferred action's data. -->
+    <CustomAction Id="FabxPrepareUninstall" BinaryRef="FabxActionsBinary" DllEntry="FabxPrepareUninstall"
+                  Execute="immediate" Return="ignore" />
+    <!-- Deferred, as SYSTEM (no impersonation), and whatever happens the uninstall goes on. -->
+    <CustomAction Id="FabxUninstallCleanup" BinaryRef="FabxActionsBinary" DllEntry="FabxUninstallCleanup"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="FabxPrepareUninstall" After="DeleteServices" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="FabxUninstallCleanup" After="FabxPrepareUninstall" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

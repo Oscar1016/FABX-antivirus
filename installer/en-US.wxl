@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Installer texts in English. The @NAME@ markers are filled in by the uninstaller (never braces or brackets). -->
+<WixLocalization Culture="en-US" Language="1033" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="NewerVersionInstalled" Value="A newer version of FABX is already installed. To install this one, uninstall the newer one first." />
+  <String Id="ServiceDisplayName" Value="FABX (infostealer blocker)" />
+  <String Id="ServiceDescription" Value="Watches decoys and real files to stop infostealers, and cuts suspicious programs off from the internet." />
+  <String Id="ShortcutDescription" Value="FABX tray icon: alerts and decisions" />
+  <String Id="SummaryComments" Value="FABX: infostealer blocker for Windows 11, with decoys, a guard for real files and an internet quarantine." />
+  <String Id="OpenFabxNow" Value="Open FABX now" />
+
+  <String Id="LaunchWindows" Value="FABX needs Windows 11 22H2 or later (build 22621 or higher). This computer does not meet that, so nothing is installed." />
+  <String Id="LaunchDotNet" Value="FABX needs .NET Framework 4.8.1, which this computer does not have. Install it from Windows Update or from Microsoft's site and run this installer again." />
+  <String Id="LaunchSmartAppControl" Value="Smart App Control is on and Windows would block FABX, because FABX is not digitally signed. Nothing is installed. This installer does not ask you to turn it off: that is your decision." />
+  <String Id="SacWarning" Value="Smart App Control is in evaluation mode. If Windows turns it on later, it will block FABX because FABX is not digitally signed. This installer does not turn it off and does not ask you to.&#10;&#10;OK: install anyway. Cancel: leave without changing anything." />
+
+  <String Id="UninstallQuestionOne" Value="FABX froze 1 program: @NAMES@.&#10;&#10;Close it?&#10;Yes: it is closed (recommended).&#10;No: it keeps running, without FABX's protection." />
+  <String Id="UninstallQuestionMany" Value="FABX froze @COUNT@ programs: @NAMES@.&#10;&#10;Close them?&#10;Yes: they are closed (recommended).&#10;No: they keep running, without FABX's protection." />
+  <String Id="UninstallMore" Value="...and @MORE@ more" />
+  <String Id="UninstallQuarantineOne" Value="The file FABX set aside in quarantine will also be deleted." />
+  <String Id="UninstallQuarantineMany" Value="The @FILES@ files FABX set aside in quarantine will also be deleted." />
+  <String Id="UninstallLeftOver" Value="FABX could not remove everything:&#10;@DETAILS@&#10;&#10;The folder C:\ProgramData\FABX is kept. If you install FABX again and uninstall it again, the cleanup will finish." />
+</WixLocalization>

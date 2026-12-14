@@ -1,0 +1,45 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!--
+    What a computer needs before FABX goes on it. Every condition starts with "Installed OR": a computer that already has
+    FABX can always uninstall or repair it, even if Smart App Control was turned on afterwards. The messages (one language per
+    .msi) are in es-ES.wxl and en-US.wxl.
+  -->
+  <Fragment>
+    <!-- Windows 11 22H2 or later: build 22621. CurrentBuildNumber is text; a missing value blocks the install. -->
+    <Property Id="FABX_WINDOWS_BUILD">
+      <RegistrySearch Id="FabxWindowsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Bitness="always64" />
+    </Property>
+
+    <!--
+      .NET Framework 4.8.1: Release 533320 or more. Release is a number (DWORD); read raw it arrives as "#533320", and
+      comparing two "#" strings is how Windows Installer compares such numbers. A missing value blocks the install.
+    -->
+    <Property Id="FABX_NET_RELEASE">
+      <RegistrySearch Id="FabxNetRelease" Root="HKLM" Key="SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full"
+                      Name="Release" Type="raw" Bitness="always64" />
+    </Property>
+
+    <!--
+      Smart App Control: "#1" is on (Windows would block FABX, which is not signed: the install stops and says so), "#2" is
+      evaluation (the install warns and goes on, see FabxSmartAppControlWarning in Package.wxs). The installer never asks to
+      turn it off.
+    -->
+    <Property Id="SAC_STATE">
+      <RegistrySearch Id="FabxSmartAppControl" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\CI\Policy"
+                      Name="VerifiedAndReputablePolicyState" Type="raw" Bitness="always64" />
+    </Property>
+
+    <Launch Condition="Installed OR (FABX_WINDOWS_BUILD AND FABX_WINDOWS_BUILD &gt;= 22621)" Message="!(loc.LaunchWindows)" />
+    <Launch Condition="Installed OR (FABX_NET_RELEASE AND FABX_NET_RELEASE &gt;= &quot;#533320&quot;)" Message="!(loc.LaunchDotNet)" />
+    <Launch Condition="Installed OR SAC_STATE &lt;&gt; &quot;#1&quot;" Message="!(loc.LaunchSmartAppControl)" />
+
+    <!-- Evaluation mode: one warning before anything is changed; Cancel leaves with nothing done. Without a window it goes on (and says so in the log). -->
+    <Property Id="FabxSacWarning" Value="!(loc.SacWarning)" />
+    <CustomAction Id="FabxSmartAppControlWarning" BinaryRef="FabxActionsBinary" DllEntry="FabxSmartAppControlWarning"
+                  Execute="immediate" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="FabxSmartAppControlWarning" Before="InstallInitialize" Condition="NOT Installed AND SAC_STATE = &quot;#2&quot;" />
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

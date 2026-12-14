@@ -1,0 +1,120 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!--
+    The FABX installer: one .msi per language (an .msi cannot pick its user-interface language at run time without
+    undocumented tricks), both with the same UpgradeCode, so either one upgrades the other.
+      dist\FABX-<Version>-x64-es.msi   (Spanish, Windows language 3082)
+      dist\FABX-<Version>-x64-en.msi   (English, Windows language 1033)
+    The files come from the Release outputs of FABX.Service, FABX.Tray, FABX.Approve and FABX.FakeStealer, gathered into one
+    staging folder (see StageFiles below), never from the source folders.
+    Nothing here is ever run on a developer PC: the tests read the .msi files without installing them.
+  -->
+  <PropertyGroup>
+    <OutputType>Package</OutputType>
+    <Platform>x64</Platform>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <Cultures>es-ES;en-US</Cultures>
+    <TargetName>FABX-$(Version)-x64</TargetName>
+    <!-- The same rules as the rest of the repository: every warning is an error, and the ICE validation stays on. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <SuppressValidation>false</SuppressValidation>
+    <SuppressIces></SuppressIces>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <StageDir Condition="'$(FABX_OUT)' != ''">$(FABX_OUT)\FABX.Installer\stage\$(Configuration)\</StageDir>
+    <StageDir Condition="'$(StageDir)' == ''">$(MSBuildProjectDirectory)\obj\stage\$(Configuration)\</StageDir>
+    <DistDir Condition="'$(FABX_OUT)' != ''">$(FABX_OUT)\dist\</DistDir>
+    <DistDir Condition="'$(DistDir)' == ''">$(MSBuildProjectDirectory)\bin\dist\</DistDir>
+    <DistDir Condition="'$(Configuration)' != 'Release'">$(DistDir)$(Configuration)\</DistDir>
+    <RepoUrl>https://github.com/Oscar1016/FABX-antivirus</RepoUrl>
+    <DefineConstants>$(DefineConstants);Version=$(Version);Company=$(Company);ProductDescription=$(Description);Copyright=$(Copyright);StageDir=$(StageDir);IconFile=$([System.IO.Path]::GetFullPath(`$(MSBuildProjectDirectory)\..\src\FABX.Ui\fabx.ico`));RepoUrl=$(RepoUrl)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The four programs (built first, as Release/Debug like this project; their own x64 target is not a platform in their configurations). -->
+    <ProjectReference Include="..\src\FABX.Service\FABX.Service.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\src\FABX.Tray\FABX.Tray.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\src\FABX.Approve\FABX.Approve.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\src\FABX.FakeStealer\FABX.FakeStealer.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
+    <!-- The custom actions (FabxActions.CA.dll, found through $(var.FABX.Installer.Actions.TargetDir)). -->
+    <ProjectReference Include="FABX.Installer.Actions\FABX.Installer.Actions.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+
+  <!--
+    StageFiles: copies the whole output folder of each of the four programs into one folder, without .pdb files and
+    nothing else. A file that two programs both have must have the same bytes (the shared libraries do); if the same relative
+    path comes with different bytes the build fails, so an installed program never loads a library built for another one.
+  -->
+  <UsingTask TaskName="FabxStageFiles" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Folders ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Destination Required="true" />
+      <Staged ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Using Namespace="System.Collections.Generic" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var dest = Path.GetFullPath(Destination).TrimEnd('\\') + "\\";
+        if (!dest.Contains("stage")) { Log.LogError("Refusing to clean " + dest + ": it is not a staging folder"); return false; }
+        if (Directory.Exists(dest)) Directory.Delete(dest, true);
+        Directory.CreateDirectory(dest);
+        var firstSource = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var firstHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var staged = new List<Microsoft.Build.Framework.ITaskItem>();
+        foreach (var item in Folders)
+        {
+            var root = Path.GetFullPath(item.ItemSpec).TrimEnd('\\') + "\\";
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                if (file.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)) continue;
+                var relative = file.Substring(root.Length);
+                string hash;
+                using (var sha = SHA256.Create()) using (var stream = File.OpenRead(file)) hash = BitConverter.ToString(sha.ComputeHash(stream));
+                if (firstHash.TryGetValue(relative, out var known))
+                {
+                    if (known != hash) Log.LogError("The file " + relative + " is different in " + firstSource[relative] + " and in " + root + ": the installer would have to pick one. Build both programs against the same libraries.");
+                    continue;
+                }
+                firstHash[relative] = hash;
+                firstSource[relative] = root;
+                var target = Path.Combine(dest, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target, true);
+                staged.Add(new Microsoft.Build.Utilities.TaskItem(target));
+            }
+        }
+        Staged = staged.ToArray();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="StageFiles" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <_FabxProgram Include="@(_WixReferencedProjectOutputs)" Condition="'%(Filename)%(Extension)' == 'FABX.Service.exe' or '%(Filename)%(Extension)' == 'FABX.Tray.exe' or '%(Filename)%(Extension)' == 'FABX.Approve.exe' or '%(Filename)%(Extension)' == 'FABX.FakeStealer.exe'" />
+      <_FabxProgramFolder Include="@(_FabxProgram->'%(RootDir)%(Directory)')" />
+    </ItemGroup>
+    <Error Condition="@(_FabxProgram->Count()) != 4" Text="Expected the four programs (Service, Tray, Approve, FakeStealer) from the project references, found @(_FabxProgram->Count()): @(_FabxProgram)" />
+    <FabxStageFiles Folders="@(_FabxProgramFolder)" Destination="$(StageDir)">
+      <Output TaskParameter="Staged" ItemName="_FabxStaged" />
+    </FabxStageFiles>
+    <ItemGroup>
+      <_BindInputs Include="@(_FabxStaged)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Both .msi files go to the dist folder, named for the language. -->
+  <Target Name="PublishToDist" AfterTargets="Build">
+    <MakeDir Directories="$(DistDir)" />
+    <Copy SourceFiles="$(TargetDir)es-ES\$(TargetFileName)" DestinationFiles="$(DistDir)FABX-$(Version)-x64-es.msi" />
+    <Copy SourceFiles="$(TargetDir)en-US\$(TargetFileName)" DestinationFiles="$(DistDir)FABX-$(Version)-x64-en.msi" />
+    <Message Importance="high" Text="FABX installers: $(DistDir)" />
+  </Target>
+</Project>

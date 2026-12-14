@@ -20,6 +20,11 @@
   <PropertyGroup Condition="'$(FABX_OUT)' != ''">
     <BaseOutputPath>$(FABX_OUT)\$(MSBuildProjectName)\bin\</BaseOutputPath>
   </PropertyGroup>
+  <!-- Windows Installer cannot create a database in a path longer than 260 characters: the installer project keeps its
+       intermediate files (including the .msi it first builds there) in the short folder too. -->
+  <PropertyGroup Condition="'$(FABX_OUT)' != '' and '$(MSBuildProjectExtension)' == '.wixproj'">
+    <BaseIntermediateOutputPath>$(FABX_OUT)\$(MSBuildProjectName)\obj\</BaseIntermediateOutputPath>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(CI)' == 'true'">
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>

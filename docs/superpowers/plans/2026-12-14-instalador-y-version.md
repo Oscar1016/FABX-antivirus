@@ -129,7 +129,7 @@ Al desinstalar, el `.msi` retira los cebos, las reglas del firewall, las sesione
 
 **Interfaces:**
 - `Package`:
-  - `Scope="perMachine"`, `UpgradeCode` fijo (GUID nuevo, anotado en el plan al crearlo).
+  - `Scope="perMachine"`, `UpgradeCode` fijo (GUID nuevo, anotado en el plan al crearlo): `A6813801-824B-43E0-AA84-120AF79FD50F`. No se cambia nunca.
   - `MajorUpgrade` con "ya hay una versión más nueva" en español e inglés.
   - `MediaTemplate EmbedCab="yes"`.
   - Icono en "Aplicaciones instaladas" (`ARPPRODUCTICON`), y además `ARPHELPLINK` y `ARPURLINFOABOUT` con la URL del repositorio.

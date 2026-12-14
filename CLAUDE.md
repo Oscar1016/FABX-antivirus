@@ -2,7 +2,7 @@
 
 FABX (Fake Antivirus Blocker by Xia): bloqueador de ladrones de información para Windows 11 con cebos, guardia de archivos reales y cuarentena de internet.
 
-- Proyectos: `src/FABX.Core` (motor, canal `Ipc/`), `src/FABX.Service` (servicio y modo consola), `src/FABX.Ui` (textos es/en, tema, vistas y ventanas WinForms), `src/FABX.Tray` (icono de bandeja, sin privilegios), `src/FABX.Approve` (ayudante con `requireAdministrator` que confirma las aprobaciones), `src/FABX.FakeStealer`, y los tests en `tests/` (`FABX.Core.Tests`, `FABX.Service.Tests`, `FABX.Ui.Tests`).
+- Proyectos: `installer/` (el instalador `.msi` con WiX 5: `FABX.Installer.wixproj` y las acciones `FABX.Installer.Actions`), `src/FABX.Core` (motor, canal `Ipc/`), `src/FABX.Service` (servicio y modo consola), `src/FABX.Ui` (textos es/en, tema, vistas y ventanas WinForms), `src/FABX.Tray` (icono de bandeja, sin privilegios), `src/FABX.Approve` (ayudante con `requireAdministrator` que confirma las aprobaciones), `src/FABX.FakeStealer`, y los tests en `tests/` (`FABX.Core.Tests`, `FABX.Service.Tests`, `FABX.Ui.Tests`).
 - Diseño aprobado: `docs/diseno.md` (es la autoridad). Planes: `docs/superpowers/plans/`.
 - Delegar: skills `sonnet-programar` (código) y `haiku-repetitivo` (trabajo mecánico).
 
@@ -16,7 +16,10 @@ dotnet build -c Release
 dotnet test tests/FABX.Core.Tests --arch x64 --filter "Category!=RequiresAdmin"
 dotnet test tests/FABX.Service.Tests --arch x64 --filter "Category!=RequiresAdmin"
 dotnet test tests/FABX.Ui.Tests --arch x64 --filter "Category!=RequiresAdmin"
+dotnet test tests/FABX.Installer.Tests --arch x64
 ```
+
+`dotnet build -c Release` genera dos `.msi` en `$FABX_OUT\dist\`: `FABX-<versión>-x64-es.msi` y `FABX-<versión>-x64-en.msi` (uno por idioma; mismo `UpgradeCode`, así que cada uno actualiza al otro). **Nunca ejecutes `msiexec` en el PC del usuario** (ni instalar, ni desinstalar, ni reparar): `tests/FABX.Installer.Tests` solo lee los `.msi` en modo lectura. Instalar y desinstalar de verdad se prueba únicamente en el CI (máquina desechable).
 
 No uses `--no-build` con `dotnet test`: `dotnet build` no actualiza la salida x64 de los tests, y se probaría código viejo.
 

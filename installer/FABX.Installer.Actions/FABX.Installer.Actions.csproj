@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <!-- Short on purpose: MakeSfxCA fails ("Failed to save resource", error 122) when the .CA.dll name is long. -->
+    <AssemblyName>FabxActions</AssemblyName>
+    <RootNamespace>Fabx.Installer.Actions</RootNamespace>
+    <AssemblyTitle>FABX installer custom actions</AssemblyTitle>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Dtf.CustomAction" Version="5.0.2" />
+    <InternalsVisibleTo Include="FABX.Installer.Tests" />
+    <Reference Include="System.Runtime.Serialization" />
+    <!-- MSI hosts the actions with the .NET Framework 4 runtime only when this file is in the package. -->
+    <Content Include="CustomAction.config" />
+  </ItemGroup>
+  <!-- The package is 64-bit (the .msi is x64): the x64 host stub. -->
+  <Target Name="UseX64CustomActionHost" BeforeTargets="PackCustomAction">
+    <PropertyGroup>
+      <SfxCADll>$(MakeSfxCAPath)x64\SfxCA.dll</SfxCADll>
+    </PropertyGroup>
+  </Target>
+  <!-- The packaged actions (FabxActions.CA.dll) sit next to the assembly, where the installer project takes them from. -->
+  <Target Name="CopyCustomActionPackage" AfterTargets="CopyFilesToOutputDirectory">
+    <Copy SourceFiles="$(IntermediateOutputPath)$(TargetCAFileName)" DestinationFolder="$(OutDir)" />
+  </Target>
+</Project>

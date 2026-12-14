@@ -34,6 +34,7 @@ namespace Fabx.Tray
         private readonly FabxPipeClient _client;
         private readonly int _session;
         private readonly Control _marshal = new();
+        private readonly EndSessionWindow _endSession;
         private readonly SynchronizationContext _ui;
         private readonly NotifyIcon _icon;
         private readonly Dictionary<TrayIconState, Icon> _icons = new();
@@ -66,6 +67,8 @@ namespace Fabx.Tray
             _session = Process.GetCurrentProcess().SessionId;
 
             _ = _marshal.Handle;   // makes the WinForms synchronization context for this thread
+            // The installer (Restart Manager) closes the tray through this window instead of asking for a reboot.
+            _endSession = new EndSessionWindow(ExitTray);
             _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
 
             var iconSize = Math.Max(16, SystemInformation.SmallIconSize.Width);
@@ -529,6 +532,7 @@ namespace Fabx.Tray
                 _icon.Dispose();
                 foreach (var icon in _icons.Values) icon.Dispose();
                 _marshal.Dispose();
+                _endSession.Dispose();
             }
             base.Dispose(disposing);
         }

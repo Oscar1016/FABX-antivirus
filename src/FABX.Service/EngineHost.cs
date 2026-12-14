@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -43,9 +42,6 @@ namespace Fabx.Service
     /// <summary>Builds and starts the engine and its tray pipe the same way for the service and for console mode.</summary>
     internal static class EngineHost
     {
-        /// <summary>How long a check of the trusted folder is reused (the check walks the whole folder).</summary>
-        private static readonly TimeSpan FolderCheckLife = TimeSpan.FromSeconds(30);
-
         public static string DefaultConfigPath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "fabx.json");
 
         /// <param name="firewallGroup">The firewall group of the network quarantine: always "FABX" for the service; tests use their own.</param>
@@ -58,8 +54,9 @@ namespace Fabx.Service
             var directory = ServiceDirectories.EnsureStateDirectory(stateDirectory);
             var loaded = ConfigLoader.Load(configPath);
             var history = new History(directory);
+            var trusted = trustedClients is not null ? TrustedFolder.OfTest(trustedClients) : TrustedFolder.OfService(null, message => Report(history, message));
             var engine = new FabxEngine(loaded.Config, new StateStore(directory), new DefaultEngineActions(history, network, Path.Combine(directory, ServiceDirectories.QuarantineFolderName)),
-                new EngineOptions(fileSession, processSession, UserProfiles.Enumerate(), loaded.Error, onlyDescendantsOf));
+                new EngineOptions(fileSession, processSession, UserProfiles.Enumerate(), loaded.Error, onlyDescendantsOf, trusted.IsOwnProgram));
             try { engine.Start(); }
             catch { engine.Dispose(); throw; }
             var stopping = new CancellationTokenSource();
@@ -68,7 +65,7 @@ namespace Fabx.Service
             {
                 var server = new FabxPipeServer(PipeNames.Main,
                     (request, peer, level) => PipeHandler.Handle(engine, history, request, peer, level, stopToken),
-                    LevelFunction(trustedClients, history), message => Report(history, message), ElevatedCheck(trustedClients, history));
+                    trusted.Level, message => Report(history, message), ElevatedCheck(trustedClients, history));
                 return new RunningFabx(engine, server, stopping);
             }
             catch
@@ -77,43 +74,6 @@ namespace Fabx.Service
                 stopping.Dispose();
                 throw;
             }
-        }
-
-        /// <summary>
-        /// Who may talk to the pipe. A test's trusted folder is taken as it is. Otherwise the folder of this program must be
-        /// writable by administrators only; if it is not, nobody is accepted (said once in the history).
-        /// </summary>
-        private static Func<PeerInfo, PeerLevel> LevelFunction(string? trustedClients, History history)
-        {
-            // Windows reports image paths with long names: a folder given with 8.3 names would never match.
-            if (trustedClients is not null)
-            {
-                var trusted = FolderAccess.LongPath(Path.GetFullPath(trustedClients));
-                return peer => Authorization.LevelOf(peer, trusted);
-            }
-            var folder = FolderAccess.LongPath(Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory)).TrimEnd('\\', '/');
-            var gate = new object();
-            var clock = Stopwatch.StartNew();   // monotonic: a changed system clock never keeps an old check alive
-            TimeSpan? checkedAt = null;
-            var safe = false;
-            var said = false;
-            return peer =>
-            {
-                lock (gate)
-                {
-                    if (checkedAt is not { } at || clock.Elapsed - at > FolderCheckLife)
-                    {
-                        safe = FolderAccess.OnlyAdminsCanWrite(folder);
-                        checkedAt = clock.Elapsed;
-                    }
-                    if (!safe && !said)
-                    {
-                        said = true;
-                        Report(history, "la bandeja solo se conecta a un FABX instalado en Program Files");
-                    }
-                    return safe ? Authorization.LevelOf(peer, folder) : PeerLevel.Refused;
-                }
-            };
         }
 
         /// <summary>

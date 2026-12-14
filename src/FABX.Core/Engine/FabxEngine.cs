@@ -26,8 +26,9 @@ namespace Fabx.Core.Engine
     /// Tests only: act on nothing but the programs this process started (directly or through others), never on
     /// the process itself. A test's FABX watches the whole machine, and must not touch the user's own programs.
     /// </param>
+    /// <param name="IsOwnProgram">True for FABX's own programs in its protected folder: their start is never frozen.</param>
     public sealed record EngineOptions(string FileSessionName, string ProcessSessionName, IReadOnlyList<UserProfile> Profiles, string? ConfigError = null,
-        int? OnlyDescendantsOf = null);
+        int? OnlyDescendantsOf = null, Func<string, bool>? IsOwnProgram = null);
 
     /// <summary>What became of "Permitir internet".</summary>
     public enum AllowOutcome
@@ -125,7 +126,7 @@ namespace Fabx.Core.Engine
             _actions = actions;
             _options = options;
             _state = store.Load();
-            _decisions = new DecisionEngine(config, OwnPid);
+            _decisions = new DecisionEngine(config, OwnPid, options.IsOwnProgram);
             // State files from before the tray have approvals without an id: they get one now, and it is saved.
             var missing = false;
             foreach (var approval in _state.Approvals.Where(a => string.IsNullOrEmpty(a.Id)))

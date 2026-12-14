@@ -224,6 +224,32 @@ namespace Fabx.Core.Tests
             Assert.Equal(expected, Authorization.LevelOf(peer, @"C:\Program Files\FABX\"));
         }
 
+        [Theory]
+        [InlineData(@"C:\PF\FABX\FABX.Approve.exe", true)]
+        [InlineData(@"C:\PF\FABX\FABX.Tray.exe", true)]
+        [InlineData(@"C:\PF\FABX\FABX.Service.exe", true)]
+        [InlineData(@"c:\pf\fabx\fabx.approve.EXE", true)]
+        [InlineData(@"C:\PF\FABX\FABX.FakeStealer.exe", false)]
+        [InlineData(@"C:\PF\FABX\FABX.Other.exe", false)]
+        [InlineData(@"C:\PF\FABX\FABX.Approve.exe.exe", false)]
+        [InlineData(@"C:\PF\FABX\sub\FABX.Approve.exe", false)]
+        [InlineData(@"C:\PF\FABX-evil\FABX.Approve.exe", false)]
+        [InlineData(@"C:\Users\x\Temp\FABX.Approve.exe", false)]
+        [InlineData(@"", false)]
+        [InlineData(null, false)]
+        public void IsOwnProgram_is_only_the_three_programs_directly_in_the_folder(string? image, bool expected)
+        {
+            Assert.Equal(expected, Authorization.IsOwnProgram(image, @"C:\PF\FABX"));
+            Assert.Equal(expected, Authorization.IsOwnProgram(image, @"C:\PF\FABX\"));
+        }
+
+        [Fact]
+        public void IsOwnProgram_is_false_without_a_folder()
+        {
+            Assert.False(Authorization.IsOwnProgram(@"C:\PF\FABX\FABX.Approve.exe", null));
+            Assert.False(Authorization.IsOwnProgram(@"C:\PF\FABX\FABX.Approve.exe", ""));
+        }
+
         [Fact]
         public void A_second_program_cannot_create_an_instance_of_the_pipe()
         {

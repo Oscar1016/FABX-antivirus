@@ -143,6 +143,24 @@ namespace Fabx.Service.Tests
             }
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void The_elevated_helper_is_never_frozen_at_start_even_without_approvals()
+        {
+            Elevation.RequireAdmin();
+            // No AdminRun and no Network approval for the clients: as an unsigned program that starts elevated from a user-writable
+            // place it would be frozen. It is FABX's own helper in the trusted folder, so it is not.
+            using var rig = new Rig(withDecoy: false, stealerKeepsInternet: false, seedClients: false);
+            // Approvals match unsigned programs by SHA-256 alone: nothing in the state may carry the helper's hash (the stealer has another one).
+            var helperSha = ProcessIdentity.Sha256Of(Path.Combine(rig.ClientsDir, Rig.Approve));
+            Assert.DoesNotContain(new StateStore(rig.State).Load().Approvals, a => string.Equals(a.Sha256, helperSha, StringComparison.OrdinalIgnoreCase));
+            Assert.NotEqual(helperSha, rig.StealerSha);
+            var answer = rig.Pipe(Rig.Approve, Ops.Status, null);   // a frozen helper never answers: the call gives up after 40 s
+            Assert.True(answer.Response?.Ok == true, answer.Describe());
+            var history = File.Exists(Path.Combine(rig.State, "history.jsonl")) ? File.ReadAllText(Path.Combine(rig.State, "history.jsonl")) : "";
+            Assert.DoesNotContain("sin firma se ejecutó como administrador", history);
+            Assert.DoesNotContain("sin internet hasta que lo apruebes", history);
+        }
+
         /// <summary>One console FABX with its clients and its stealer; everything it started is undone on dispose.</summary>
         private sealed class Rig : IDisposable
         {
@@ -189,7 +207,7 @@ namespace Fabx.Service.Tests
 
             private readonly string _serviceExe = Fabx.Core.Ipc.FolderAccess.LongPath(Path.GetFullPath(ServiceExe));
 
-            public Rig(bool withDecoy, bool stealerKeepsInternet)
+            public Rig(bool withDecoy, bool stealerKeepsInternet, bool seedClients = true)
             {
                 try
                 {
@@ -216,7 +234,9 @@ namespace Fabx.Service.Tests
                     // The tray and the helper (same bytes: one hash) and the stealer start elevated, like this test: they may run elevated,
                     // and the clients keep their internet. The stealer keeps it only when the test says so.
                     var tray = Path.Combine(ClientsDir, Tray);
-                    Seed(State, adminRunFor: new[] { StealerExe, tray }, internetFor: stealerKeepsInternet ? new[] { StealerExe, tray } : new[] { tray });
+                    // seedClients false: FABX's own programs must not need any approval.
+                    var clients = seedClients ? new[] { tray } : new string[0];
+                    Seed(State, adminRunFor: new[] { StealerExe }.Concat(clients).ToArray(), internetFor: (stealerKeepsInternet ? new[] { StealerExe } : new string[0]).Concat(clients).ToArray());
 
                     var args = ConsoleArgs(config, State, Group).Concat(new[] { "--trusted-clients", ClientsDir }).ToArray();
                     _sessionsBefore = ConsoleSessions();

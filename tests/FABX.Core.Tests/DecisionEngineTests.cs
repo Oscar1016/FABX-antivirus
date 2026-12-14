@@ -126,14 +126,45 @@ namespace Fabx.Core.Tests
             Assert.False(DecisionEngine.InLearning(new FabxState { InstalledUtc = Now }, new FabxConfig { LearningDays = 0 }, Now));
         }
 
+        private const string OwnHelper = @"C:\Program Files\FABX\FABX.Approve.exe";
+
+        [Fact]
+        public void An_own_program_starting_elevated_and_unsigned_is_ignored()
+        {
+            var d = Engine(isOwn: p => p == OwnHelper).Decide(Started(), Unsigned(OwnHelper, elevated: true), NotLearning(), Now, false);
+            Assert.Equal(Verdict.Ignore, d.Verdict);
+            Assert.Equal("programa de FABX", d.Reason);
+        }
+
+        [Fact]
+        public void The_same_start_when_the_program_is_not_own_is_frozen_and_warned()
+        {
+            var d = Engine(isOwn: _ => false).Decide(Started(), Unsigned(OwnHelper, elevated: true), NotLearning(), Now, false);
+            Assert.Equal(Verdict.FreezeAndWarnAdmin, d.Verdict);
+        }
+
+        [Fact]
+        public void A_predicate_that_throws_counts_as_not_own()
+        {
+            var d = Engine(isOwn: _ => throw new InvalidOperationException("bad folder")).Decide(Started(), Unsigned(OwnHelper, elevated: true), NotLearning(), Now, false);
+            Assert.Equal(Verdict.FreezeAndWarnAdmin, d.Verdict);
+        }
+
+        [Fact]
+        public void An_own_program_opening_a_decoy_is_still_frozen()
+        {
+            var d = Engine(isOwn: _ => true).Decide(Decoy(), Unsigned(OwnHelper, elevated: true), NotLearning(), Now, false);
+            Assert.Equal(Verdict.Freeze, d.Verdict);
+        }
+
         // ---- helpers -----------------------------------------------------------------------
 
-        private static DecisionEngine Engine()
+        private static DecisionEngine Engine(Func<string, bool>? isOwn = null)
         {
             var config = FabxConfig.SafeDefault();
             config.LogOnly.Add(new ProcessMatch { ExeName = "MsMpEng.exe", Signer = "Microsoft Windows Publisher" });
             config.GuardedFiles.Add(ChromeSpec);
-            return new DecisionEngine(config, OwnPid);
+            return new DecisionEngine(config, OwnPid, isOwn);
         }
 
         private static DecoyOpened Decoy(int pid = 100, string path = P) => new DecoyOpened(pid, Now, path, "cartera Exodus");

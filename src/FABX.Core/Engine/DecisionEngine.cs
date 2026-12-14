@@ -19,10 +19,21 @@ namespace Fabx.Core.Engine
         private readonly FabxConfig _config;
         private readonly int _ownPid;
 
-        public DecisionEngine(FabxConfig config, int ownPid)
+        private readonly Func<string, bool>? _isOwnProgram;
+
+        /// <param name="isOwnProgram">True for FABX's own programs in its protected folder: their start is never judged (they are unsigned and the helper runs elevated).</param>
+        public DecisionEngine(FabxConfig config, int ownPid, Func<string, bool>? isOwnProgram = null)
         {
             _config = config;
             _ownPid = ownPid;
+            _isOwnProgram = isOwnProgram;
+        }
+
+        private bool IsOwnProgram(string imagePath)
+        {
+            if (_isOwnProgram is null) return false;
+            try { return _isOwnProgram(imagePath); }
+            catch (Exception) { return false; }   // a failed folder check must never break a decision
         }
 
         /// <summary>Layers 1 and 2 only alert for the first <see cref="FabxConfig.LearningDays"/> days.</summary>
@@ -83,6 +94,7 @@ namespace Fabx.Core.Engine
         {
             // Alive but without a readable path: Windows' minimal processes (Registry, MemCompression...).
             if (string.IsNullOrEmpty(who.ImagePath)) return new Decision(Verdict.LogOnly, "proceso sin ruta legible");
+            if (IsOwnProgram(who.ImagePath)) return new Decision(Verdict.Ignore, "programa de FABX");
 
             var isBrowser = ProcessRules.IsBrowser(_config, who);
             if (isBrowser && ProcessRules.IsBrowserDebugLaunch(_config, start.CommandLine))

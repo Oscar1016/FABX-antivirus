@@ -252,7 +252,7 @@ Cómo quedó (Plan 5).
   - la compilación y las pruebas sin administrador de Core, Service, Ui e Installer;
   - las pruebas de administrador (`RequiresAdmin`) de Core, Service y Ui, una detrás de otra;
   - el ciclo real de instalar, actualizar (a la versión siguiente) y desinstalar el `.msi`, solo con `FABX_DISPOSABLE_MACHINE=1`, que solo existe allí: nunca en el PC del usuario;
-  - una medición en reposo tras instalar. Primeras cifras medidas: tres minutos en reposo en el runner de GitHub (2 núcleos): el servicio usó 0,41 s, 0,95 s y 0,42 s de CPU mientras arrancaban 15, 47 y 10 programas (FABX revisa cada programa que arranca; el minuto central fue el 0,35 % de esa máquina), y memoria 35 MB del servicio + 25 MB de la bandeja = 61 MB (objetivo: < 1 % y < 100 MB). El coste crece con los programas que arrancan: en un PC de 8 núcleos es de alrededor del 0,1 %;
+  - una medición en reposo tras instalar. Primeras cifras medidas: tres minutos en reposo en el runner de GitHub (2 núcleos): el servicio usó 0,41 s, 0,95 s y 0,42 s de CPU mientras arrancaban 15, 47 y 10 programas (FABX revisa cada programa que arranca; el minuto central fue el 0,35 % de esa máquina), y memoria 35 MB del servicio + 25 MB de la bandeja = 61 MB (objetivo: < 1 % y < 100 MB). El coste depende de la actividad del PC (cada programa que arranca se identifica, y cada apertura de archivo llega por ETW): con solo 4 programas por minuto se midieron 0,47–0,66 s por minuto. En un PC de 8 núcleos es de alrededor del 0,1 %;
   - el empaquetado: los dos `.msi`, el zip del ladrón falso y `SHA256SUMS.txt`.
 
   El comportamiento en Windows 11 de verdad se valida a mano en el PC del usuario (y en una máquina virtual con Windows 11 si hay).

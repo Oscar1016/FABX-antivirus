@@ -99,7 +99,7 @@ Still to do: publish the first release (0.1.0).
 **ES** — Medido en la máquina de GitHub (2 núcleos), con FABX instalado, durante tres minutos en reposo:
 - servicio: 0,41 s, 0,95 s y 0,42 s de CPU en cada minuto, mientras arrancaban 15, 47 y 10 programas (FABX revisa cada programa que arranca); el minuto central fue el 0,35 % de esa máquina;
 - memoria: 35 MB el servicio + 25 MB la bandeja = 61 MB.
-El coste crece con los programas que arrancan; en un PC de 8 núcleos es de alrededor del 0,1 %. No hay escaneos en segundo plano.
+El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y ve cada archivo que se abre (sin leerlo). En otras medidas, con solo 4 programas por minuto, el servicio usó entre 0,47 y 0,66 s por minuto. En un PC de 8 núcleos eso es alrededor del 0,1 %. No hay escaneos en segundo plano.
 
 ---
 
@@ -149,6 +149,6 @@ El coste crece con los programas que arrancan; en un PC de 8 núcleos es de alre
 Measured on GitHub's machine (2 cores), with FABX installed, over three idle minutes:
 - service: 0.41 s, 0.95 s and 0.42 s of CPU in each minute, while 15, 47 and 10 programs started (FABX checks every program that starts); the middle minute was 0.35 % of that machine;
 - memory: 35 MB the service + 25 MB the tray = 61 MB.
-The cost grows with how many programs start; on an 8-core PC it is about 0.1 %. There are no background scans.
+The cost depends on what the PC is doing: FABX checks every program that starts and sees every file that is opened (without reading it). In other runs, with only 4 programs a minute, the service used 0.47 to 0.66 s a minute. On an 8-core PC that is about 0.1 %. There are no background scans.
 
 Licencia / License: MIT.

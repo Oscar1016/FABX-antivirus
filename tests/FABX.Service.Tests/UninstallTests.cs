@@ -568,6 +568,53 @@ namespace Fabx.Service.Tests
             Assert.Equal(3, RunPending(stateDir).Code);
         }
 
+        [Fact] // the installer reads this line to say what really happened to the folder
+        public void The_state_folder_line_says_borrada_when_the_folder_is_gone()
+        {
+            var stateDir = NewStateDir();
+            new StateStore(stateDir).Save(new FabxState());
+            var (code, output, _) = RunCleanup(Options(stateDir, PendingAction.None, new Calls()));
+            Assert.Equal(0, code);
+            Assert.False(Directory.Exists(stateDir));
+            Assert.Contains("Carpeta de estado: borrada", output.Split('\n').Select(l => l.Trim()));
+        }
+
+        [Fact]
+        public void The_state_folder_line_says_conservada_estado_danado_for_a_corrupt_copy_even_with_a_valid_state()
+        {
+            var stateDir = NewStateDir();
+            new StateStore(stateDir).Save(new FabxState());
+            var copy = Path.Combine(stateDir, "state.corrupt-20260101000000.json");
+            File.WriteAllText(copy, "{roto");
+            var (code, output, _) = RunCleanup(Options(stateDir, PendingAction.None, new Calls()));
+            Assert.Equal(1, code);
+            Assert.True(Directory.Exists(stateDir));
+            Assert.True(File.Exists(copy));
+            var lines = output.Split('\n').Select(l => l.Trim()).ToList();
+            Assert.Contains("Carpeta de estado: conservada (estado dañado)", lines);
+            Assert.DoesNotContain("Carpeta de estado: borrada", lines);
+        }
+
+        [Fact]
+        public void The_state_folder_line_says_conservada_estado_danado_for_an_unreadable_state()
+        {
+            var stateDir = NewStateDir();
+            File.WriteAllText(Path.Combine(stateDir, "state.json"), "{esto no es json");
+            var (code, output, _) = RunCleanup(Options(stateDir, PendingAction.None, new Calls()));
+            Assert.Equal(1, code);
+            Assert.Contains("Carpeta de estado: conservada (estado dañado)", output.Split('\n').Select(l => l.Trim()));
+        }
+
+        [Fact]
+        public void The_state_folder_line_says_conservada_for_a_folder_that_is_not_ours()
+        {
+            var stateDir = NewStateDir();
+            File.WriteAllText(Path.Combine(stateDir, "foto.jpg"), "x");
+            var (code, output, _) = RunCleanup(Options(stateDir, PendingAction.None, new Calls()));
+            Assert.Equal(1, code);
+            Assert.Contains("Carpeta de estado: conservada", output.Split('\n').Select(l => l.Trim()));
+        }
+
         [Fact]
         public void A_folder_with_only_a_corrupt_copy_cannot_be_known_and_is_kept()
         {

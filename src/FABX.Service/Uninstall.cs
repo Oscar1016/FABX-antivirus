@@ -319,6 +319,7 @@ namespace Fabx.Service
             var folder = Path.GetFullPath(o.StateFolder).TrimEnd('\\');
             var isLink = false;
             string? refused = null;
+            var damaged = false;   // state unreadable, or a state.corrupt-*.json copy that may list decoys still on disk
             FabxState? state = null;
             StateStore? store = null;
             try
@@ -333,10 +334,17 @@ namespace Fabx.Service
                     {
                         // Without a valid state there is no record of the decoys and frozen programs: the folder stays as it is.
                         error.WriteLine(problem);
+                        damaged = true;
                         refused = $"El estado de {folder} no se puede leer ({problem}); la carpeta se conserva tal cual, es el único registro de lo que FABX creó y congeló";
                         state = null;
                     }
                     else if (state is not null) store = new StateStore(folder);
+                    if (refused is null && !damaged && Directory.EnumerateFiles(folder, "state.corrupt-*.json").Any())
+                    {
+                        // A damaged copy may hold an older inventory: the folder stays even when state.json is valid.
+                        damaged = true;
+                        left.Add($"Hay una copia dañada del estado en {folder}: puede nombrar cebos que siguen en su sitio; la carpeta se conserva");
+                    }
                 }
             }
             catch (Exception e) when (e is not OutOfMemoryException)
@@ -452,7 +460,7 @@ namespace Fabx.Service
             catch (Exception e) when (e is not OutOfMemoryException) { left.Add($"No se pudieron listar las sesiones de vigilancia: {e.Message}"); }
 
             // 5. The state folder, quarantine included (a link is removed itself, never followed).
-            if (refused is null && !keepFolder && (isLink || Directory.Exists(folder)))
+            if (refused is null && !keepFolder && !damaged && (isLink || Directory.Exists(folder)))
             {
                 var failures = new List<string>();
                 try
@@ -464,6 +472,10 @@ namespace Fabx.Service
                 if (failures.Count == 0) output.WriteLine("Carpeta de estado borrada");
                 else left.AddRange(failures.Select(f => $"Carpeta de estado, no se pudo borrar: {f}"));
             }
+
+            // One machine-readable line for the installer: what happened to the state folder.
+            var stateKept = folder.Length <= 3 || Directory.Exists(folder);
+            output.WriteLine(damaged ? "Carpeta de estado: conservada (estado dañado)" : stateKept ? "Carpeta de estado: conservada" : "Carpeta de estado: borrada");
 
             if (left.Count == 0)
             {

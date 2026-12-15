@@ -51,5 +51,13 @@ namespace Fabx.Installer.Tests
             // ChangeServiceConfig2 with SC_ACTION_RESTART needs SERVICE_CHANGE_CONFIG (0x2) and SERVICE_START (0x10)
             Assert.Equal(0x0012u, ServiceRecovery.ServiceAccess);
         }
+
+        [Fact]
+        public void AlsoRestartsAServiceThatStopsWithAnErrorAtStart_FlagLevel4_True()
+        {
+            // SERVICE_CONFIG_FAILURE_ACTIONS_FLAG = 4, fFailureActionsOnNonCrashFailures = TRUE
+            Assert.Equal(4u, ServiceRecovery.ServiceConfigFailureActionsFlag);
+            Assert.Equal(1, ServiceRecovery.FailureActionsOnNonCrashFailures);
+        }
     }
 }

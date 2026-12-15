@@ -86,7 +86,7 @@ Descartados para el *cómo*: driver de núcleo (inviable sin firma EV + Microsof
   - FABX es una protección para todo el PC, no por usuario. El historial y la lista de aprobaciones los ve la bandeja de cualquier usuario del PC (rutas de programas de otros), y cualquiera puede quitar una aprobación. Quitar una aprobación solo quita permisos. La exportación del historial cambia los nombres de usuario por `%USERNAME%`.
   - Una bandeja secuestrada (o cuatro procesos con su nombre) puede ocupar las instancias del canal y dejar sin servicio a las demás bandejas mientras dure. Falla seguro: el servicio sigue protegiendo y solo se pierde el aviso. Quien puede hacerlo ya puede cerrar la bandeja.
 - **Instalador MSI** (WiX Toolset 5.0.2), un `.msi` por idioma (español e inglés). Al desinstalar llama al servicio para deshacer todo. Cómo quedó: §5.7.
-- **Programa de prueba "ladrón falso"** (inofensivo, en el repo y en las versiones): abre cebos y un archivo de prueba vigilado (creado por la propia prueba, nunca datos reales) e intenta conectar a `192.0.2.1`, una dirección reservada para documentación que no lleva a ningún sitio. Si el firewall lo bloquea, la conexión falla al instante con "acceso denegado", así se comprueba la capa 3 sin contactar con nadie. Es la única pieza que intenta una conexión.
+- **Programa de prueba "ladrón falso"** (inofensivo, en el repo y en las versiones; solo en el zip, no dentro del `.msi`): abre cebos y un archivo de prueba vigilado (creado por la propia prueba, nunca datos reales) e intenta conectar a `192.0.2.1`, una dirección reservada para documentación que no lleva a ningún sitio. Si el firewall lo bloquea, la conexión falla al instante con "acceso denegado", así se comprueba la capa 3 sin contactar con nadie. Es la única pieza que intenta una conexión.
 
 Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin runtime que instalar, ejecutables pequeños, pocos falsos positivos). Se compila con el SDK moderno de .NET; las funciones de C# que .NET Framework no soporta se evitan o se cubren con paquetes oficiales. Compilación determinista con SDK fijado. Dependencias mínimas y solo oficiales de Microsoft (p. ej. `Microsoft.Diagnostics.Tracing.TraceEvent` para ETW).
 
@@ -213,7 +213,7 @@ Cómo quedó (Plan 5).
   - Windows 11 22H2 o posterior (compilación 22621);
   - .NET Framework 4.8.1;
   - Smart App Control: **activado = no se instala** (Windows bloquearía FABX, que no está firmado) y el mensaje lo explica; **en evaluación = aviso** con Aceptar o Cancelar, y sigue. El instalador nunca pide apagarlo.
-- **El servicio** `FABX`: `LocalSystem`, inicio automático, depende de `CryptSvc` y `mpssvc`. Si se cae, se reinicia a los 5 s, a los 30 s y después cada 60 s; el contador vuelve a cero tras un día.
+- **El servicio** `FABX`: `LocalSystem`, inicio automático, depende de `CryptSvc` y `mpssvc`. Si se cae, o se para con un error al arrancar, se reinicia a los 5 s, a los 30 s y después cada 60 s; el contador vuelve a cero tras un día.
 - **La bandeja** arranca al iniciar sesión con un acceso directo en la carpeta Inicio común (nunca claves `Run`), y hay otro en el menú Inicio. Al final de la instalación, la casilla **"Abrir FABX ahora"** (marcada) la abre.
 - **Actualizar** (instalar una versión más nueva encima): la versión vieja se quita dentro de la misma transacción que instala la nueva. Se conservan el estado, las aprobaciones, los cebos y el historial. Si la actualización falla o el usuario cancela, queda la versión vieja como estaba. La bandeja y el ayudante se cierran sin pedir reiniciar.
 
@@ -233,7 +233,10 @@ Cómo quedó (Plan 5).
   - el grupo `FABX` del firewall, las sesiones ETW `FABX*` y el servicio;
   - los accesos directos y los archivos de `Program Files\FABX`;
   - `%ProgramData%\FABX` (estado, historial y cuarentena).
-- **Si algo no se pudo quitar**, lo dice y **conserva `%ProgramData%\FABX`** (su inventario es lo único que sabe qué cebos y qué pendientes quedan): al volver a instalar y desinstalar, la limpieza termina. El desinstalador nunca falla por esto.
+- **Si algo no se pudo quitar**, lo dice. La limpieza imprime una línea (`Carpeta de estado: borrada`, `conservada` o `conservada (estado dañado)`) y el aviso se elige de ella; el desinstalador nunca falla por esto:
+  - **conservada:** `%ProgramData%\FABX` se queda (su inventario es lo único que sabe qué cebos y qué pendientes quedan): al volver a instalar y desinstalar, la limpieza termina;
+  - **conservada (estado dañado):** el estado no se puede leer, o hay una copia `state.corrupt-*.json` (aunque `state.json` sea válido: la copia puede tener un inventario viejo con cebos aún en disco). La carpeta se queda, el aviso dice que los cebos de una instalación anterior pueden seguir en su sitio y manda a los pasos a mano del README (volver a instalar no lo arregla);
+  - **borrada, pero algo quedó** (o sin esa línea): el aviso remite a la lista de lo que queda y a los pasos a mano del README.
 - **Lo que queda por diseño:**
   - un valor en `HKCU\Software\FABX` del usuario que instaló, si desinstala otro administrador (un número, inofensivo; los accesos directos sí se quitan);
   - si la desinstalación falla más tarde y Windows la deshace, el servicio vuelve pero los cebos y el estado ya no están: FABX los crea otra vez y vuelve a aprender.
@@ -249,7 +252,7 @@ Cómo quedó (Plan 5).
   - la compilación y las pruebas sin administrador de Core, Service, Ui e Installer;
   - las pruebas de administrador (`RequiresAdmin`) de Core, Service y Ui, una detrás de otra;
   - el ciclo real de instalar, actualizar (a la versión siguiente) y desinstalar el `.msi`, solo con `FABX_DISPOSABLE_MACHINE=1`, que solo existe allí: nunca en el PC del usuario;
-  - una medición en reposo tras instalar. Primeras cifras medidas: servicio 0,44 s de CPU en un minuto en reposo (0,73 % de un núcleo) y memoria 35 MB del servicio + 25 MB de la bandeja = 60 MB (objetivo: < 1 % y < 100 MB);
+  - una medición en reposo tras instalar. Primeras cifras medidas: tres minutos en reposo en el runner de GitHub (2 núcleos): el servicio usó 0,41 s, 0,95 s y 0,42 s de CPU mientras arrancaban 15, 47 y 10 programas (FABX revisa cada programa que arranca; el minuto central fue el 0,35 % de esa máquina), y memoria 35 MB del servicio + 25 MB de la bandeja = 61 MB (objetivo: < 1 % y < 100 MB). El coste crece con los programas que arrancan: en un PC de 8 núcleos es de alrededor del 0,1 %;
   - el empaquetado: los dos `.msi`, el zip del ladrón falso y `SHA256SUMS.txt`.
 
   El comportamiento en Windows 11 de verdad se valida a mano en el PC del usuario (y en una máquina virtual con Windows 11 si hay).
@@ -299,5 +302,5 @@ Cómo quedó (Plan 5).
 - (Plan 5) WiX Toolset **5.0.2** y no 6 ni 7: su licencia añade una cuota de mantenimiento; la 5 es MS-RL y gratuita.
 - (Plan 5) **Dos `.msi`, uno por idioma**, del mismo producto.
 - (Plan 5) La pregunta al desinstalar es un **cuadro de mensaje del MSI**, porque "Aplicaciones instaladas" desinstala con la interfaz básica y ahí no salen los diálogos propios.
-- (Plan 5) El ladrón falso se publica como **zip**, no como un `.exe` suelto: necesita sus bibliotecas, y solo enseña la capa de red si se ejecuta desde una carpeta del usuario (desde `Program Files` no entra en cuarentena).
+- (Plan 5) El ladrón falso se publica como **zip**, no como un `.exe` suelto y no dentro del `.msi` (un binario con nombre de ladrón en el instalador aumenta el riesgo de que los antivirus lo marquen, y desde `Program Files` no enseña la capa de red): necesita sus bibliotecas, y solo enseña la capa de red si se ejecuta desde una carpeta del usuario (desde `Program Files` no entra en cuarentena).
 - (Plan 5) El riesgo de `COR_PROFILER` se queda documentado para la 0.1.0 (§5.1).

@@ -7,8 +7,8 @@
   </Fragment>
 
   <!--
-    Everything that goes to C:\Program Files\FABX is in the staging folder (the union of what the four programs build,
-    see StageFiles in the .wixproj): FABX.Service.exe, FABX.Tray.exe, FABX.Approve.exe, FABX.FakeStealer.exe, each with its own
+    Everything that goes to C:\Program Files\FABX is in the staging folder (the union of what the three programs build,
+    see StageFiles in the .wixproj): FABX.Service.exe, FABX.Tray.exe, FABX.Approve.exe, each with its own
     .exe.config, the shared libraries once, amd64\KernelTraceControl.dll, amd64\msdia140.dll and config\fabx.json. No .pdb.
     The service and the tray are written out (they carry the service and the shortcuts); WiX gathers the rest.
   -->

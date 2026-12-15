@@ -93,6 +93,7 @@ namespace Fabx.Installer.Tests
                 var recovery = QueryRecovery("FABX");
                 Assert.Equal(86400u, recovery.ResetSeconds);
                 Assert.Equal(new[] { (1, 5000), (1, 30000), (1, 60000) }, recovery.Actions);   // SC_ACTION_RESTART after 5 s, 30 s, 60 s
+                Assert.True(RecoveryOnNonCrashFailures("FABX"), "SERVICE_CONFIG_FAILURE_ACTIONS_FLAG is not set: a failed start would not be restarted");
 
                 Assert.True(FolderAccess.OnlyAdminsCanWrite(InstallDir), "FolderAccess does not accept " + InstallDir);
                 Assert.True(File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), "FABX.lnk")), "no Startup shortcut");
@@ -377,6 +378,30 @@ namespace Fabx.Installer.Tests
                         for (var i = 0; i < list.Length; i++)
                             list[i] = (Marshal.ReadInt32(actions.Actions, i * 8), Marshal.ReadInt32(actions.Actions, i * 8 + 4));
                         return (actions.ResetPeriod, list);
+                    }
+                    finally { Marshal.FreeHGlobal(buffer); }
+                }
+                finally { CloseServiceHandle(service); }
+            }
+            finally { CloseServiceHandle(manager); }
+        }
+
+        /// <summary>SERVICE_CONFIG_FAILURE_ACTIONS_FLAG (4): fFailureActionsOnNonCrashFailures.</summary>
+        private static bool RecoveryOnNonCrashFailures(string serviceName)
+        {
+            var manager = OpenSCManagerW(null, null, 0x0001);
+            Assert.NotEqual(IntPtr.Zero, manager);
+            try
+            {
+                var service = OpenServiceW(manager, serviceName, 0x0001 | 0x0004);
+                Assert.NotEqual(IntPtr.Zero, service);
+                try
+                {
+                    var buffer = Marshal.AllocHGlobal(16);
+                    try
+                    {
+                        Assert.True(QueryServiceConfig2W(service, 4, buffer, 16, out _), "QueryServiceConfig2(4) failed: " + Marshal.GetLastWin32Error());
+                        return Marshal.ReadInt32(buffer) != 0;
                     }
                     finally { Marshal.FreeHGlobal(buffer); }
                 }

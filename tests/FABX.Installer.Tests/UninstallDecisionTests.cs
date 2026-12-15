@@ -102,6 +102,8 @@ namespace Fabx.Installer.Tests
             QuarantineOne = "También se borrará el archivo que FABX apartó en cuarentena.",
             QuarantineMany = "También se borrarán los @FILES@ archivos que FABX apartó en cuarentena.",
             LeftOver = "No se pudo quitar todo: @DETAILS@",
+            LeftKept = "Se conserva: @DETAILS@",
+            LeftDamaged = "Dañado: @DETAILS@",
         };
 
         private static string[] Names(int n)
@@ -165,6 +167,16 @@ namespace Fabx.Installer.Tests
             var text = Es().Question(names, 2);
             Assert.Contains("{0}.exe, a{b.exe, @COUNT@.exe, [1].exe, 100%.exe", text);
             Assert.StartsWith("Hay 5 programas", text);
+        }
+
+        [Fact]
+        public void LeftText_IsChosenFromTheStateFolderOutcome()
+        {
+            var es = Es();
+            Assert.Equal("Se conserva: a", es.Left("a", StateFolderOutcome.Kept));
+            Assert.Equal("Dañado: a", es.Left("a", StateFolderOutcome.Damaged));
+            Assert.Equal("No se pudo quitar todo: a", es.Left("a", StateFolderOutcome.Deleted));
+            Assert.Equal("No se pudo quitar todo: a", es.Left("a", StateFolderOutcome.Unknown));
         }
 
         [Fact]

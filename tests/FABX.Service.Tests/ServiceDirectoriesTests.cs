@@ -130,6 +130,87 @@ namespace Fabx.Service.Tests
             Assert.True(File.Exists(Path.Combine(victim, "doc.txt")));
         }
 
+        // Plan 5 final: a standard user can create files in ProgramData before FABX is installed; that must never stop the service.
+        [Theory]
+        [InlineData(true, true, false, false, false, false, ServiceDirectories.StateFolderAction.MoveAside)]   // default: a plain file at the path
+        [InlineData(false, true, false, false, false, false, ServiceDirectories.StateFolderAction.Refuse)]    // explicit path: a file is refused
+        [InlineData(true, false, true, false, true, false, ServiceDirectories.StateFolderAction.MoveAside)]   // default: user-owned folder with x.txt
+        [InlineData(true, false, true, false, true, true, ServiceDirectories.StateFolderAction.Refuse)]       // default: admin-owned with a foreign file
+        [InlineData(true, false, true, false, false, true, ServiceDirectories.StateFolderAction.UseAsIs)]
+        [InlineData(true, false, true, true, false, false, ServiceDirectories.StateFolderAction.MoveAside)]   // link
+        [InlineData(false, false, true, false, true, false, ServiceDirectories.StateFolderAction.Refuse)]     // explicit: foreign files refused, never moved
+        [InlineData(false, false, true, false, true, true, ServiceDirectories.StateFolderAction.Refuse)]
+        [InlineData(false, false, true, false, false, false, ServiceDirectories.StateFolderAction.MoveAside)]
+        [InlineData(false, false, true, false, false, true, ServiceDirectories.StateFolderAction.UseAsIs)]
+        [InlineData(true, false, false, false, false, false, ServiceDirectories.StateFolderAction.UseAsIs)]   // nothing there yet
+        public void Decide_follows_the_rule(bool isDefault, bool isFile, bool isDirectory, bool reparse, bool hasForeign, bool trusted, ServiceDirectories.StateFolderAction expected) =>
+            Assert.Equal(expected, ServiceDirectories.Decide(isDefault, isFile, isDirectory, reparse, hasForeign, trusted));
+
+        [Fact]
+        public void The_default_folder_is_recognised_ignoring_case_and_a_trailing_slash()
+        {
+            Assert.True(ServiceDirectories.IsDefaultPath(@"C:\ProgramData\FABX\", @"c:\programdata\fabx"));
+            Assert.False(ServiceDirectories.IsDefaultPath(@"C:\ProgramData\FABX2", @"C:\ProgramData\FABX"));
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Default_folder_planted_by_a_user_with_a_foreign_file_is_moved_aside_with_the_file_kept()
+        {
+            Elevation.RequireAdmin();
+            var dir = Path.Combine(Path.GetDirectoryName(TempFiles.NewPath())!, "FABX");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "x.txt"), "x");
+            var user = WindowsIdentity.GetCurrent().User!;
+            SetOwner(dir, user, isDirectory: true);
+            SetOwner(Path.Combine(dir, "x.txt"), user, isDirectory: false);
+
+            ServiceDirectories.EnsureStateDirectory(dir, isDefault: true);
+
+            Assert.False(File.Exists(Path.Combine(dir, "x.txt")));
+            var aside = Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(dir)!, "FABX.untrusted-*"));
+            Assert.True(File.Exists(Path.Combine(aside, "x.txt")));
+            Assert.True(new DirectoryInfo(dir).GetAccessControl().AreAccessRulesProtected);
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Default_path_that_is_a_file_is_moved_aside()
+        {
+            Elevation.RequireAdmin();
+            var dir = Path.Combine(Path.GetDirectoryName(TempFiles.NewPath())!, "FABX");
+            File.WriteAllText(dir, "not a folder");
+
+            ServiceDirectories.EnsureStateDirectory(dir, isDefault: true);
+
+            Assert.True(Directory.Exists(dir));
+            Assert.Single(Directory.GetFiles(Path.GetDirectoryName(dir)!, "FABX.untrusted-*"));
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Explicit_user_folder_with_a_foreign_file_and_explicit_file_are_still_refused()
+        {
+            Elevation.RequireAdmin();
+            var dir = TempFiles.NewDir("fotos");
+            File.WriteAllText(Path.Combine(dir, "x.txt"), "x");
+            var user = WindowsIdentity.GetCurrent().User!;
+            SetOwner(dir, user, isDirectory: true);
+            Assert.Throws<InvalidOperationException>(() => ServiceDirectories.EnsureStateDirectory(dir, isDefault: false));
+            Assert.True(File.Exists(Path.Combine(dir, "x.txt")));
+            var file = TempFiles.NewPath("archivo");
+            File.WriteAllText(file, "x");
+            Assert.Throws<InvalidOperationException>(() => ServiceDirectories.EnsureStateDirectory(file, isDefault: false));
+            Assert.True(File.Exists(file));
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void Admin_owned_default_folder_with_a_foreign_file_is_still_refused()
+        {
+            Elevation.RequireAdmin();
+            var dir = ServiceDirectories.EnsureStateDirectory(Path.Combine(Path.GetDirectoryName(TempFiles.NewPath())!, "FABX"), isDefault: true);
+            File.WriteAllText(Path.Combine(dir, "x.txt"), "x");   // created by an administrator: owned by Administrators
+            Assert.Throws<InvalidOperationException>(() => ServiceDirectories.EnsureStateDirectory(dir, isDefault: true));
+            Assert.True(File.Exists(Path.Combine(dir, "x.txt")));
+        }
+
         private static void SetOwner(string path, SecurityIdentifier owner, bool isDirectory)
         {
             if (isDirectory)

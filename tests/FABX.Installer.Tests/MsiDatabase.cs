@@ -162,7 +162,7 @@ namespace Fabx.Installer.Tests
                 .OrderByDescending(File.GetLastWriteTimeUtc).First();
         }
 
-        /// <summary>The build output folder of one of the four programs (it holds the .exe; with the architecture switch of dotnet test it can be one folder deeper).</summary>
+        /// <summary>The build output folder of one of the three programs (it holds the .exe; with the architecture switch of dotnet test it can be one folder deeper).</summary>
         public static string ProgramOutput(string project)
         {
             var root = FabxOut.Length > 0 ? Path.Combine(FabxOut, project, "bin", Configuration, "net481") : Path.Combine(RepoRoot, "src", project, "bin", Configuration, "net481");

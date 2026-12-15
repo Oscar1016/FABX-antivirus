@@ -6,6 +6,9 @@ using System.Text.RegularExpressions;
 
 namespace Fabx.Installer.Actions
 {
+    /// <summary>What the cleanup said about the state folder (its "Carpeta de estado: ..." line); Unknown when it said nothing.</summary>
+    internal enum StateFolderOutcome { Unknown, Deleted, Kept, Damaged }
+
     /// <summary>
     /// The texts of the uninstall (they come from the .wxl files, one language per MSI). Placeholders are <c>@NAME@</c>, never
     /// <c>{0}</c>: the texts pass through MSI properties, where braces and brackets mean something.
@@ -19,7 +22,9 @@ namespace Fabx.Installer.Actions
         public string More { get; set; } = "";              // @MORE@
         public string QuarantineOne { get; set; } = "";
         public string QuarantineMany { get; set; } = "";    // @FILES@
-        public string LeftOver { get; set; } = "";          // @DETAILS@
+        public string LeftOver { get; set; } = "";          // @DETAILS@: the folder is gone (or the cleanup said nothing about it), something else was left
+        public string LeftKept { get; set; } = "";          // @DETAILS@: the state folder was kept
+        public string LeftDamaged { get; set; } = "";       // @DETAILS@: the state is damaged, decoys of an earlier install may still be there
 
         private static readonly Regex Placeholder = new("@([A-Z]+)@", RegexOptions.Compiled);
 
@@ -44,22 +49,29 @@ namespace Fabx.Installer.Actions
         public string QuarantineLine(int files) =>
             files <= 0 ? "" : Fill(files == 1 ? QuarantineOne : QuarantineMany, new Dictionary<string, string> { ["FILES"] = Number(files) });
 
-        public string Left(string details) => Fill(LeftOver, new Dictionary<string, string> { ["DETAILS"] = details });
+        public string Left(string details) => Left(details, StateFolderOutcome.Unknown);
+
+        /// <summary>The warning for what the cleanup said about the state folder; no line (Unknown) gives the "deleted but something left" text.</summary>
+        public string Left(string details, StateFolderOutcome outcome) =>
+            Fill(outcome == StateFolderOutcome.Kept ? LeftKept : outcome == StateFolderOutcome.Damaged ? LeftDamaged : LeftOver,
+                new Dictionary<string, string> { ["DETAILS"] = details });
 
         // ---- through the MSI properties / CustomActionData ----
 
-        internal static readonly string[] Keys = { "QuestionOne", "QuestionMany", "More", "QuarantineOne", "QuarantineMany", "LeftOver" };
+        internal static readonly string[] Keys = { "QuestionOne", "QuestionMany", "More", "QuarantineOne", "QuarantineMany", "LeftOver", "LeftKept", "LeftDamaged" };
 
         public IDictionary<string, string> ToDictionary() => new Dictionary<string, string>
         {
             ["QuestionOne"] = QuestionOne, ["QuestionMany"] = QuestionMany, ["More"] = More,
             ["QuarantineOne"] = QuarantineOne, ["QuarantineMany"] = QuarantineMany, ["LeftOver"] = LeftOver,
+            ["LeftKept"] = LeftKept, ["LeftDamaged"] = LeftDamaged,
         };
 
         public static UninstallTexts From(Func<string, string?> get) => new()
         {
             QuestionOne = get("QuestionOne") ?? "", QuestionMany = get("QuestionMany") ?? "", More = get("More") ?? "",
             QuarantineOne = get("QuarantineOne") ?? "", QuarantineMany = get("QuarantineMany") ?? "", LeftOver = get("LeftOver") ?? "",
+            LeftKept = get("LeftKept") ?? "", LeftDamaged = get("LeftDamaged") ?? "",
         };
     }
 }

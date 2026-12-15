@@ -253,7 +253,7 @@ namespace Fabx.Installer.Tests
         {
             using var db = Open(language);
             var p = db.Properties();
-            foreach (var key in new[] { "FabxTextQuestionOne", "FabxTextQuestionMany", "FabxTextMore", "FabxTextQuarantineOne", "FabxTextQuarantineMany", "FabxTextLeftOver", "FabxSacWarning" })
+            foreach (var key in new[] { "FabxTextQuestionOne", "FabxTextQuestionMany", "FabxTextMore", "FabxTextQuarantineOne", "FabxTextQuarantineMany", "FabxTextLeftOver", "FabxTextLeftKept", "FabxTextLeftDamaged", "FabxSacWarning" })
                 Assert.False(string.IsNullOrWhiteSpace(p[key]), key);
             Assert.Contains("@COUNT@", p["FabxTextQuestionMany"]);
             Assert.Contains("@NAMES@", p["FabxTextQuestionMany"]);
@@ -261,9 +261,12 @@ namespace Fabx.Installer.Tests
             Assert.Contains("@MORE@", p["FabxTextMore"]);
             Assert.Contains("@FILES@", p["FabxTextQuarantineMany"]);
             Assert.Contains("@DETAILS@", p["FabxTextLeftOver"]);
+            Assert.Contains("@DETAILS@", p["FabxTextLeftKept"]);
+            Assert.Contains("@DETAILS@", p["FabxTextLeftDamaged"]);
+            Assert.Contains("C:\\ProgramData\\FABX", p["FabxTextLeftKept"]);
             Assert.Contains(language == "es" ? "congelados" : "froze", p["FabxTextQuestionMany"]);
             // no braces or brackets: they mean something to Windows Installer
-            Assert.All(new[] { "FabxTextQuestionOne", "FabxTextQuestionMany", "FabxTextMore", "FabxTextQuarantineOne", "FabxTextQuarantineMany", "FabxTextLeftOver", "FabxSacWarning" },
+            Assert.All(new[] { "FabxTextQuestionOne", "FabxTextQuestionMany", "FabxTextMore", "FabxTextQuarantineOne", "FabxTextQuarantineMany", "FabxTextLeftOver", "FabxTextLeftKept", "FabxTextLeftDamaged", "FabxSacWarning" },
                 key => Assert.DoesNotMatch(new Regex(@"[\[\]{}]"), p[key]));
         }
 
@@ -301,14 +304,14 @@ namespace Fabx.Installer.Tests
         // ---- files ----
 
         [Theory, MemberData(nameof(Languages))]
-        public void Files_AreExactlyTheUnionOfTheFourPrograms_NoPdb_NoDuplicates(string language)
+        public void Files_AreExactlyTheUnionOfTheThreePrograms_NoPdb_NoDuplicates(string language)
         {
             using var db = Open(language);
             var actual = FileTable(db);
             Assert.Equal(actual.Count, actual.Distinct(StringComparer.OrdinalIgnoreCase).Count());   // each name once per directory
 
             var expected = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var project in new[] { "FABX.Service", "FABX.Tray", "FABX.Approve", "FABX.FakeStealer" })
+            foreach (var project in new[] { "FABX.Service", "FABX.Tray", "FABX.Approve" })   // the fake stealer ships only as the zip
             {
                 var root = Built.ProgramOutput(project);
                 foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
@@ -319,9 +322,10 @@ namespace Fabx.Installer.Tests
             }
             Assert.Equal(expected.ToList(), actual.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList());
             foreach (var must in new[] { "FABX.Service.exe", "FABX.Service.exe.config", "FABX.Tray.exe", "FABX.Tray.exe.config", "FABX.Approve.exe", "FABX.Approve.exe.config",
-                                         "FABX.FakeStealer.exe", "FABX.FakeStealer.exe.config", @"amd64\KernelTraceControl.dll", @"amd64\msdia140.dll", @"config\fabx.json", "FABX.Core.dll", "FABX.Ui.dll" })
+                                         @"amd64\KernelTraceControl.dll", @"amd64\msdia140.dll", @"config\fabx.json", "FABX.Core.dll", "FABX.Ui.dll" })
                 Assert.Contains(must, actual, StringComparer.OrdinalIgnoreCase);
             Assert.DoesNotContain(actual, f => f.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(actual, f => f.Contains("FakeStealer", StringComparison.OrdinalIgnoreCase));
         }
 
         [Theory, MemberData(nameof(Languages))]

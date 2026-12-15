@@ -48,7 +48,7 @@ namespace Fabx.Installer.Tests
             Texts = new UninstallTexts
             {
                 QuestionOne = "one @NAMES@", QuestionMany = "many @COUNT@ @NAMES@", More = "+@MORE@",
-                QuarantineOne = "q1", QuarantineMany = "q@FILES@", LeftOver = "left: @DETAILS@",
+                QuarantineOne = "q1", QuarantineMany = "q@FILES@", LeftOver = "left: @DETAILS@", LeftKept = "kept: @DETAILS@", LeftDamaged = "damaged: @DETAILS@",
             },
         };
 
@@ -152,6 +152,19 @@ namespace Fabx.Installer.Tests
             Assert.Equal("left: Cebo x\nRegla y", warning.Text);
         }
 
+        [Theory]
+        [InlineData("Carpeta de estado: borrada", "left: Cebo x")]
+        [InlineData("Carpeta de estado: conservada", "kept: Cebo x")]
+        [InlineData("Carpeta de estado: conservada (estado dañado)", "damaged: Cebo x")]
+        [InlineData("", "left: Cebo x")]   // no line: the "deleted but something left" text
+        public void CleanupExit1_ChoosesTheWarningFromTheStateFolderLine(string line, string expected)
+        {
+            var output = "Sesiones paradas: 2\r\n" + (line.Length > 0 ? line + "\r\n" : "") + "Se ha dejado:\r\n  Cebo x\r\n";
+            var f = new Fake { Cleanup = new ProcessResult(true, 1, output, "", false) };
+            UninstallCleanupRunner.Run(Data(), f.Env());
+            Assert.Equal(expected, Assert.Single(f.Messages).Text);
+        }
+
         [Fact]
         public void CleanupExit2_WarnsWithTheErrorOutput()
         {
@@ -198,6 +211,8 @@ namespace Fabx.Installer.Tests
             Assert.Equal(3, read.UiLevel);
             Assert.Equal(data.Texts.QuestionMany, read.Texts.QuestionMany);
             Assert.Equal(data.Texts.LeftOver, read.Texts.LeftOver);
+            Assert.Equal(data.Texts.LeftKept, read.Texts.LeftKept);
+            Assert.Equal(data.Texts.LeftDamaged, read.Texts.LeftDamaged);
         }
     }
 }

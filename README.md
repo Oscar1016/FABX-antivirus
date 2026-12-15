@@ -83,7 +83,10 @@ Still to do: publish the first release (0.1.0).
 - **Configuración → Aplicaciones → Aplicaciones instaladas → FABX → Desinstalar.**
 - Si FABX tiene programas congelados, pregunta si cerrarlos (**Sí**, recomendado) o dejarlos seguir sin la protección de FABX (**No**). También avisa de que se borrarán los archivos de la cuarentena.
 - Quita: la bandeja, los cebos que creó y siguen intactos, las reglas de firewall del grupo `FABX`, las sesiones de FABX, el servicio, los accesos directos y `C:\ProgramData\FABX`. Los archivos tuyos no se tocan.
-- Si no pudo quitar algo, lo dice y conserva `C:\ProgramData\FABX`: vuelve a instalar y a desinstalar y termina la limpieza.
+- Si no pudo quitar algo, lo dice, y el aviso depende de lo que pasó con `C:\ProgramData\FABX`:
+  - **se conserva:** vuelve a instalar FABX y a desinstalarlo y termina la limpieza;
+  - **el estado está dañado:** los cebos de una instalación anterior pueden seguir en su sitio; sigue los pasos a mano de abajo;
+  - **se borró, pero algo quedó:** lo que queda se lista en el aviso; sigue los pasos a mano de abajo.
 - **Si activaste Smart App Control después de instalar** y bloquea el código del desinstalador, puede quedar algo. Quítalo a mano, en PowerShell como administrador, por este orden:
   1. si el servicio sigue ahí: `sc.exe stop FABX` y después `sc.exe delete FABX`;
   2. `Remove-NetFirewallRule -Group FABX` (las reglas de internet de FABX);
@@ -93,10 +96,10 @@ Still to do: publish the first release (0.1.0).
 
 ## Cuánto consume
 
-**ES** — Medido en una máquina de pruebas, con FABX instalado y en reposo durante un minuto:
-- servicio: 0,44 s de CPU en ese minuto (0,73 % de un núcleo);
-- memoria: 35 MB el servicio + 25 MB la bandeja = 60 MB.
-No hay escaneos en segundo plano.
+**ES** — Medido en la máquina de GitHub (2 núcleos), con FABX instalado, durante tres minutos en reposo:
+- servicio: 0,41 s, 0,95 s y 0,42 s de CPU en cada minuto, mientras arrancaban 15, 47 y 10 programas (FABX revisa cada programa que arranca); el minuto central fue el 0,35 % de esa máquina;
+- memoria: 35 MB el servicio + 25 MB la bandeja = 61 MB.
+El coste crece con los programas que arrancan; en un PC de 8 núcleos es de alrededor del 0,1 %. No hay escaneos en segundo plano.
 
 ---
 
@@ -130,7 +133,10 @@ No hay escaneos en segundo plano.
 - **Settings → Apps → Installed apps → FABX → Uninstall.**
 - If FABX has frozen programs, it asks whether to close them (**Yes**, recommended) or let them go on without FABX's protection (**No**). It also says the quarantined files will be deleted.
 - It removes: the tray, the decoys it created that are still intact, the Windows Firewall rules of the `FABX` group, the FABX sessions, the service, the shortcuts and `C:\ProgramData\FABX`. Your own files are never touched.
-- If it could not remove something, it says so and keeps `C:\ProgramData\FABX`: install and uninstall again and the cleanup finishes.
+- If it could not remove something, it says so, and the warning depends on what happened to `C:\ProgramData\FABX`:
+  - **it is kept:** install FABX again and uninstall it again and the cleanup finishes;
+  - **the state is damaged:** the decoys of an earlier install may still be in place; follow the manual steps below;
+  - **it was deleted but something was left:** what is left is listed in the warning; follow the manual steps below.
 - **If you turned Smart App Control on after installing** and it blocks the uninstaller's code, something may be left. Remove it by hand, in PowerShell as administrator, in this order:
   1. if the service is still there: `sc.exe stop FABX`, then `sc.exe delete FABX`;
   2. `Remove-NetFirewallRule -Group FABX` (FABX's internet rules);
@@ -140,9 +146,9 @@ No hay escaneos en segundo plano.
 
 ## Resource use
 
-Measured on a test machine, with FABX installed and idle for one minute:
-- service: 0.44 s of CPU in that minute (0.73 % of one core);
-- memory: 35 MB the service + 25 MB the tray = 60 MB.
-There are no background scans.
+Measured on GitHub's machine (2 cores), with FABX installed, over three idle minutes:
+- service: 0.41 s, 0.95 s and 0.42 s of CPU in each minute, while 15, 47 and 10 programs started (FABX checks every program that starts); the middle minute was 0.35 % of that machine;
+- memory: 35 MB the service + 25 MB the tray = 61 MB.
+The cost grows with how many programs start; on an 8-core PC it is about 0.1 %. There are no background scans.
 
 Licencia / License: MIT.

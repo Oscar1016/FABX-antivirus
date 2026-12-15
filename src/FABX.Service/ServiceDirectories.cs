@@ -33,20 +33,27 @@ namespace Fabx.Service
         /// Administrators may have been planted with a crafted state, so it is renamed aside too.</item>
         /// </list>
         /// </summary>
-        public static string EnsureStateDirectory(string path)
+        public static string EnsureStateDirectory(string path) => EnsureStateDirectory(path, IsDefaultPath(path, DefaultStateDirectory));
+
+        /// <param name="isDefault">True for the default folder (%ProgramData%\FABX): whatever a user planted there is renamed aside;
+        /// a path a person pointed at (console mode, tests) is never moved for holding files, and a file there is refused.</param>
+        internal static string EnsureStateDirectory(string path, bool isDefault)
         {
             var full = Path.GetFullPath(path).TrimEnd('\\');
-            if (Directory.Exists(full))
+            var isFile = File.Exists(full);
+            var isDirectory = !isFile && Directory.Exists(full);
+            var reparse = isDirectory && new DirectoryInfo(full).Attributes.HasFlag(FileAttributes.ReparsePoint);
+            var foreign = isDirectory && !reparse ? ForeignEntry(full) : null;
+            var trusted = isDirectory && !reparse && IsTrusted(full);
+            switch (Decide(isDefault, isFile, isDirectory, reparse, foreign is not null, trusted))
             {
-                if (new DirectoryInfo(full).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                case StateFolderAction.Refuse when isFile:
+                    throw new InvalidOperationException($"{full} es un archivo, no una carpeta; FABX no lo mueve.");
+                case StateFolderAction.Refuse:
+                    throw new InvalidOperationException($"La carpeta de estado {full} contiene archivos que no son de FABX ({foreign}); no se cambian sus permisos.");
+                case StateFolderAction.MoveAside:
                     MoveAside(full);
-                else
-                {
-                    var foreign = ForeignEntry(full);
-                    if (foreign is not null)
-                        throw new InvalidOperationException($"La carpeta de estado {full} contiene archivos que no son de FABX ({foreign}); no se cambian sus permisos.");
-                    if (!IsTrusted(full)) MoveAside(full);
-                }
+                    break;
             }
             Directory.CreateDirectory(full);
 
@@ -95,6 +102,26 @@ namespace Fabx.Service
             else Directory.CreateDirectory(path, QuarantineSecurity());
             return path;
         }
+
+        public enum StateFolderAction { UseAsIs, MoveAside, Refuse }
+
+        /// <summary>
+        /// What to do with what is at the state path. Default folder: a file, a link, or a folder not owned by SYSTEM/Administrators is
+        /// renamed aside whatever it holds (renaming changes nobody's permissions); only a trusted (admin-owned) folder with foreign files
+        /// is refused. Explicit path: foreign files or a file are refused; a link or an untrusted folder holding only FABX's names moves aside.
+        /// </summary>
+        internal static StateFolderAction Decide(bool isDefault, bool isFile, bool isDirectory, bool reparse, bool hasForeign, bool trusted)
+        {
+            if (isFile) return isDefault ? StateFolderAction.MoveAside : StateFolderAction.Refuse;
+            if (!isDirectory) return StateFolderAction.UseAsIs;
+            if (reparse) return StateFolderAction.MoveAside;
+            if (isDefault) return !trusted ? StateFolderAction.MoveAside : hasForeign ? StateFolderAction.Refuse : StateFolderAction.UseAsIs;
+            if (hasForeign) return StateFolderAction.Refuse;
+            return trusted ? StateFolderAction.UseAsIs : StateFolderAction.MoveAside;
+        }
+
+        internal static bool IsDefaultPath(string path, string defaultPath) =>
+            string.Equals(Path.GetFullPath(path).TrimEnd('\\'), Path.GetFullPath(defaultPath).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
         /// <summary>The name of the first thing in the folder that FABX does not keep there, or null when it holds only FABX's files.</summary>
         internal static string? ForeignEntry(string folder) =>
@@ -145,6 +172,7 @@ namespace Fabx.Service
             var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
             var target = $"{folder}.untrusted-{stamp}";
             for (var i = 1; Directory.Exists(target) || File.Exists(target); i++) target = $"{folder}.untrusted-{stamp}-{i}";
+            if (File.Exists(folder)) { File.Move(folder, target); return; }
             Directory.Move(folder, target);   // on a junction this renames the link itself, never its target
         }
     }

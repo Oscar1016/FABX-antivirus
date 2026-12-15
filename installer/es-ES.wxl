@@ -18,5 +18,7 @@
   <String Id="UninstallMore" Value="…y @MORE@ más" />
   <String Id="UninstallQuarantineOne" Value="También se borrará el archivo que FABX apartó en cuarentena." />
   <String Id="UninstallQuarantineMany" Value="También se borrarán los @FILES@ archivos que FABX apartó en cuarentena." />
-  <String Id="UninstallLeftOver" Value="FABX no pudo quitar todo:&#10;@DETAILS@&#10;&#10;La carpeta C:\ProgramData\FABX se conserva. Si vuelves a instalar FABX y lo desinstalas otra vez, terminará la limpieza." />
+  <String Id="UninstallLeftOver" Value="FABX no pudo quitar todo:&#10;@DETAILS@&#10;&#10;Lo que queda se lista arriba; sigue los pasos a mano del README." />
+  <String Id="UninstallLeftKept" Value="FABX no pudo quitar todo:&#10;@DETAILS@&#10;&#10;Se conserva C:\ProgramData\FABX: si vuelves a instalar FABX y lo desinstalas otra vez, terminará la limpieza." />
+  <String Id="UninstallLeftDamaged" Value="FABX no pudo quitar todo:&#10;@DETAILS@&#10;&#10;El estado de FABX está dañado: los cebos de una instalación anterior pueden seguir en su sitio; sigue los pasos a mano del README." />
 </WixLocalization>

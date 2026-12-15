@@ -31,6 +31,8 @@
     <Property Id="FabxTextQuarantineOne" Value="!(loc.UninstallQuarantineOne)" />
     <Property Id="FabxTextQuarantineMany" Value="!(loc.UninstallQuarantineMany)" />
     <Property Id="FabxTextLeftOver" Value="!(loc.UninstallLeftOver)" />
+    <Property Id="FabxTextLeftKept" Value="!(loc.UninstallLeftKept)" />
+    <Property Id="FabxTextLeftDamaged" Value="!(loc.UninstallLeftDamaged)" />
 
     <!-- Immediate: gathers the folder, FABX_PENDING, UILevel and the texts, and sets them as the deferred action's data. -->
     <CustomAction Id="FabxPrepareUninstall" BinaryRef="FabxActionsBinary" DllEntry="FabxPrepareUninstall"

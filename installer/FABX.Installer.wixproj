@@ -4,7 +4,7 @@
     undocumented tricks), both with the same UpgradeCode, so either one upgrades the other.
       dist\FABX-<Version>-x64-es.msi   (Spanish, Windows language 3082)
       dist\FABX-<Version>-x64-en.msi   (English, Windows language 1033)
-    The files come from the Release outputs of FABX.Service, FABX.Tray, FABX.Approve and FABX.FakeStealer, gathered into one
+    The files come from the Release outputs of FABX.Service, FABX.Tray and FABX.Approve (the fake stealer is not in the installer: it ships only as the zip), gathered into one
     staging folder (see StageFiles below), never from the source folders.
     Nothing here is ever run on a developer PC: the tests read the .msi files without installing them.
   -->
@@ -36,17 +36,16 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The four programs (built first, as Release/Debug like this project; their own x64 target is not a platform in their configurations). -->
+    <!-- The three programs (built first, as Release/Debug like this project; their own x64 target is not a platform in their configurations). -->
     <ProjectReference Include="..\src\FABX.Service\FABX.Service.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="..\src\FABX.Tray\FABX.Tray.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="..\src\FABX.Approve\FABX.Approve.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
-    <ProjectReference Include="..\src\FABX.FakeStealer\FABX.FakeStealer.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
     <!-- The custom actions (FabxActions.CA.dll, found through $(var.FABX.Installer.Actions.TargetDir)). -->
     <ProjectReference Include="FABX.Installer.Actions\FABX.Installer.Actions.csproj" SetPlatform="Platform=AnyCPU" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
 
   <!--
-    StageFiles: copies the whole output folder of each of the four programs into one folder, without .pdb files and
+    StageFiles: copies the whole output folder of each of the three programs into one folder, without .pdb files and
     nothing else. A file that two programs both have must have the same bytes (the shared libraries do); if the same relative
     path comes with different bytes the build fails, so an installed program never loads a library built for another one.
   -->
@@ -98,10 +97,10 @@
 
   <Target Name="StageFiles" BeforeTargets="CoreCompile" DependsOnTargets="ResolveProjectReferences">
     <ItemGroup>
-      <_FabxProgram Include="@(_WixReferencedProjectOutputs)" Condition="'%(Filename)%(Extension)' == 'FABX.Service.exe' or '%(Filename)%(Extension)' == 'FABX.Tray.exe' or '%(Filename)%(Extension)' == 'FABX.Approve.exe' or '%(Filename)%(Extension)' == 'FABX.FakeStealer.exe'" />
+      <_FabxProgram Include="@(_WixReferencedProjectOutputs)" Condition="'%(Filename)%(Extension)' == 'FABX.Service.exe' or '%(Filename)%(Extension)' == 'FABX.Tray.exe' or '%(Filename)%(Extension)' == 'FABX.Approve.exe'" />
       <_FabxProgramFolder Include="@(_FabxProgram->'%(RootDir)%(Directory)')" />
     </ItemGroup>
-    <Error Condition="@(_FabxProgram->Count()) != 4" Text="Expected the four programs (Service, Tray, Approve, FakeStealer) from the project references, found @(_FabxProgram->Count()): @(_FabxProgram)" />
+    <Error Condition="@(_FabxProgram->Count()) != 3" Text="Expected the three programs (Service, Tray, Approve) from the project references, found @(_FabxProgram->Count()): @(_FabxProgram)" />
     <FabxStageFiles Folders="@(_FabxProgramFolder)" Destination="$(StageDir)">
       <Output TaskParameter="Staged" ItemName="_FabxStaged" />
     </FabxStageFiles>

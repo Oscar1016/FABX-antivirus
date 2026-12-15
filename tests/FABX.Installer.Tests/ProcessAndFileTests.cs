@@ -136,7 +136,7 @@ namespace Fabx.Installer.Tests
         }
 
         [Fact]
-        public void TheNamesEnded_IncludeTheFakeStealer()
+        public void TheNamesEnded_StillIncludeTheFakeStealer_AnOlderVersionMayHaveIt()
         {
             Assert.Equal(new[] { "FABX.Approve", "FABX.FakeStealer", "FABX.Tray" }, FabxProcesses.Names.OrderBy(n => n, StringComparer.Ordinal).ToArray());
         }

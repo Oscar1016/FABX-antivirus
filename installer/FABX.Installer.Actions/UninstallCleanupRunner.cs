@@ -84,7 +84,7 @@ namespace Fabx.Installer.Actions
 
             var details = Details(result);
             env.Log("The cleanup did not finish: " + details);
-            if (data.UiLevel >= UninstallDecision.MinimumUiLevelToAsk) env.Message(data.Texts.Left(details), MessageKind.Warning);
+            if (data.UiLevel >= UninstallDecision.MinimumUiLevelToAsk) env.Message(data.Texts.Left(details, StateOutcome(result)), MessageKind.Warning);
         }
 
         private static void LogResult(CleanupEnvironment env, string what, ProcessResult r)
@@ -98,6 +98,20 @@ namespace Fabx.Installer.Actions
 
         private static IEnumerable<string> Lines(string text) =>
             text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0);
+
+        /// <summary>What the cleanup's line "Carpeta de estado: borrada|conservada|conservada (estado dañado)" says; Unknown without it.</summary>
+        internal static StateFolderOutcome StateOutcome(ProcessResult r)
+        {
+            const string prefix = "Carpeta de estado:";
+            if (!r.Started || r.TimedOut) return StateFolderOutcome.Unknown;
+            var line = Lines(r.Output).LastOrDefault(l => l.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            if (line is null) return StateFolderOutcome.Unknown;
+            var value = line.Substring(prefix.Length).Trim();
+            if (value.Equals("borrada", StringComparison.OrdinalIgnoreCase)) return StateFolderOutcome.Deleted;
+            if (value.Equals("conservada (estado dañado)", StringComparison.OrdinalIgnoreCase)) return StateFolderOutcome.Damaged;
+            if (value.Equals("conservada", StringComparison.OrdinalIgnoreCase)) return StateFolderOutcome.Kept;
+            return StateFolderOutcome.Unknown;
+        }
 
         /// <summary>The lines the cleanup printed after "Se ha dejado:"; else what it said on the error output; else why it did not run.</summary>
         internal static string Details(ProcessResult r)

@@ -23,6 +23,10 @@ namespace Fabx.Installer.Actions
         /// <summary>SC_ACTION_RESTART needs SERVICE_START as well as SERVICE_CHANGE_CONFIG (ChangeServiceConfig2 documentation).</summary>
         internal const uint ServiceAccess = ServiceChangeConfig | ServiceStart;
         private const uint ServiceConfigFailureActions = 2;
+        /// <summary>SERVICE_CONFIG_FAILURE_ACTIONS_FLAG: its single BOOL, fFailureActionsOnNonCrashFailures, makes a service that stops with an error exit code (a failed start) count as a failure too.</summary>
+        internal const uint ServiceConfigFailureActionsFlag = 4;
+        /// <summary>The value of fFailureActionsOnNonCrashFailures: TRUE.</summary>
+        internal const int FailureActionsOnNonCrashFailures = 1;
 
         /// <summary>The SC_ACTION array as Windows reads it: pairs of (type, delay in milliseconds), 32 bits each. The last pair repeats forever.</summary>
         internal static int[] ActionPairs(int[] delaysMs)
@@ -67,6 +71,7 @@ namespace Fabx.Installer.Actions
                 if (service == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenService " + serviceName);
                 var array = Marshal.AllocHGlobal(pairs.Length * sizeof(int));
                 var info = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(ServiceFailureActions)));
+                var flag = Marshal.AllocHGlobal(sizeof(int));
                 try
                 {
                     Marshal.Copy(pairs, 0, array, pairs.Length);
@@ -80,9 +85,13 @@ namespace Fabx.Installer.Actions
                     }, info, false);
                     if (!ChangeServiceConfig2W(service, ServiceConfigFailureActions, info))
                         throw new Win32Exception(Marshal.GetLastWin32Error(), "ChangeServiceConfig2 " + serviceName);
+                    Marshal.WriteInt32(flag, FailureActionsOnNonCrashFailures);
+                    if (!ChangeServiceConfig2W(service, ServiceConfigFailureActionsFlag, flag))
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "ChangeServiceConfig2 (flag) " + serviceName);
                 }
                 finally
                 {
+                    Marshal.FreeHGlobal(flag);
                     Marshal.FreeHGlobal(info);
                     Marshal.FreeHGlobal(array);
                     CloseServiceHandle(service);

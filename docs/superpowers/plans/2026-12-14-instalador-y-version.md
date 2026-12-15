@@ -235,3 +235,28 @@ Un perfilador inyectado por el entorno del usuario vive en una carpeta del usuar
 - "Dejarlo seguir sin aprobar" para grupos cuyo culpable ya no existe.
 - Firma de código (SignPath Foundation), cuando el proyecto sea público y tenga recorrido (§1).
 - Motivos del motor con código, para traducirlos al inglés.
+
+## Cierre del plan (decisiones de Claude y pendientes)
+
+Hecho y probado: Tasks 1–7 y una 3b añadida. GitHub Actions (`windows-2025`) compila, pasa todas las pruebas (también las de administrador), instala, actualiza y desinstala FABX de verdad y mide el consumo en reposo; todo en verde (runs 6 y 7 del 2026-12-15). La ronda de administrador en el PC del usuario pasó el 2026-12-14.
+
+Decisiones tomadas por Claude que el usuario puede cambiar:
+- WiX 5.0.2 (no 6 ni 7, que añaden una cuota de mantenimiento a su licencia).
+- Dos `.msi`, uno por idioma, del mismo producto (mismo `ProductCode` por versión).
+- La pregunta al desinstalar es un cuadro de mensaje del MSI (Configuración desinstala con la interfaz básica); sin ventana, o con `FABX_PENDING`, no pregunta y cierra.
+- Recuperación del servicio con una acción propia (WiX 5 escribe mal la tabla de fallos), también si falla al arrancar.
+- Task 3b: FABX nunca congela al arrancar sus propios programas (`FABX.Approve.exe`, `FABX.Tray.exe`, `FABX.Service.exe`) de su carpeta protegida. Sin esto, el servicio instalado habría congelado al ayudante en cada aprobación.
+- La carpeta de estado por defecto: lo que un usuario haya puesto en `C:\ProgramData\FABX` se aparta (renombrado) para que nadie impida instalar FABX.
+- El ladrón falso sale del `.msi` y se publica solo como zip.
+- Defender se reconoce con las dos firmas que usa su motor (`Microsoft Windows Publisher` y, desde la plataforma 4.18.26110, `Microsoft Windows`).
+- El riesgo de `COR_PROFILER` queda documentado para la 0.1.0 (propuesta de Claude, sin objeción del usuario).
+- La prueba de consumo mide tres minutos y limita el central a un 1 % de un núcleo.
+
+Pendientes menores (aplazados):
+- `--console --state` sin valor usa la carpeta por defecto; `Pending` no captura `SecurityException`.
+- Las líneas de rechazo del ayudante por módulos no se agrupan (un bucle podría empujar historial antiguo).
+- El aviso en inglés del desinstalador lista en español lo que quedó.
+- Mejora posible: guardar la identidad de cada programa (clave: volumen, id de archivo y USN, que un usuario no puede falsificar) para no recalcular su huella y su firma en cada arranque (~15 ms por programa).
+
+Falta, con la palabra del usuario: VirusTotal, una ronda a mano en un Windows 11 desechable (Windows Sandbox es una característica opcional de Windows), unir a `main`, la etiqueta `v0.1.0` y quitar el aviso "no lo instales" del README cuando exista la Release.
+

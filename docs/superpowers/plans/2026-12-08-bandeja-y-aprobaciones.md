@@ -563,3 +563,25 @@ tests/FABX.TestHelper/          + comando "pipe"
   - restaurar un archivo de la cuarentena desde el historial;
   - motivos del motor con código para traducirlos al inglés;
   - Arm64.
+
+## Cierre del plan (decisiones de Claude y pendientes)
+
+Ronda de administrador pasada el 2026-12-14 (Core 24/24, Service 15/15, Ui 1/1; no quedó nada congelado ni ninguna regla). Decisiones tomadas por Claude que el usuario puede cambiar:
+- Cerrar un culpable mueve su archivo a la cuarentena solo si está en una carpeta del usuario, no es de SYSTEM, Administradores ni TrustedInstaller, y no es un intérprete de Windows con firma válida.
+- La aprobación de una carpeta entera es una lista de lo permitido: solo la carpeta de una aplicación dentro del `AppData` de un perfil (nunca Temp, OneDrive, `Microsoft` ni `Packages`).
+- "Mantener bloqueado" se recuerda; un aviso por hash guarda todas las rutas donde se vio.
+- El historial y las aprobaciones los ve la bandeja de cualquier usuario del PC (FABX protege el PC entero); quitar una aprobación solo quita permisos.
+- La exportación del historial cambia los nombres de usuario por `%USERNAME%`.
+- Riesgos aceptados y documentados en `docs/diseno.md` §5.1: ventana superpuesta sobre la del ayudante, perfilador de .NET (`COR_PROFILER`).
+
+Pendientes menores (aplazados, ninguno rompe la protección):
+- Un test de `ProcessFreezerTests` arranca un ayudante que no usa.
+- `CloseProgram` cuenta una raíz ya muerta como "en otra sesión" y puede dejar un aviso.
+- Textos de documentación de `Park` y del canal poco exactos; dos tests del canal podrían fallar por tiempos.
+- `PipeHandler.WaitForChange` podría dar vueltas si el motor se cierra sin la señal de parada.
+- La exportación no reconoce rutas con `/`; una cuenta llamada como una palabra de ruta cambiaría la raíz; la ventana de historial mide todas las filas al redimensionar.
+- Bandeja: `SetWaiting(false)` va después de `Reconcile`; los botones del historial siguen activos sin servicio; `_exiting` sin `volatile`.
+- La alerta ofrece "Es mío" aunque falte el programa (el ayudante lo rechaza); reglas del sujeto duplicadas; un grupo sin sujeto solo se resuelve con "Cerrar".
+- `ResumeEverythingFrozen` captura pocas excepciones y escribe en `Console.Error`.
+- Permitir una carpeta entera sin firewall disponible solo reintenta la ruta pulsada; un grupo puede decir un instante "conserva internet"; `AdminBlock` se calcula dos veces.
+

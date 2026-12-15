@@ -144,6 +144,7 @@
 
   "logOnly": [
     { "exeName": "MsMpEng.exe", "signer": "Microsoft Windows Publisher" },
+    { "exeName": "MsMpEng.exe", "signer": "Microsoft Windows" },
     { "exeName": "SearchProtocolHost.exe", "signer": "Microsoft Windows" },
     { "exeName": "SearchIndexer.exe", "signer": "Microsoft Windows" },
     { "exeName": "SearchFilterHost.exe", "signer": "Microsoft Windows" }

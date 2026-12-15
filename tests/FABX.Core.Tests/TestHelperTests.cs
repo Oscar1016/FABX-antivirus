@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Xunit;
@@ -11,7 +12,9 @@ namespace Fabx.Core.Tests
         {
             var file = TempFiles.NewPath();
             using var p = TestHelper.Start("tick", file);
-            Thread.Sleep(200);
+            // Wait for the ticks, not a fixed time: on a slow machine starting the helper alone can take longer than that.
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 10000 && TempFiles.ReadAllLinesShared(file).Length < 5) Thread.Sleep(50);
             p.Kill();
             p.WaitForExit();
             var numbers = TempFiles.ReadAllLinesShared(file).Select(int.Parse).ToArray();

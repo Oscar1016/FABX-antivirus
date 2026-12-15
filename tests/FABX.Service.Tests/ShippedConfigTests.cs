@@ -93,6 +93,14 @@ namespace Fabx.Service.Tests
             Assert.Contains("--remote-debugging-port", cfg.BrowserDebugFlags);
         }
 
+        [Fact] // Defender's platform updates changed MsMpEng.exe's signer (4.18.26110 is "Microsoft Windows"): both must stay trusted
+        public void Defender_is_a_trusted_reader_whichever_signer_its_platform_has()
+        {
+            var cfg = ConfigLoader.Load(ShippedConfigPath()).Config;
+            foreach (var signer in new[] { "Microsoft Windows Publisher", "Microsoft Windows" })
+                Assert.Contains(cfg.LogOnly, m => m.ExeName == "MsMpEng.exe" && m.Signer == signer);
+        }
+
         [Fact]
         public void Log_only_signers_match_defender_and_the_indexer()
         {

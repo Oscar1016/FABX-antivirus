@@ -1,6 +1,6 @@
 # FABX — Fake Antivirus Blocker by Xia
 
-> **En construcción: todavía no funciona, no lo instales.** · **Under construction: it does not work yet, do not install it.**
+> **Versión 0.1.0:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.1.0:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
 
 **ES** — FABX es un bloqueador gratuito y de código abierto contra los programas que roban contraseñas, cookies, sesiones de Roblox y Discord y carteras de cripto en Windows 11. Pone cebos falsos donde buscan estos ladrones, vigila tus archivos reales y deja sin internet a los programas nuevos sin firmar, para que no puedan enviar nada. No sustituye a Windows Defender: úsalo junto a él.
 
@@ -22,13 +22,12 @@
   - lo que bloquea (cerrar, mantener bloqueado) se hace con un clic; lo que deja pasar ("Es mío", "Confío", "Permitir internet") pide el aviso de Windows (UAC) y una ventana de confirmación que ningún programa puede pulsar;
   - cerrar un programa y poner su archivo en cuarentena, aprobaciones que se pueden quitar, y propuesta de activar el congelado al acabar el aprendizaje;
   - textos en español e inglés, tema claro y oscuro;
-- un ladrón falso inofensivo para probarlo.
-
+- un ladrón falso inofensivo para probarlo;
 - el instalador y la integración continua (Plan 5):
   - un `.msi` por idioma (español e inglés): servicio con reinicio automático, bandeja al iniciar sesión y desinstalación que deja Windows como estaba;
-  - GitHub compila, prueba (también lo que necesita administrador) y prueba instalar, actualizar y desinstalar de verdad en una máquina desechable;
+  - GitHub compila, prueba (también lo que necesita administrador) y prueba instalar, actualizar y desinstalar de verdad en una máquina desechable.
 
-Falta: publicar la primera versión (0.1.0).
+Primera versión publicada: 0.1.0.
 
 **EN** — Done:
 - feasibility tests: ETW + oplocks freeze the stealer before it reads a byte of the decoy (30/30);
@@ -44,13 +43,12 @@ Falta: publicar la primera versión (0.1.0).
   - what blocks (close, keep blocked) takes one click; what lets something through ("It is mine", "I trust it", "Allow internet") asks for the Windows prompt (UAC) and a confirmation window no program can click;
   - closing a program and quarantining its file, approvals that can be removed, and a proposal to turn freezing on when learning ends;
   - texts in Spanish and English, light and dark theme;
-- a harmless fake stealer to test it.
-
+- a harmless fake stealer to test it;
 - the installer and continuous integration (Plan 5):
   - one `.msi` per language (Spanish and English): a service that restarts itself, the tray at sign-in, and an uninstall that leaves Windows as it was;
-  - GitHub builds, tests (admin-only tests too) and really installs, upgrades and uninstalls FABX on a throw-away machine;
+  - GitHub builds, tests (admin-only tests too) and really installs, upgrades and uninstalls FABX on a throw-away machine.
 
-Still to do: publish the first release (0.1.0).
+First release out: 0.1.0.
 
 ## Instalar
 

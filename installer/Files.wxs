@@ -38,7 +38,8 @@
 
       <!--
         The tray starts when anyone signs in: a shortcut in the common Startup folder (per machine, StartupFolder is the common
-        one), never a Run key. The second shortcut is in the Start menu. Each shortcut is in its own component, whose key path is a
+        one), never a Run key. The second shortcut is in the Start menu and opens the main window (it passes the open switch: a
+        tray that is already running is asked to show its window). Each shortcut is in its own component, whose key path is a
         registry value under HKEY_CURRENT_USER\Software\FABX (never under a Run or RunOnce key): the Windows Installer validation
         (ICE38, ICE43, ICE57) requires that for components that put shortcuts in these folders, even in a per-machine install. The
         shortcut points at the program by its folder, [InstallFolder], not by file, so ICE69 does not object either.
@@ -52,7 +53,7 @@
       </Component>
       <Component Id="MenuShortcut" Directory="ProgramMenuFolder" Guid="*">
         <Shortcut Id="FabxMenuShortcut" Name="FABX" Description="!(loc.ShortcutDescription)"
-                  Target="[InstallFolder]FABX.Tray.exe" WorkingDirectory="InstallFolder" Icon="fabx.ico" />
+                  Target="[InstallFolder]FABX.Tray.exe" Arguments="--open" WorkingDirectory="InstallFolder" Icon="fabx.ico" />
         <RegistryValue Root="HKCU" Key="Software\FABX" Name="MenuShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
 

@@ -119,10 +119,11 @@ namespace Fabx.Installer.Tests
         public void Shortcuts_StartupAndStartMenu_PointAtTheTray(string language)
         {
             using var db = Open(language);
-            var shortcuts = db.Query("SELECT `Directory_`, `Name`, `Component_`, `Target`, `Icon_` FROM `Shortcut`");
+            var shortcuts = db.Query("SELECT `Directory_`, `Name`, `Component_`, `Target`, `Icon_`, `Arguments` FROM `Shortcut`");
             Assert.Equal(2, shortcuts.Count);
-            Assert.Single(shortcuts, r => r[0] == "StartupFolder");
-            Assert.Single(shortcuts, r => r[0] == "ProgramMenuFolder");
+            // Signing in only starts the tray; the Start-menu shortcut also opens its main window.
+            Assert.Single(shortcuts, r => r[0] == "StartupFolder" && string.IsNullOrEmpty(r[5]));
+            Assert.Single(shortcuts, r => r[0] == "ProgramMenuFolder" && r[5] == "--open");
             Assert.All(shortcuts, r =>
             {
                 Assert.Equal("FABX", r[1]);
@@ -292,7 +293,13 @@ namespace Fabx.Installer.Tests
             var p = db.Properties();
             Assert.Equal("1", p["WIXUI_EXITDIALOGOPTIONALCHECKBOX"]);
             Assert.False(string.IsNullOrWhiteSpace(p["WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT"]));
-            Assert.Equal("[#FABX.Tray.exe]", p["WixShellExecTarget"]);
+            // It opens the Start-menu shortcut (which opens the main window); a custom action sets the target, just before.
+            var target = db.Query("SELECT `Source`, `Target` FROM `CustomAction` WHERE `Action`='SetOpenFabxTarget'").Single();
+            Assert.Equal("WixShellExecTarget", target[0]);
+            Assert.Equal("[ProgramMenuFolder]FABX.lnk", target[1]);
+            var order = db.Query("SELECT `Argument`, `Ordering` FROM `ControlEvent` WHERE `Dialog_`='ExitDialog' AND `Event`='DoAction'")
+                .ToDictionary(r => r[0]!, r => int.Parse(r[1]!));
+            Assert.True(order["SetOpenFabxTarget"] < order["OpenFabxNow"]);
             var publish = db.Query("SELECT `Dialog_`, `Control_`, `Event`, `Argument`, `Condition` FROM `ControlEvent` WHERE `Argument`='OpenFabxNow'");
             var row = Assert.Single(publish);
             Assert.Equal("ExitDialog", row[0]);

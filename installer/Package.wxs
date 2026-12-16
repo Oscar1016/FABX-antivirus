@@ -57,16 +57,19 @@
     <ui:WixUI Id="WixUI_Minimal" />
 
     <!--
-      The checkbox on the last page: on by default, it starts the tray (without privileges: this runs as the user who installs)
+      The checkbox on the last page: on by default, it opens the main window through the Start-menu shortcut (the tray, without privileges: this runs as the user who installs)
       after a new install or an upgrade (both are "not installed" yet when the dialog is built; the tray was closed for the
       upgrade, so opening it again is wanted). A repair or an uninstall never shows it.
     -->
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.OpenFabxNow)" />
-    <Property Id="WixShellExecTarget" Value="[#FABX.Tray.exe]" />
+    <!-- What WixShellExec opens: the Start-menu shortcut (a property cannot refer to another one, so a custom action sets it). -->
+    <CustomAction Id="SetOpenFabxTarget" Property="WixShellExecTarget" Value="[ProgramMenuFolder]FABX.lnk" />
     <CustomAction Id="OpenFabxNow" DllEntry="WixShellExec" BinaryRef="Wix4UtilCA_X64" Impersonate="yes" Return="ignore" />
     <UI>
-      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenFabxNow"
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="SetOpenFabxTarget" Order="1"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenFabxNow" Order="2"
                Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
     </UI>
   </Package>

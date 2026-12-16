@@ -201,7 +201,7 @@ namespace Fabx.Ui.Tests
             Assert.Contains(v.Actions, a => a.Id == Actions.Close);
         }
 
-        private static string Csv(IEnumerable<HistoryEntry> entries, string user = "xia59", string root = @"C:\Users", string? leaf = null, Func<string, string?>? shortName = null, string[]? others = null)
+        private static string Csv(IEnumerable<HistoryEntry> entries, string user = "lucia", string root = @"C:\Users", string? leaf = null, Func<string, string?>? shortName = null, string[]? others = null)
         {
             var writer = new StringWriter();
             HistoryExport.Write(entries, writer, user, root, Es, leaf, shortName, () => others ?? Array.Empty<string>());
@@ -230,11 +230,11 @@ namespace Fabx.Ui.Tests
         {
             var entries = new[]
             {
-                new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc), Verdict = "Freeze", Reason = @"Abrió C:\Users\XIA59\AppData\x, \y y ""z""", ImagePath = @"c:\users\xia59\Downloads\Hack.exe", Resource = @"C:\Users\xia59\AppData\Local\Google\Chrome\Login Data" },
-                new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 18, 0, 0, DateTimeKind.Utc), Verdict = "AlertOnly", Reason = @"Copia en D:\backup\xia59\datos", ImagePath = @"D:\backup\xia59\a.exe" },
+                new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc), Verdict = "Freeze", Reason = @"Abrió C:\Users\LUCIA\AppData\x, \y y ""z""", ImagePath = @"c:\users\lucia\Downloads\Hack.exe", Resource = @"C:\Users\lucia\AppData\Local\Google\Chrome\Login Data" },
+                new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 18, 0, 0, DateTimeKind.Utc), Verdict = "AlertOnly", Reason = @"Copia en D:\backup\lucia\datos", ImagePath = @"D:\backup\lucia\a.exe" },
             };
             var csv = Csv(entries);
-            Assert.DoesNotContain("xia59", csv, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("lucia", csv, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(@"c:\users\%USERNAME%\Downloads\Hack.exe", csv);
             Assert.Contains(@"C:\Users\%USERNAME%\AppData\Local\Google", csv);
             Assert.Contains(@"D:\backup\%USERNAME%\datos", csv);
@@ -249,10 +249,10 @@ namespace Fabx.Ui.Tests
         {
             var entries = new[]
             {
-                new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = "Abrió C:/Users/xia59/AppData/x y c:\\users/XIA59\\y", ImagePath = "C:/Users/xia59/Downloads/Hack.exe", Resource = "C:/Users/Bob/Documents/a.txt" },
+                new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = "Abrió C:/Users/lucia/AppData/x y c:\\users/LUCIA\\y", ImagePath = "C:/Users/lucia/Downloads/Hack.exe", Resource = "C:/Users/Bob/Documents/a.txt" },
             };
             var csv = Csv(entries, others: new[] { "Bob" });
-            Assert.DoesNotContain("xia59", csv, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("lucia", csv, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("Bob", csv);
             Assert.Contains("C:/Users/%USERNAME%/Downloads/Hack.exe", csv);   // the text keeps the slashes it had
             Assert.Contains("C:/Users/%USERNAME%/AppData/x", csv);
@@ -290,9 +290,9 @@ namespace Fabx.Ui.Tests
         [Fact]
         public void Export_neutralizes_spreadsheet_formulas_and_keeps_names_inside_words()
         {
-            var csv = Csv(new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = "=cmd|' /C calc'!A0", ImagePath = @"C:\Program Files\xia590\a.exe" } });
+            var csv = Csv(new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "x", Reason = "=cmd|' /C calc'!A0", ImagePath = @"C:\Program Files\lucia0\a.exe" } });
             Assert.Contains(",'=cmd", csv);
-            Assert.Contains(@"xia590", csv);
+            Assert.Contains(@"lucia0", csv);
         }
 
         [Fact]

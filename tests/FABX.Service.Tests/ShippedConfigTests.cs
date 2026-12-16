@@ -105,8 +105,11 @@ namespace Fabx.Service.Tests
         public void Log_only_signers_match_defender_and_the_indexer()
         {
             var cfg = ConfigLoader.Load(ShippedConfigPath()).Config;
-            // Every Defender platform on the machine (updates keep older ones), and the indexer.
-            var defenders = Directory.Exists(DefenderPlatform) ? Directory.GetFiles(DefenderPlatform, "MsMpEng.exe", SearchOption.AllDirectories) : new string[0];
+            // Every Defender platform on the machine (updates keep older ones; each is a folder named after its version), and
+            // the indexer. Only one level down: Platform also holds folders a standard user cannot list (Temp).
+            var defenders = Directory.Exists(DefenderPlatform)
+                ? Directory.GetDirectories(DefenderPlatform).Select(version => Path.Combine(version, "MsMpEng.exe")).ToArray()
+                : new string[0];
             var indexer = Environment.ExpandEnvironmentVariables(@"%SystemRoot%\System32\SearchProtocolHost.exe");
             foreach (var path in defenders.Concat(new[] { indexer }))
             {

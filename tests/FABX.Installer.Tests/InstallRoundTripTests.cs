@@ -172,7 +172,7 @@ namespace Fabx.Installer.Tests
                 Assert.True(historyAfter.Length >= historyBefore.Length, "the history lost lines");
                 Assert.Equal(historyBefore, historyAfter.Take(historyBefore.Length).ToArray());
 
-                Assert.True(tray.WaitForExit(30000), "the 0.1.0 tray is still running");
+                Assert.True(tray.WaitForExit(30000), "the old tray is still running");
                 Assert.Empty(Process.GetProcessesByName("FABX.Tray"));
 
                 AssertFolderMatchesMsi(upgradeMsi!);

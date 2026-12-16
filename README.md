@@ -1,6 +1,6 @@
 # FABX — Fake Antivirus Blocker by Xia
 
-> **Versión 0.1.0:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.1.0:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
+> **Versión 0.1.1:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.1.1:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
 
 **ES** — FABX es un bloqueador gratuito y de código abierto contra los programas que roban contraseñas, cookies, sesiones de Roblox y Discord y carteras de cripto en Windows 11. Pone cebos falsos donde buscan estos ladrones, vigila tus archivos reales y deja sin internet a los programas nuevos sin firmar, para que no puedan enviar nada. No sustituye a Windows Defender: úsalo junto a él.
 
@@ -27,7 +27,7 @@
   - un `.msi` por idioma (español e inglés): servicio con reinicio automático, bandeja al iniciar sesión y desinstalación que deja Windows como estaba;
   - GitHub compila, prueba (también lo que necesita administrador) y prueba instalar, actualizar y desinstalar de verdad en una máquina desechable.
 
-Primera versión publicada: 0.1.0.
+Versión actual: 0.1.1.
 
 **EN** — Done:
 - feasibility tests: ETW + oplocks freeze the stealer before it reads a byte of the decoy (30/30);
@@ -48,14 +48,14 @@ Primera versión publicada: 0.1.0.
   - one `.msi` per language (Spanish and English): a service that restarts itself, the tray at sign-in, and an uninstall that leaves Windows as it was;
   - GitHub builds, tests (admin-only tests too) and really installs, upgrades and uninstalls FABX on a throw-away machine.
 
-First release out: 0.1.0.
+Current version: 0.1.1.
 
 ## Instalar
 
 **ES**
 - **Necesitas:** Windows 11 22H2 o posterior y .NET Framework 4.8.1 (viene con Windows 11 22H2). Si Smart App Control está **activado**, Windows bloquearía FABX (no está firmado): el instalador lo dice y no instala. FABX no te pide que lo apagues.
-- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.1.0-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
-- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.1.0-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
+- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.1.1-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
+- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.1.1-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
 - **Doble clic** en el `.msi`. Windows dirá "Windows protegió su PC" porque FABX no está firmado. Solo si el hash coincide: **Más información** y **Ejecutar de todas formas**.
 - **Acepta el aviso de Windows (UAC).** Se instala en `C:\Program Files\FABX` (la carpeta no se puede cambiar).
 - **Después:**
@@ -68,7 +68,7 @@ First release out: 0.1.0.
 ## Probar con el ladrón falso
 
 **ES**
-- Descarga `FABX-FakeStealer-0.1.0.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas). No lo ejecutes desde `Program Files`: allí no se ve la capa de internet.
+- Descarga `FABX-FakeStealer-0.1.1.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas). No lo ejecutes desde `Program Files`: allí no se ve la capa de internet.
 - Ejecuta `FABX.FakeStealer.exe`. Hace lo que haría un ladrón, pero sin hacer daño, y te cuenta en español qué pasó en cada capa:
   - intenta conectar con `192.0.2.1`, una dirección de documentación que no lleva a ningún sitio;
   - lee su propio archivo de prueba (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);
@@ -106,8 +106,8 @@ El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y v
 ## Install
 
 - **You need:** Windows 11 22H2 or later and .NET Framework 4.8.1 (it comes with Windows 11 22H2). If Smart App Control is **on**, Windows would block FABX (it is not signed): the installer says so and does not install. FABX never asks you to turn it off.
-- **Download** from the Releases page the `.msi` for your language (`FABX-0.1.0-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
-- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.1.0-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
+- **Download** from the Releases page the `.msi` for your language (`FABX-0.1.1-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
+- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.1.1-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
 - **Double-click** the `.msi`. Windows will say "Windows protected your PC" because FABX is not signed. Only if the hash matches: **More info**, then **Run anyway**. (On a Spanish Windows the text is "Windows protegió su PC", "Más información", "Ejecutar de todas formas".)
 - **Accept the Windows prompt (UAC).** It installs into `C:\Program Files\FABX` (the folder cannot be changed).
 - **Afterwards:**
@@ -119,7 +119,7 @@ El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y v
 
 ## Try it with the fake stealer
 
-- Download `FABX-FakeStealer-0.1.0.zip` and unzip it into a folder of yours (for example Downloads). Do not run it from `Program Files`: the internet layer is not shown there.
+- Download `FABX-FakeStealer-0.1.1.zip` and unzip it into a folder of yours (for example Downloads). Do not run it from `Program Files`: the internet layer is not shown there.
 - Run `FABX.FakeStealer.exe`. It does what a stealer would, harmlessly, and tells you (in Spanish) what happened in each layer:
   - it tries to connect to `192.0.2.1`, an address reserved for documentation that goes nowhere;
   - it reads its own test file (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);

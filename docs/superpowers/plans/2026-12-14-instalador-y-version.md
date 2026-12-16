@@ -250,7 +250,7 @@ Decisiones tomadas por Claude que el usuario puede cambiar:
 - El ladrón falso sale del `.msi` y se publica solo como zip.
 - Defender se reconoce con las dos firmas que usa su motor (`Microsoft Windows Publisher` y, desde la plataforma 4.18.26110, `Microsoft Windows`).
 - El riesgo de `COR_PROFILER` queda documentado para la 0.1.0 (propuesta de Claude, sin objeción del usuario).
-- La prueba de consumo mide tres minutos y limita el central a un 1 % de un núcleo.
+- La prueba de consumo mide tres minutos y limita el más tranquilo a un 1 % de un núcleo: el central dependía de lo que hacía el runner (con 11 programas arrancados en ese minuto llegó a 0,656 s).
 
 Pendientes menores (aplazados):
 - `--console --state` sin valor usa la carpeta por defecto; `Pending` no captura `SecurityException`.

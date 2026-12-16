@@ -598,6 +598,30 @@ namespace Fabx.Core.Tests
             Assert.Equal(3, engine.CurrentState.Inventory.Count);
         }
 
+        [Fact] // the tray's dashboard shows how many decoys and real files are watched
+        public void Status_reports_the_decoy_and_guarded_file_counts_and_moves_on_when_they_change()
+        {
+            var profile = TestDecoys.Profile("ana", @"AppData\Roaming\Wallet\real.dat");
+            var config = TestDecoys.Config(TestDecoys.Exodus);
+            config.GuardedFiles.Add(new GuardedFileSpec { Path = @"{AppData}\Wallet\real.dat", Label = "archivo real" });
+            config.GuardedFiles.Add(new GuardedFileSpec { Path = @"{AppData}\Wallet\missing.dat", Label = "archivo que no existe" });
+            var (engine, _) = NewEngine(config: config, profile: profile);
+            Assert.Equal(0, engine.Status(null).Decoys);
+            engine.PrepareDecoys();
+            engine.SelfCheck();   // resolves the guarded files too (without Start it leaves watchers and oplocks alone)
+            var status = engine.Status(null);
+            Assert.Equal(1, status.Decoys);
+            Assert.Equal(1, status.GuardedFiles);   // the file that is not there is not counted
+
+            var decoy = Path.Combine(profile.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet\seed.seco");
+            Assert.True(File.Exists(decoy));
+            File.Delete(Path.Combine(profile.ProfileDir, @"AppData\Roaming\Wallet\real.dat"));
+            var before = engine.Status(null).Version;
+            engine.SelfCheck();
+            Assert.Equal(0, engine.Status(null).GuardedFiles);
+            Assert.True(engine.Status(null).Version > before);
+        }
+
         [Fact] // Review Focus 1
         public void Real_app_starting_from_its_install_folder_retires_the_decoy_first()
         {

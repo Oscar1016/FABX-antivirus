@@ -179,6 +179,7 @@ namespace Fabx.Core.Engine
             RecoverPending();
             PrepareDecoys();
             _guarded = ResolveGuarded(_config, _options.Profiles, _decoys.Keys);
+            BumpIfCountsChanged();
 
             _worker = new Thread(Work) { IsBackground = true, Name = "FABX engine" };
             _worker.Start();
@@ -354,6 +355,7 @@ namespace Fabx.Core.Engine
                     SafeAlert(new EngineAlert(Verdict.LogOnly, $"cebo creado: {(_decoys.TryGetValue(path, out var p) ? p.Spec.Label : path)}", null, path, DateTime.UtcNow));
                 _guarded = ResolveGuarded(_config, _options.Profiles, _decoys.Keys);
                 _files?.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
+                BumpIfCountsChanged();
 
                 if (started)
                 {
@@ -725,6 +727,7 @@ namespace Fabx.Core.Engine
                 Save();
             }
             _files?.SetWatched(_decoys.Keys.Concat(_guarded.Paths), _guarded.Folders);
+            BumpIfCountsChanged();
             SafeAlert(new EngineAlert(Verdict.LogOnly, reason ?? $"apareció la aplicación real de {planted.Spec.Label}: cebo retirado", null, path, DateTime.UtcNow));
         }
 
@@ -1489,6 +1492,24 @@ namespace Fabx.Core.Engine
             return true;
         }
 
+        private (int Decoys, int GuardedFiles) _shownCounts;
+
+        /// <summary>The decoys FABX treats as decoys and the guarded real files that exist now (what the status reports).</summary>
+        private (int Decoys, int GuardedFiles) CurrentCounts() => (_decoys.Count, _guarded.Paths.Count(File.Exists));
+
+        /// <summary>The tray shows these two numbers: when they changed, the status version moves on so long polls wake up.</summary>
+        private void BumpIfCountsChanged()
+        {
+            var counts = CurrentCounts();
+            bool changed;
+            lock (_changed)
+            {
+                changed = counts != _shownCounts;
+                _shownCounts = counts;
+            }
+            if (changed) Bump();
+        }
+
         private void Bump()
         {
             lock (_changed)
@@ -1557,6 +1578,7 @@ namespace Fabx.Core.Engine
             lock (_changed) version = _version;
             var now = DateTime.UtcNow;
             var status = new EngineStatus { Version = version, EngineId = _engineId };
+            (status.Decoys, status.GuardedFiles) = CurrentCounts();
             bool Visible(int session) => sessionId is not { } wanted || session == wanted || session == -1;
             var folders = new List<(NetworkNoticeView View, string Path)>();
             var moves = new Dictionary<FrozenGroupView, string>();

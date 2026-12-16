@@ -21,6 +21,10 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }
         /// <summary>Learning is over and freezing is not on yet: the tray offers to turn it on.</summary>
         [DataMember(Name = "proposeFreezing")] public bool ProposeFreezing { get; set; }
+        /// <summary>How many intact decoys FABX treats as decoys now (an older service leaves it 0).</summary>
+        [DataMember(Name = "decoys")] public int Decoys { get; set; }
+        /// <summary>How many real files FABX guards by exact path and that exist now (an older service leaves it 0).</summary>
+        [DataMember(Name = "guardedFiles")] public int GuardedFiles { get; set; }
         [DataMember(Name = "frozen")] public List<FrozenGroupView> Frozen { get; set; } = new();
         [DataMember(Name = "withoutInternet")] public List<NetworkNoticeView> WithoutInternet { get; set; } = new();
         [DataMember(Name = "approvals")] public List<ApprovalView> Approvals { get; set; } = new();

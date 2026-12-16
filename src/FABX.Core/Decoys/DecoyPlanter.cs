@@ -97,7 +97,9 @@ namespace Fabx.Core.Decoys
 
             if (Exists(file))
             {
-                reason = IsIntactDecoy(state, file) ? "" : NotFabxFile;
+                if (!IsIntactDecoy(state, file)) { reason = NotFabxFile; return false; }
+                if (spec.Hidden) HideFromExplorer(file);   // 0.1.0 planted hidden decoys without the system attribute
+                reason = "";
                 return false;
             }
 
@@ -354,7 +356,7 @@ namespace Fabx.Core.Decoys
                 };
                 var access = directory ? FolderAccess | DELETE : GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE;
                 var options = FILE_SYNCHRONOUS_IO_NONALERT | NT_FILE_OPEN_REPARSE_POINT | (directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE);
-                var fileAttributes = hidden ? FILE_ATTRIBUTE_HIDDEN : FILE_ATTRIBUTE_NORMAL;
+                var fileAttributes = hidden ? HiddenAndSystem : FILE_ATTRIBUTE_NORMAL;
                 return NtCreateFile(out handle, access, ref attributes, out _, IntPtr.Zero, fileAttributes,
                     directory ? FILE_SHARE_ALL : 0, create ? NT_FILE_CREATE : NT_FILE_OPEN, options, IntPtr.Zero, 0);
             }
@@ -364,6 +366,33 @@ namespace Fabx.Core.Decoys
                 if (nameAddress != IntPtr.Zero) Marshal.FreeHGlobal(nameAddress);
                 Marshal.FreeHGlobal(buffer);
             }
+        }
+
+        // Explorer shows hidden files to anyone who turned that on (many people do), but it hides protected
+        // operating-system files (hidden + system) unless told so separately. Stealers list folders with the
+        // file APIs, which return both.
+        private const uint HiddenAndSystem = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+
+        /// <summary>
+        /// Makes an intact hidden decoy hidden and system, keeping its other attributes and its times.
+        /// <list type="bullet">
+        /// <item>Opened for attributes only: that open and the attribute change break no oplock, so FABX's own
+        /// hold on the decoy keeps running.</item>
+        /// <item>Never through a link (the item itself, or anywhere on its path), and never a file with a
+        /// second name: FABX runs as SYSTEM in a folder the user controls, so it changes only the file it
+        /// planted.</item>
+        /// </list>
+        /// Best effort: a decoy it cannot change stays as it was.
+        /// </summary>
+        private static void HideFromExplorer(string path)
+        {
+            using var handle = CreateFile(path, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, FILE_SHARE_ALL, IntPtr.Zero,
+                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) return;
+            if ((info.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0 || info.NumberOfLinks != 1) return;
+            if ((info.FileAttributes & HiddenAndSystem) == HiddenAndSystem || !FinalPathIs(handle, path)) return;
+            var basic = new FILE_BASIC_INFO { FileAttributes = (info.FileAttributes & ~FILE_ATTRIBUTE_NORMAL) | HiddenAndSystem };
+            SetFileInformationByHandle(handle, FileBasicInfo, ref basic, Marshal.SizeOf<FILE_BASIC_INFO>());
         }
 
         private static string Describe(int status) => status switch

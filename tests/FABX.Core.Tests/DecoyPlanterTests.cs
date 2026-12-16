@@ -131,14 +131,97 @@ namespace Fabx.Core.Tests
             Assert.Empty(Directory.GetFileSystemEntries(target));
         }
 
-        [Fact]
-        public void Hidden_decoys_are_hidden()
+        private const FileAttributes HiddenAndSystem = FileAttributes.Hidden | FileAttributes.System;
+
+        [Fact] // Explorer shows hidden files to anyone who turned that on; protected system files stay hidden
+        public void Hidden_decoys_are_hidden_and_system()
         {
             var p = Profile("ana", @"Desktop\keep.txt");
             var file = DecoyPlanter.Plant(TestDecoys.Config(DesktopText), new[] { p }, new FabxState(), Now).Created.Single();
-            Assert.True(File.GetAttributes(file).HasFlag(FileAttributes.Hidden));
+            Assert.Equal(HiddenAndSystem, File.GetAttributes(file) & HiddenAndSystem);
             Assert.StartsWith("correo: ", File.ReadAllText(file));
         }
+
+        [Fact]
+        public void Visible_decoys_are_neither_hidden_nor_system()
+        {
+            var p = Profile("ana");
+            var file = DecoyPlanter.Plant(TestDecoys.Config(Exodus), new[] { p }, new FabxState(), Now).Created.Single();
+            Assert.Equal((FileAttributes)0, File.GetAttributes(file) & HiddenAndSystem);
+        }
+
+        [Fact] // 0.1.0 planted hidden decoys without the system attribute: the next check adds it, and nothing else changes
+        public void An_intact_hidden_decoy_planted_hidden_only_becomes_system_too()
+        {
+            var p = Profile("ana", @"Desktop\keep.txt");
+            var state = new FabxState();
+            var cfg = TestDecoys.Config(DesktopText);
+            var file = DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Created.Single();
+            File.SetAttributes(file, FileAttributes.Hidden | FileAttributes.Archive);
+            var written = File.GetLastWriteTimeUtc(file);
+
+            var r = DecoyPlanter.Plant(cfg, new[] { p }, state, Now);
+
+            Assert.Empty(r.Created);
+            Assert.Empty(r.Skipped);
+            Assert.Equal(FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive, File.GetAttributes(file));
+            Assert.Equal(written, File.GetLastWriteTimeUtc(file));
+            Assert.True(DecoyPlanter.IsIntactDecoy(state, file));
+        }
+
+        [Fact] // the self-check adds the attribute while FABX holds the decoy: it must not break FABX's own oplock
+        public void Making_a_held_decoy_system_never_breaks_fabx_own_oplock()
+        {
+            var p = Profile("ana", @"Desktop\keep.txt");
+            var state = new FabxState();
+            var cfg = TestDecoys.Config(DesktopText);
+            var decoy = DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Created.Single();
+            File.SetAttributes(decoy, FileAttributes.Hidden);
+            var breaks = 0;
+            using var guard = new Fabx.Core.Oplocks.OplockGuard(decoy, TimeSpan.FromMilliseconds(1500), async (_, cancel) =>
+            {
+                System.Threading.Interlocked.Increment(ref breaks);
+                try { await System.Threading.Tasks.Task.Delay(1400, cancel); } catch (OperationCanceledException) { }
+            });
+            guard.Arm();
+            Assert.True(System.Threading.SpinWait.SpinUntil(() => guard.IsArmed, 3000));
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Assert.Empty(DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Skipped);
+            sw.Stop();
+            Assert.Equal(HiddenAndSystem, File.GetAttributes(decoy) & HiddenAndSystem);
+            Assert.Equal(0, breaks);
+            Assert.True(sw.ElapsedMilliseconds < 500, $"{sw.ElapsedMilliseconds} ms");
+        }
+
+        [Fact] // only FABX's own decoys are hidden: a real file at a decoy path keeps its attributes
+        public void A_real_file_at_a_hidden_decoy_path_keeps_its_attributes()
+        {
+            var p = Profile("ana", @"Desktop\contraseñas.txt");
+            var file = Path.Combine(p.ProfileDir, @"Desktop\contraseñas.txt");
+            File.SetAttributes(file, FileAttributes.Hidden);
+            var r = DecoyPlanter.Plant(TestDecoys.Config(DesktopText), new[] { p }, new FabxState(), Now);
+            Assert.Contains(r.Skipped, s => s.Reason.Contains("no es de FABX"));
+            Assert.Equal(FileAttributes.Hidden, File.GetAttributes(file));
+        }
+
+        [Fact] // a second name for the decoy (a hard link someone made) is a reason to leave its attributes alone
+        public void A_hidden_decoy_with_a_second_name_is_not_changed()
+        {
+            var p = Profile("ana", @"Desktop\keep.txt");
+            var state = new FabxState();
+            var cfg = TestDecoys.Config(DesktopText);
+            var file = DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Created.Single();
+            File.SetAttributes(file, FileAttributes.Hidden);
+            Assert.True(CreateHardLink(Path.Combine(p.ProfileDir, "other-name.txt"), file, IntPtr.Zero));
+
+            DecoyPlanter.Plant(cfg, new[] { p }, state, Now);
+
+            Assert.Equal(FileAttributes.Hidden, File.GetAttributes(file) & HiddenAndSystem);
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateHardLink(string newName, string existing, IntPtr security);
 
         [Fact] // Review Focus 5
         public void A_profile_it_cannot_write_is_skipped_and_others_still_get_decoys()

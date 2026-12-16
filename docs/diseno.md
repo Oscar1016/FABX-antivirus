@@ -92,7 +92,7 @@ Lenguaje: **C# sobre .NET Framework 4.8.1** (ya viene en Windows 11 22H2+: sin r
 
 ### 5.2 Capa 1 — Cebos
 
-- Archivos y carpetas falsos donde buscan los ladrones: navegadores que el usuario no tiene, carteras de cripto, Telegram, Steam, FileZilla, archivos tipo `contraseñas.txt` (ocultos en escritorio/documentos para no ensuciar), etc. Contenido con formato plausible, nunca datos válidos.
+- Archivos y carpetas falsos donde buscan los ladrones: navegadores que el usuario no tiene, carteras de cripto, Telegram, Steam, FileZilla, archivos tipo `contraseñas.txt` (ocultos y de sistema en el escritorio para no ensuciar: el Explorador esconde los archivos de sistema aunque el usuario muestre los ocultos; los ladrones los ven igual), etc. Contenido con formato plausible, nunca datos válidos.
 - **Regla de oro:** un cebo nunca sustituye, mezcla ni modifica datos reales. Solo se crea donde la aplicación real **no existe**. Excepción a validar: un perfil falso dentro de `User Data` de un navegador instalado (para que el ladrón tropiece con él primero) solo si su nombre no coincide con los patrones de perfil del navegador (`Default`, `Profile N`, `Guest Profile`, `System Profile`…) **y** una prueba demuestra que el navegador lo ignora (no lo muestra, no lo repara, no lo sincroniza). Si hay cualquier duda, no se pone.
 - **La lista de rutas va en un JSON aparte, no como textos dentro del ejecutable**: los antivirus buscan ejecutables que contienen la lista de rutas de carteras y navegadores típica de los ladrones.
 - **Detección (actualizado tras `docs/viabilidad.md`):** ETW de archivos (eventos de apertura del núcleo, sesión ETW privada del servicio): dice qué proceso abrió cada cebo en ~35 ms (p95 67 ms), cuesta ~0,1 % de CPU y **no requiere cambiar la directiva de auditoría**. En el momento del evento se capturan ruta, hash y firma del proceso (el PID puede desaparecer o reutilizarse). La auditoría de Windows (SACL + 4656/4663) se descartó como detector principal: sus eventos tardan ~1 s en ser legibles y no se escriben hasta que la apertura termina.
@@ -295,7 +295,7 @@ Cómo quedó (Plan 5).
 - Las aprobaciones piden confirmación de Windows (UAC), para que un malware no pueda aprobarse.
 - Periodo de aprendizaje: capas 1 y 2 solo avisan unos días; la capa 3 activa desde el principio.
 - Programas sin firmar en `Program Files` no van a cuarentena.
-- Cebos de escritorio ocultos; perfil falso dentro de navegadores reales solo si se demuestra inofensivo.
+- Cebos de escritorio ocultos y de sistema (0.1.1: en la 0.1.0 solo ocultos, y se veían en el escritorio de quien muestra los archivos ocultos; al actualizar, el cebo que ya estaba se vuelve de sistema); perfil falso dentro de navegadores reales solo si se demuestra inofensivo.
 - Español e inglés. Licencia MIT.
 - (Plan 3) Firmantes de los dueños nuevos solo si se confirman en el propio PC, en la documentación del fabricante o en informes públicos de firma. Si no se confirman, no entran: Discord PTB/Canary y Atomic Wallet quedan fuera de la capa 2 por ahora.
 - (Plan 3) El ladrón falso (`FABX.FakeStealer.exe`) se distribuye para comprobar la instalación. Solo intenta conectar con `192.0.2.1` (no lleva a ningún sitio), lee su propio archivo de prueba y abre un cebo sin leerlo.

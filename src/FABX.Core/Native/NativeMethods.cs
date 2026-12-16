@@ -261,6 +261,23 @@ namespace Fabx.Core.Native
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref uint flags, int size);
 
+        // ---- Hiding a decoy from Explorer (hidden + system) --------------------------------
+
+        public const uint FILE_WRITE_ATTRIBUTES = 0x0100;
+        public const uint FILE_ATTRIBUTE_SYSTEM = 0x4;
+        public const int FileBasicInfo = 0;
+
+        /// <summary>FILE_BASIC_INFO: a time of 0 leaves that time as it is.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FILE_BASIC_INFO
+        {
+            public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime;
+            public uint FileAttributes;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetFileInformationByHandle(SafeFileHandle file, int informationClass, ref FILE_BASIC_INFO info, int size);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool WriteFile(SafeFileHandle file, byte[] buffer, int bytesToWrite, out int bytesWritten, IntPtr overlapped);
 

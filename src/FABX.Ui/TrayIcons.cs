@@ -29,28 +29,13 @@ namespace Fabx.Ui
 
         public static Bitmap DrawBitmap(TrayIconState state, int size)
         {
-            var bitmap = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            var offline = state == TrayIconState.Offline;
+            var bitmap = DrawLogo(size, inverted: false,
+                offline ? Color.FromArgb(0x8A, 0x8F, 0x98) : Color.FromArgb(0x16, 0xA3, 0x4A),
+                offline ? Color.FromArgb(0x5F, 0x63, 0x6B) : Color.FromArgb(0x0F, 0x7A, 0x37));
             using var g = Graphics.FromImage(bitmap);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
-            var body = state == TrayIconState.Offline ? Color.FromArgb(0x8A, 0x8F, 0x98) : Color.FromArgb(0x1F, 0x5F, 0xD6);
-            var edge = state == TrayIconState.Offline ? Color.FromArgb(0x5F, 0x63, 0x6B) : Color.FromArgb(0x13, 0x3F, 0x94);
             float s = size;
-            using (var shield = new GraphicsPath())
-            {
-                // Flat top with a small notch, straight sides, a point at the bottom.
-                shield.AddPolygon(new[]
-                {
-                    new PointF(s * 0.50f, s * 0.06f), new PointF(s * 0.88f, s * 0.20f), new PointF(s * 0.88f, s * 0.52f),
-                    new PointF(s * 0.50f, s * 0.95f), new PointF(s * 0.12f, s * 0.52f), new PointF(s * 0.12f, s * 0.20f),
-                });
-                using var fill = new SolidBrush(body);
-                using var pen = new Pen(edge, Math.Max(1f, s / 16f));
-                g.FillPath(fill, shield);
-                g.DrawPath(pen, shield);
-            }
-            using (var shine = new SolidBrush(Color.FromArgb(70, Color.White)))
-                g.FillPolygon(shine, new[] { new PointF(s * 0.50f, s * 0.12f), new PointF(s * 0.82f, s * 0.24f), new PointF(s * 0.82f, s * 0.40f), new PointF(s * 0.50f, s * 0.34f) });
             if (state == TrayIconState.Attention)
             {
                 var d = s * 0.42f;
@@ -59,6 +44,46 @@ namespace Fabx.Ui
                 using var ring = new Pen(Color.White, Math.Max(1f, s / 16f));
                 g.FillEllipse(dot, rect);
                 g.DrawEllipse(ring, rect);
+            }
+            return bitmap;
+        }
+
+        /// <summary>
+        /// The badge alone: a rounded square with an X. <paramref name="inverted"/> paints a white square with a coloured X
+        /// (for the green header of the main window); otherwise a coloured square with a white X.
+        /// </summary>
+        public static Bitmap DrawLogo(int size, bool inverted) =>
+            DrawLogo(size, inverted, Color.FromArgb(0x16, 0xA3, 0x4A), Color.FromArgb(0x0F, 0x7A, 0x37));
+
+        private static Bitmap DrawLogo(int size, bool inverted, Color body, Color edge)
+        {
+            var bitmap = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(bitmap);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            float s = size;
+            var radius = s * 0.22f;
+            var box = new RectangleF(s * 0.06f, s * 0.06f, s * 0.88f, s * 0.88f);
+            using (var badge = new GraphicsPath())
+            {
+                var d = radius * 2;
+                badge.AddArc(box.Left, box.Top, d, d, 180, 90);
+                badge.AddArc(box.Right - d, box.Top, d, d, 270, 90);
+                badge.AddArc(box.Right - d, box.Bottom - d, d, d, 0, 90);
+                badge.AddArc(box.Left, box.Bottom - d, d, d, 90, 90);
+                badge.CloseFigure();
+                using var fill = new SolidBrush(inverted ? Color.White : body);
+                g.FillPath(fill, badge);
+                if (!inverted)
+                {
+                    using var pen = new Pen(edge, Math.Max(1f, s / 16f));
+                    g.DrawPath(pen, badge);
+                }
+            }
+            using (var cross = new Pen(inverted ? body : Color.White, s * 0.16f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawLine(cross, s * 0.30f, s * 0.30f, s * 0.70f, s * 0.70f);
+                g.DrawLine(cross, s * 0.70f, s * 0.30f, s * 0.30f, s * 0.70f);
             }
             return bitmap;
         }

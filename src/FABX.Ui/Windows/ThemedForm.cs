@@ -105,8 +105,8 @@ namespace Fabx.Ui
             return image;
         }
 
-        /// <summary>The FABX shield (the tray icon), drawn at <paramref name="logicalSize"/>.</summary>
-        protected Bitmap ShieldImage(int logicalSize)
+        /// <summary>The FABX logo (the tray icon), drawn at <paramref name="logicalSize"/>.</summary>
+        protected Bitmap LogoImage(int logicalSize)
         {
             var image = TrayIcons.DrawBitmap(TrayIconState.Normal, LogicalToDeviceUnits(logicalSize));
             _owned.Add(image);

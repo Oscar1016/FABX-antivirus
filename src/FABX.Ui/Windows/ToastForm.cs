@@ -71,7 +71,7 @@ namespace Fabx.Ui
         /// <summary>The small header: the FABX shield, "FABX" and a cross that closes the toast (no decision: the notice stays pending).</summary>
         private Control NewHeader()
         {
-            var shield = MakePicture(ShieldImage(16));
+            var shield = MakePicture(LogoImage(16));
             shield.Margin = new Padding(0, 0, 6, 0);
             var name = new Label { Text = Caption, AutoSize = true, Font = BoldFont, ForeColor = Colors.Muted, BackColor = Color.Transparent, Margin = new Padding(0), UseMnemonic = false };
             var cross = new Label

@@ -582,7 +582,7 @@ namespace Fabx.Ui.Tests
             using (var attention = TrayIcons.DrawBitmap(TrayIconState.Attention, 32))
             using (var offline = TrayIcons.DrawBitmap(TrayIconState.Offline, 32))
             {
-                Assert.NotEqual(normal.GetPixel(16, 12), offline.GetPixel(16, 12));
+                Assert.NotEqual(normal.GetPixel(16, 5), offline.GetPixel(16, 5));
                 Assert.NotEqual(normal.GetPixel(26, 26), attention.GetPixel(26, 26));   // the red dot
             }
 
@@ -624,6 +624,49 @@ namespace Fabx.Ui.Tests
             var user1 = GetGuiResources(process.Handle, 1);
             Assert.True((int)gdi1 - (int)gdi0 < 20, $"GDI objects grew from {gdi0} to {gdi1}");
             Assert.True((int)user1 - (int)user0 < 20, $"USER objects grew from {user0} to {user1}");
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void Main_window_shows_every_level_without_leaking_handles_or_overflowing(string culture) => Sta(culture, t =>
+        {
+            using var process = Process.GetCurrentProcess();
+            void Round()
+            {
+                var form = new MainWindow(t, Theme.Light);
+                ShowOffScreen(form);
+                foreach (var level in DashboardSamples.Names)
+                    for (var i = 0; i < 2; i++) form.SetData(DashboardSamples.View(level, t));
+                form.Close();
+                form.Dispose();
+            }
+            Round();   // warm up
+            GC.Collect(); GC.WaitForPendingFinalizers();
+            var gdi0 = GetGuiResources(process.Handle, 0);
+            var user0 = GetGuiResources(process.Handle, 1);
+            for (var i = 0; i < 20; i++) Round();
+            GC.Collect(); GC.WaitForPendingFinalizers();
+            Assert.True((int)GetGuiResources(process.Handle, 0) - (int)gdi0 < 20, "GDI objects grew");
+            Assert.True((int)GetGuiResources(process.Handle, 1) - (int)user0 < 20, "USER objects grew");
+
+            // At the minimum size nothing sticks out of its parent, in the longest state of each language.
+            using var main = new MainWindow(t, Theme.Dark);
+            main.StartPosition = FormStartPosition.Manual;
+            main.Location = new Point(-30000, -30000);
+            main.ActivateOnShow = false;
+            main.Show();
+            main.ClientSize = main.MinimumSize;
+            main.SetData(DashboardSamples.View("attention", t));
+            main.PerformLayout();
+            Application.DoEvents();
+            foreach (var child in main.Descendants<Control>())
+            {
+                if (!child.Visible || child.Parent == null) continue;
+                var parent = child.Parent.ClientSize;
+                Assert.True(child.Left >= 0 && child.Top >= 0 && child.Right <= parent.Width && child.Bottom <= parent.Height,
+                    $"{child.GetType().Name} '{child.Text}' {child.Bounds} sticks out of {parent}");
+            }
+            Assert.True(main.ShowInTaskbar && main.ShowIcon && main.MaximizeBox);
+            Assert.Equal(1, main.Descendants<Button>().Count(b => b.Visible));   // only the header's action
         });
 
         [DllImport("user32.dll")] private static extern uint GetGuiResources(IntPtr process, uint flags);

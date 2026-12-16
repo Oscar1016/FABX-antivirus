@@ -156,6 +156,56 @@ namespace Fabx.Ui
         public string NotRecognized => Get();
         public string ChannelTaken => Get();
 
+        // Main window (dashboard)
+        public string MenuOpen => Get();
+        public string DashProtectedHeadline => Get();
+        public string DashProtectedDetail => Get();
+        public string DashLearningHeadline => Get();
+        public string DashLearningDetailFormat => Get();
+        public string DashLearningDetailOne => Get();
+        public string DashAttentionHeadline => Get();
+        public string DashFrozenOne => Get();
+        public string DashFrozenFormat => Get();
+        public string DashNoticesOne => Get();
+        public string DashNoticesFormat => Get();
+        public string DashAnd => Get();
+        public string DashWaitsOne => Get();
+        public string DashWaitsMany => Get();
+        public string DashProposeHeadline => Get();
+        public string DashProposeDetail => Get();
+        public string DashOfflineHeadline => Get();
+        public string DashOfflineDetail => Get();
+        public string DashReview => Get();
+        public string DashEnable => Get();
+        public string CardSee => Get();
+        public string CardDecoys => Get();
+        public string CardDecoysValueFormat => Get();
+        public string CardDecoysValueOne => Get();
+        public string CardDecoysDetail => Get();
+        public string CardFiles => Get();
+        public string CardFilesValueFormat => Get();
+        public string CardFilesValueOne => Get();
+        public string CardFilesDetail => Get();
+        public string CardInternet => Get();
+        public string CardInternetValueFormat => Get();
+        public string CardInternetDetail => Get();
+        public string CardFreezing => Get();
+        public string CardFreezingOn => Get();
+        public string CardFreezingLearning => Get();
+        public string CardFreezingOff => Get();
+        public string CardFreezingDetailOn => Get();
+        public string CardFreezingDetailLearningFormat => Get();
+        public string CardFreezingDetailLearningOne => Get();
+        public string CardFreezingDetailOff => Get();
+        public string ChipOn => Get();
+        public string ChipWarnsOnly => Get();
+        public string ChipLearning => Get();
+        public string ChipOff => Get();
+        public string ChipNoData => Get();
+        public string RecentTitle => Get();
+        public string RecentEmpty => Get();
+        public string DashFooterFormat => Get();
+
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
         public string NetworkNotice(string program) => F(NetworkNoticeFormat, program);
@@ -192,6 +242,21 @@ namespace Fabx.Ui
         public string ApproveFailed(string reason) => F(ApproveFailedFormat, Fmt.Visible(reason));
         public string ApiFailed(string api, int code) => F(ApiFailedFormat, api, code);
         public string ApproveMaybeDone(string reason) => F(ApproveMaybeDoneFormat, Fmt.Visible(reason));
+        public string DashLearningDetail(int days) => days == 1 ? DashLearningDetailOne : F(DashLearningDetailFormat, days);
+        public string DashFreezingLearningDetail(int days) => days == 1 ? CardFreezingDetailLearningOne : F(CardFreezingDetailLearningFormat, days);
+        public string CardDecoysValue(int count) => count == 1 ? CardDecoysValueOne : F(CardDecoysValueFormat, count);
+        public string CardFilesValue(int count) => count == 1 ? CardFilesValueOne : F(CardFilesValueFormat, count);
+        public string CardInternetValue(int count) => F(CardInternetValueFormat, count);
+        public string DashFooter(string version) => F(DashFooterFormat, version);
+
+        /// <summary>"1 program frozen and 2 programs without internet wait for your decision." (only the parts that are not zero).</summary>
+        public string DashAttentionDetail(int frozen, int notices)
+        {
+            var parts = new List<string>();
+            if (frozen > 0) parts.Add(frozen == 1 ? DashFrozenOne : F(DashFrozenFormat, frozen));
+            if (notices > 0) parts.Add(notices == 1 ? DashNoticesOne : F(DashNoticesFormat, notices));
+            return string.Join(DashAnd, parts) + (frozen + notices == 1 ? DashWaitsOne : DashWaitsMany);
+        }
 
         private static readonly Dictionary<string, string> EsMap = new()
         {
@@ -308,6 +373,54 @@ namespace Fabx.Ui
             ["MoreInHistoryFormat"] = "y {0} más en el historial",
             ["NotRecognized"] = "FABX no reconoce esta bandeja (reinstala FABX)",
             ["ChannelTaken"] = "Otro programa ocupa el canal de FABX",
+            ["MenuOpen"] = "Abrir FABX",
+            ["DashProtectedHeadline"] = "Estás protegido",
+            ["DashProtectedDetail"] = "Las tres capas de FABX están activas.",
+            ["DashLearningHeadline"] = "Protegido, en modo aprendizaje",
+            ["DashLearningDetailFormat"] = "Durante {0} días más, los cebos y tus archivos solo avisan. La cuarentena de internet ya funciona.",
+            ["DashLearningDetailOne"] = "Durante 1 día más, los cebos y tus archivos solo avisan. La cuarentena de internet ya funciona.",
+            ["DashAttentionHeadline"] = "Necesita tu atención",
+            ["DashFrozenOne"] = "1 programa congelado",
+            ["DashFrozenFormat"] = "{0} programas congelados",
+            ["DashNoticesOne"] = "1 programa sin internet",
+            ["DashNoticesFormat"] = "{0} programas sin internet",
+            ["DashAnd"] = " y ",
+            ["DashWaitsOne"] = " espera tu decisión.",
+            ["DashWaitsMany"] = " esperan tu decisión.",
+            ["DashProposeHeadline"] = "Activa la protección completa",
+            ["DashProposeDetail"] = "El aprendizaje terminó: activa el congelado para frenar a los ladrones.",
+            ["DashOfflineHeadline"] = "FABX no está en marcha",
+            ["DashOfflineDetail"] = "Sin su servicio, FABX no protege este PC. Reinicia el PC; si sigue igual, vuelve a instalar FABX.",
+            ["DashReview"] = "Revisar",
+            ["DashEnable"] = "Activar",
+            ["CardSee"] = "Ver",
+            ["CardDecoys"] = "Cebos",
+            ["CardDecoysValueFormat"] = "{0} activos",
+            ["CardDecoysValueOne"] = "1 activo",
+            ["CardDecoysDetail"] = "Archivos trampa donde buscan los ladrones.",
+            ["CardFiles"] = "Tus archivos",
+            ["CardFilesValueFormat"] = "{0} vigilados",
+            ["CardFilesValueOne"] = "1 vigilado",
+            ["CardFilesDetail"] = "Contraseñas, sesiones y carteras de tus programas.",
+            ["CardInternet"] = "Internet",
+            ["CardInternetValueFormat"] = "{0} sin internet",
+            ["CardInternetDetail"] = "Los programas nuevos sin firma no se conectan hasta que los apruebes.",
+            ["CardFreezing"] = "Congelado",
+            ["CardFreezingOn"] = "Activado",
+            ["CardFreezingLearning"] = "En aprendizaje",
+            ["CardFreezingOff"] = "Desactivado",
+            ["CardFreezingDetailOn"] = "Quien abre un cebo o un archivo que no es suyo se congela.",
+            ["CardFreezingDetailLearningFormat"] = "Empieza dentro de {0} días.",
+            ["CardFreezingDetailLearningOne"] = "Empieza dentro de 1 día.",
+            ["CardFreezingDetailOff"] = "Actívalo para congelar a los ladrones.",
+            ["ChipOn"] = "Activo",
+            ["ChipWarnsOnly"] = "Solo avisa",
+            ["ChipLearning"] = "Aprendiendo",
+            ["ChipOff"] = "Desactivado",
+            ["ChipNoData"] = "Sin datos",
+            ["RecentTitle"] = "Actividad reciente",
+            ["RecentEmpty"] = "Sin actividad reciente.",
+            ["DashFooterFormat"] = "FABX {0} · Fake Antivirus Blocker by Xia",
         };
 
         private static readonly Dictionary<string, string> EnMap = new()
@@ -425,6 +538,54 @@ namespace Fabx.Ui
             ["MoreInHistoryFormat"] = "and {0} more in the history",
             ["NotRecognized"] = "FABX does not recognize this tray (reinstall FABX)",
             ["ChannelTaken"] = "Another program holds FABX's channel",
+            ["MenuOpen"] = "Open FABX",
+            ["DashProtectedHeadline"] = "You are protected",
+            ["DashProtectedDetail"] = "All three FABX layers are on.",
+            ["DashLearningHeadline"] = "Protected, learning",
+            ["DashLearningDetailFormat"] = "For {0} more days, decoys and your files only warn. The internet quarantine already works.",
+            ["DashLearningDetailOne"] = "For 1 more day, decoys and your files only warn. The internet quarantine already works.",
+            ["DashAttentionHeadline"] = "Needs your attention",
+            ["DashFrozenOne"] = "1 program frozen",
+            ["DashFrozenFormat"] = "{0} programs frozen",
+            ["DashNoticesOne"] = "1 program without internet",
+            ["DashNoticesFormat"] = "{0} programs without internet",
+            ["DashAnd"] = " and ",
+            ["DashWaitsOne"] = " waits for your decision.",
+            ["DashWaitsMany"] = " wait for your decision.",
+            ["DashProposeHeadline"] = "Turn on full protection",
+            ["DashProposeDetail"] = "Learning is over: turn freezing on to stop stealers.",
+            ["DashOfflineHeadline"] = "FABX is not running",
+            ["DashOfflineDetail"] = "Without its service, FABX does not protect this PC. Restart the PC; if it stays like this, install FABX again.",
+            ["DashReview"] = "Review",
+            ["DashEnable"] = "Turn on",
+            ["CardSee"] = "See",
+            ["CardDecoys"] = "Decoys",
+            ["CardDecoysValueFormat"] = "{0} active",
+            ["CardDecoysValueOne"] = "1 active",
+            ["CardDecoysDetail"] = "Trap files where stealers look.",
+            ["CardFiles"] = "Your files",
+            ["CardFilesValueFormat"] = "{0} watched",
+            ["CardFilesValueOne"] = "1 watched",
+            ["CardFilesDetail"] = "Passwords, sessions and wallets of your programs.",
+            ["CardInternet"] = "Internet",
+            ["CardInternetValueFormat"] = "{0} without internet",
+            ["CardInternetDetail"] = "New unsigned programs stay offline until you approve them.",
+            ["CardFreezing"] = "Freezing",
+            ["CardFreezingOn"] = "On",
+            ["CardFreezingLearning"] = "Learning",
+            ["CardFreezingOff"] = "Off",
+            ["CardFreezingDetailOn"] = "Whoever opens a decoy or a file that is not theirs gets frozen.",
+            ["CardFreezingDetailLearningFormat"] = "Starts in {0} days.",
+            ["CardFreezingDetailLearningOne"] = "Starts in 1 day.",
+            ["CardFreezingDetailOff"] = "Turn it on to freeze stealers.",
+            ["ChipOn"] = "On",
+            ["ChipWarnsOnly"] = "Warns only",
+            ["ChipLearning"] = "Learning",
+            ["ChipOff"] = "Off",
+            ["ChipNoData"] = "No data",
+            ["RecentTitle"] = "Recent activity",
+            ["RecentEmpty"] = "No recent activity.",
+            ["DashFooterFormat"] = "FABX {0} · Fake Antivirus Blocker by Xia",
         };
 
         // After the maps: static initializers run in textual order.

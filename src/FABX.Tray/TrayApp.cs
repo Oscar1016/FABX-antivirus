@@ -53,6 +53,10 @@ namespace Fabx.Tray
         private readonly ToolStripMenuItem _miEnable;
         private ToastForm? _learning;
         private HistoryWindow? _history;
+        private MainWindow? _main;
+        private readonly string _version;
+        private DateTime _mainRefreshedUtc = DateTime.MinValue;
+        private readonly ToolStripMenuItem _miOpen;
         private List<HistoryEntry> _historyEntries = new();
         private EngineStatus? _status;
         private bool _online;
@@ -60,8 +64,9 @@ namespace Fabx.Tray
         private DateTime _snoozedUntilUtc = DateTime.MinValue;
         private volatile bool _exiting;
 
-        public TrayApp()
+        public TrayApp(bool openMain = false)
         {
+            _version = ProductVersion();
             _folder = Path.GetDirectoryName(Path.GetFullPath(Application.ExecutablePath)) ?? AppDomain.CurrentDomain.BaseDirectory;
             _client = new FabxPipeClient(PipeNames.Main, TrayLogic.ServerImageIn(_folder));
             _session = Process.GetCurrentProcess().SessionId;
@@ -75,13 +80,15 @@ namespace Fabx.Tray
             foreach (TrayIconState state in Enum.GetValues(typeof(TrayIconState))) _icons[state] = TrayIcons.Create(state, iconSize);
 
             var menu = new ContextMenuStrip();
+            _miOpen = new ToolStripMenuItem(_t.MenuOpen, null, (_, _) => OpenMain());
+            _miOpen.Font = new Font(_miOpen.Font, FontStyle.Bold);
             _miAlerts = new ToolStripMenuItem(_t.MenuPendingAlerts(0), null, (_, _) => ShowPendingAlerts());
             _miNotices = new ToolStripMenuItem(_t.MenuWithoutInternet(0), null, (_, _) => ShowPendingNotices());
             _miHistory = new ToolStripMenuItem(_t.MenuHistory, null, (_, _) => OpenHistory());
             _miMore = new ToolStripMenuItem("", null) { Enabled = false, Visible = false };
             _miEnable = new ToolStripMenuItem(_t.MenuEnableFullProtection, null, (_, _) => EnableFreezing()) { Visible = false };
             var miExit = new ToolStripMenuItem(_t.MenuExit, null, (_, _) => ExitTray());
-            menu.Items.AddRange(new ToolStripItem[] { _miAlerts, _miNotices, _miHistory, _miMore, _miEnable, new ToolStripSeparator(), miExit });
+            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miAlerts, _miNotices, _miHistory, _miMore, _miEnable, new ToolStripSeparator(), miExit });
             menu.Opening += (_, _) => RefreshMenu();
 
             _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
@@ -93,6 +100,7 @@ namespace Fabx.Tray
 
             _loop = new StatusLoop(request => _client.Send(request), status => Post(() => Apply(status)));
             _loop.Start();
+            if (openMain) _ui.Post(_ => Guard(OpenMain), null);
         }
 
         // ---- threading helpers ----
@@ -122,6 +130,7 @@ namespace Fabx.Tray
                 foreach (var toast in _noticeToasts.Values.ToList()) toast.Close();
                 SetWaiting(true);
                 _history?.SetOffline(OfflineText);
+                RefreshMain();
                 return;
             }
             var change = TrayLogic.Classify(_status, status, _online);
@@ -139,6 +148,7 @@ namespace Fabx.Tray
             _history?.SetOffline(null);
             Reconcile(status, update);
             if (_history != null && reloadHistory) RefreshHistory();
+            RefreshMain();
         }
 
         /// <summary>While the service is away its alert windows wait: no button works and the caption says why.</summary>
@@ -201,6 +211,8 @@ namespace Fabx.Tray
         private void Tick()
         {
             PumpAlerts();
+            // The days left of the learning period change slowly: once a minute is enough.
+            if (_main != null && DateTime.UtcNow - _mainRefreshedUtc >= TimeSpan.FromMinutes(1)) RefreshMain();
             if (_snoozedUntilUtc != DateTime.MinValue && DateTime.UtcNow >= _snoozedUntilUtc)
             {
                 _snoozedUntilUtc = DateTime.MinValue;
@@ -344,11 +356,64 @@ namespace Fabx.Tray
             foreach (var notice in _status.WithoutInternet.Where(n => !n.Dismissed)) ShowNoticeToast(notice);
         }
 
-        private void OnDoubleClick()
+        private void OnDoubleClick() => OpenMain();
+
+        // ---- main window ----
+
+        private static string ProductVersion()
         {
-            if (!_online) { ShowInfo(ThemedForm.Caption, OfflineText); return; }
-            if (_status != null && _status.Frozen.Count > 0) ShowPendingAlerts(); else OpenHistory();
+            try { return FileVersionInfo.GetVersionInfo(Application.ExecutablePath).ProductVersion ?? ""; }
+            catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException) { return ""; }
         }
+
+        private DashboardView BuildDashboard() => DashboardView.From(_online ? _status : null, _online, OfflineText, _t, DateTime.UtcNow, _version);
+
+        private void RefreshMain()
+        {
+            if (_main == null || _main.IsDisposed) return;
+            _mainRefreshedUtc = DateTime.UtcNow;
+            _main.SetData(BuildDashboard());
+        }
+
+        /// <summary>Opens the main window, or brings the one that is open to the front (restored when minimized).</summary>
+        private void OpenMain()
+        {
+            if (_exiting) return;
+            if (_main != null && !_main.IsDisposed)
+            {
+                if (_main.WindowState == FormWindowState.Minimized) _main.WindowState = FormWindowState.Normal;
+                _main.Activate();
+                RefreshMain();
+                return;
+            }
+            var window = new MainWindow(_t, _theme);
+            _main = window;
+            window.Chosen += id => Guard(() => OnMainChosen(id));
+            window.FormClosed += (_, _) =>
+            {
+                if (ReferenceEquals(_main, window)) _main = null;
+                window.Dispose();
+            };
+            window.Show();
+            RefreshMain();
+        }
+
+        private void OnMainChosen(string id)
+        {
+            switch (id)
+            {
+                case DashboardActions.Review: ShowPendingAlerts(); ShowPendingNotices(); break;
+                case DashboardActions.EnableFreezing: EnableFreezing(); break;
+                case DashboardActions.History: OpenHistory(); break;
+                case DashboardActions.Notices:
+                    OpenHistory();
+                    _history?.ShowNotices();
+                    break;
+            }
+        }
+
+        /// <summary>Another start of the tray (the Start-menu shortcut) asked this one to show its main window.</summary>
+        public void RequestOpenMain() => Post(OpenMain);
 
         private void RefreshMenu()
         {
@@ -518,6 +583,7 @@ namespace Fabx.Tray
             foreach (var toast in _allToasts.ToList()) toast.Close();
             _learning?.Close();
             _history?.Close();
+            _main?.Close();
             ExitThread();
         }
 

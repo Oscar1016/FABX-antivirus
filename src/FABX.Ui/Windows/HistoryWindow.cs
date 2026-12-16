@@ -260,6 +260,9 @@ namespace Fabx.Ui
             SelectApprovalIndex(index);
         }
 
+        /// <summary>Shows the list of programs without internet.</summary>
+        public void ShowNotices() => ShowList(2);
+
         /// <summary>Selects the program without internet at this position (the one the notice buttons act on) and shows that list.</summary>
         public void SelectNotice(int index)
         {

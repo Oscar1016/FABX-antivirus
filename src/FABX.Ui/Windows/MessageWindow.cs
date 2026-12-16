@@ -17,7 +17,7 @@ namespace Fabx.Ui
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
             var column = NewColumn();
-            AddHeading(column, Caption, ShieldImage(20));
+            AddHeading(column, Caption, LogoImage(20));
             AddLabel(column, message);
             var ok = MakeButton(T.Understood, primary: true);
             ok.Click += (_, _) => { Choose(Actions.Close); Close(); };

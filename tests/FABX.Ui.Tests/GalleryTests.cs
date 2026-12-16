@@ -107,6 +107,12 @@ namespace Fabx.Ui.Tests
             Shoot(new ConfirmWindow(ConfirmView.ForNetwork(Notice(true), wholeFolder: false, t), t, theme), folder, $"{prefix}-confirm-network");
             Shoot(new ConfirmWindow(ConfirmView.ForNetwork(Notice(true), wholeFolder: true, t), t, theme), folder, $"{prefix}-confirm-network-folder");
             Shoot(new MessageWindow(t.ApproveNotPending, t, theme), folder, $"{prefix}-message");
+            foreach (var level in DashboardSamples.Names)
+            {
+                var main = new MainWindow(t, theme);
+                main.SetData(DashboardSamples.View(level, t));
+                Shoot(main, folder, $"{prefix}-main-{level}");
+            }
         }
 
         private static void Shoot(Form form, string folder, string name)

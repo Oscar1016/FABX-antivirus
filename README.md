@@ -1,10 +1,12 @@
 # FABX — Fake Antivirus Blocker by Xia
 
-> **Versión 0.1.1:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.1.1:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
+> **Versión 0.2.0:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.2.0:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
 
 **ES** — FABX es un bloqueador gratuito y de código abierto contra los programas que roban contraseñas, cookies, sesiones de Roblox y Discord y carteras de cripto en Windows 11. Pone cebos falsos donde buscan estos ladrones, vigila tus archivos reales y deja sin internet a los programas nuevos sin firmar, para que no puedan enviar nada. No sustituye a Windows Defender: úsalo junto a él.
 
 **EN** — FABX is a free, open-source blocker for Windows 11 against infostealers that grab passwords, cookies, Roblox and Discord sessions and crypto wallets. It plants decoys where stealers look, guards your real secret files, and cuts internet access for new unsigned programs so they cannot send anything out. It does not replace Windows Defender: use it alongside it.
+
+![La ventana de FABX / The FABX window](docs/img/ventana.png)
 
 ## Estado / Status
 
@@ -25,9 +27,10 @@
 - un ladrón falso inofensivo para probarlo;
 - el instalador y la integración continua (Plan 5):
   - un `.msi` por idioma (español e inglés): servicio con reinicio automático, bandeja al iniciar sesión y desinstalación que deja Windows como estaba;
-  - GitHub compila, prueba (también lo que necesita administrador) y prueba instalar, actualizar y desinstalar de verdad en una máquina desechable.
+  - GitHub compila, prueba (también lo que necesita administrador) y prueba instalar, actualizar y desinstalar de verdad en una máquina desechable;
+- la ventana principal (0.2.0): doble clic en el icono (una X verde) y ves si estás protegido, las tres capas y la actividad reciente.
 
-Versión actual: 0.1.1.
+Versión actual: 0.2.0.
 
 **EN** — Done:
 - feasibility tests: ETW + oplocks freeze the stealer before it reads a byte of the decoy (30/30);
@@ -46,21 +49,22 @@ Versión actual: 0.1.1.
 - a harmless fake stealer to test it;
 - the installer and continuous integration (Plan 5):
   - one `.msi` per language (Spanish and English): a service that restarts itself, the tray at sign-in, and an uninstall that leaves Windows as it was;
-  - GitHub builds, tests (admin-only tests too) and really installs, upgrades and uninstalls FABX on a throw-away machine.
+  - GitHub builds, tests (admin-only tests too) and really installs, upgrades and uninstalls FABX on a throw-away machine;
+- the main window (0.2.0): double-click the icon (a green X) to see whether you are protected, the three layers and recent activity.
 
-Current version: 0.1.1.
+Current version: 0.2.0.
 
 ## Instalar
 
 **ES**
 - **Necesitas:** Windows 11 22H2 o posterior y .NET Framework 4.8.1 (viene con Windows 11 22H2). Si Smart App Control está **activado**, Windows bloquearía FABX (no está firmado): el instalador lo dice y no instala. FABX no te pide que lo apagues.
-- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.1.1-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
-- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.1.1-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
+- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.2.0-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
+- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.2.0-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
 - **Doble clic** en el `.msi`. Windows dirá "Windows protegió su PC" porque FABX no está firmado. Solo si el hash coincide: **Más información** y **Ejecutar de todas formas**.
 - **Acepta el aviso de Windows (UAC).** Se instala en `C:\Program Files\FABX` (la carpeta no se puede cambiar).
 - **Después:**
   - el servicio FABX ya está en marcha y arranca con Windows;
-  - el icono de la bandeja aparece al iniciar sesión (la casilla "Abrir FABX ahora" lo abre al terminar);
+  - el icono de la bandeja (una X verde) aparece al iniciar sesión. **Doble clic en él** abre la ventana de FABX; también la abre "FABX" en el menú Inicio y la casilla "Abrir FABX ahora" al terminar la instalación;
   - **durante 3 días FABX aprende:** los cebos y los archivos reales solo avisan, no congelan. Al acabar, la bandeja te propone activar el congelado;
   - la capa de internet funciona desde el primer minuto: un programa nuevo sin firmar que corre desde una carpeta tuya queda sin internet y te pregunta.
 - Windows Defender sigue activo. FABX no lo toca.
@@ -68,7 +72,7 @@ Current version: 0.1.1.
 ## Probar con el ladrón falso
 
 **ES**
-- Descarga `FABX-FakeStealer-0.1.1.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas). No lo ejecutes desde `Program Files`: allí no se ve la capa de internet.
+- Descarga `FABX-FakeStealer-0.2.0.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas). No lo ejecutes desde `Program Files`: allí no se ve la capa de internet.
 - Ejecuta `FABX.FakeStealer.exe`. Hace lo que haría un ladrón, pero sin hacer daño, y te cuenta en español qué pasó en cada capa:
   - intenta conectar con `192.0.2.1`, una dirección de documentación que no lleva a ningún sitio;
   - lee su propio archivo de prueba (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);
@@ -106,20 +110,20 @@ El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y v
 ## Install
 
 - **You need:** Windows 11 22H2 or later and .NET Framework 4.8.1 (it comes with Windows 11 22H2). If Smart App Control is **on**, Windows would block FABX (it is not signed): the installer says so and does not install. FABX never asks you to turn it off.
-- **Download** from the Releases page the `.msi` for your language (`FABX-0.1.1-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
-- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.1.1-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
+- **Download** from the Releases page the `.msi` for your language (`FABX-0.2.0-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
+- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.2.0-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
 - **Double-click** the `.msi`. Windows will say "Windows protected your PC" because FABX is not signed. Only if the hash matches: **More info**, then **Run anyway**. (On a Spanish Windows the text is "Windows protegió su PC", "Más información", "Ejecutar de todas formas".)
 - **Accept the Windows prompt (UAC).** It installs into `C:\Program Files\FABX` (the folder cannot be changed).
 - **Afterwards:**
   - the FABX service is running and starts with Windows;
-  - the tray icon appears at sign-in (the "Open FABX now" box opens it when the installer ends);
+  - the tray icon (a green X) appears at sign-in. **Double-click it** to open the FABX window; "FABX" in the Start menu and the "Open FABX now" box at the end of setup open it too;
   - **for 3 days FABX learns:** decoys and real files only warn, they do not freeze. When it ends, the tray offers to turn freezing on;
   - the internet layer works from the first minute: a new unsigned program running from one of your folders is left without internet, and FABX asks you.
 - Windows Defender stays on. FABX does not touch it.
 
 ## Try it with the fake stealer
 
-- Download `FABX-FakeStealer-0.1.1.zip` and unzip it into a folder of yours (for example Downloads). Do not run it from `Program Files`: the internet layer is not shown there.
+- Download `FABX-FakeStealer-0.2.0.zip` and unzip it into a folder of yours (for example Downloads). Do not run it from `Program Files`: the internet layer is not shown there.
 - Run `FABX.FakeStealer.exe`. It does what a stealer would, harmlessly, and tells you (in Spanish) what happened in each layer:
   - it tries to connect to `192.0.2.1`, an address reserved for documentation that goes nowhere;
   - it reads its own test file (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);

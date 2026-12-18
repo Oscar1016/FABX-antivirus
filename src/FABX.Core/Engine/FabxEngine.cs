@@ -89,7 +89,7 @@ namespace Fabx.Core.Engine
         // Replaced whole, never changed in place: the ETW and oplock threads read it without the lock.
         private volatile IReadOnlyDictionary<string, PlantedDecoy> _decoys = new Dictionary<string, PlantedDecoy>(StringComparer.OrdinalIgnoreCase);
         // One per held file (decoys and real files): the oplock break waits until the open was handled.
-        private readonly ConcurrentDictionary<string, DecoySignal> _holdSignals = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HoldSignals _holdSignals = new();
         private volatile RealFileGuards? _realGuards;
         private Timer? _realGuardsTimer;
         private readonly HashSet<int> _ownerPids = new();
@@ -754,7 +754,7 @@ namespace Fabx.Core.Engine
                     }
                 }
             }
-            foreach (var path in planted.Keys) _holdSignals.GetOrAdd(path, _ => new DecoySignal());
+            foreach (var path in planted.Keys) _holdSignals.Watch(path);
             _decoys = planted;
             return resolved.RealFiles;
         }
@@ -1751,7 +1751,7 @@ namespace Fabx.Core.Engine
             if (_decoys.TryGetValue(e.Path, out var planted))
             {
                 try { Handle(new DecoyOpened(e.Pid, e.ReceivedUtc, e.Path, planted.Spec.Label, planted.Spec), null, null); }
-                finally { Signal(e.Path); }
+                finally { _holdSignals.Handled(e.Path, e.ReceivedUtc); }
                 return;
             }
             var spec = _guarded.Match(e.Path);
@@ -1761,40 +1761,19 @@ namespace Fabx.Core.Engine
                 // Held by its oplock while its application is closed: decided at once, like a decoy, and frozen
                 // while it is identified unless it has the name of the file's own application (which must not wait).
                 try { Handle(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec, Held: true), null, ProcessIdentity.Peek(e.Pid)); }
-                finally { Signal(e.Path); }
+                finally { _holdSignals.Handled(e.Path, e.ReceivedUtc); }
                 return;
             }
             Enqueue(_fileQueue, new QueuedEvent(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec), ProcessIdentity.Peek(e.Pid)));
         }
 
         // The oplock holds whoever opened the file until this returns: wait until that open was handled
-        // (and the reader frozen), or until the hold time runs out.
+        // (and the reader frozen), or until the hold time runs out. An open FABX received well before the
+        // break was someone else's and does not end the hold (HoldSignals).
         private Task OnHeldFileBreak(string path, CancellationToken cancel)
         {
-            var signal = _holdSignals.GetOrAdd(path, _ => new DecoySignal());
-            var breakAt = DateTime.UtcNow.Ticks;
-            var wait = Math.Max(100, _config.HoldTimeoutMs - 100);
-            var deadline = Environment.TickCount + wait;
-            lock (signal)
-            {
-                while (signal.LastHandledTicks < breakAt && !cancel.IsCancellationRequested)
-                {
-                    var remaining = deadline - Environment.TickCount;
-                    if (remaining <= 0) break;
-                    Monitor.Wait(signal, Math.Min(remaining, 50));
-                }
-            }
+            _holdSignals.WaitForOpener(path, DateTime.UtcNow, Math.Max(100, _config.HoldTimeoutMs - 100), cancel);
             return Task.CompletedTask;
-        }
-
-        private void Signal(string path)
-        {
-            if (!_holdSignals.TryGetValue(path, out var signal)) return;
-            lock (signal)
-            {
-                signal.LastHandledTicks = DateTime.UtcNow.Ticks;
-                Monitor.PulseAll(signal);
-            }
         }
 
         private void Enqueue(BlockingCollection<QueuedEvent> queue, QueuedEvent item)
@@ -2173,9 +2152,5 @@ namespace Fabx.Core.Engine
         /// <param name="RealAppPrefixes">Folders (markers and root) a program of the real application runs from.</param>
         private sealed record PlantedDecoy(string Path, DecoySpec Spec, string? Root, IReadOnlyList<string> RealAppPrefixes);
 
-        private sealed class DecoySignal
-        {
-            public long LastHandledTicks;
-        }
     }
 }

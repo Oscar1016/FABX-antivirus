@@ -485,6 +485,8 @@ namespace Fabx.Installer.Tests
         private sealed class StateSnapshot
         {
             public List<string> InventoryPaths = new();
+            /// <summary>The decoy files of the inventory (FABX's folders have no hash).</summary>
+            public List<string> DecoyFiles = new();
             public string InventoryJson = "";
             public string ApprovalsJson = "";
             public int ApprovalCount;
@@ -500,6 +502,7 @@ namespace Fabx.Installer.Tests
             return new StateSnapshot
             {
                 InventoryPaths = inventory.Select(d => (string)d["path"]).ToList(),
+                DecoyFiles = inventory.Where(d => d.TryGetValue("sha256", out var h) && h is string hash && hash.Length > 0).Select(d => (string)d["path"]).ToList(),
                 InventoryJson = Json.Serialize(inventory.Select(d => new[] { d["path"], d["sha256"] })),
                 ApprovalsJson = Json.Serialize(approvals),
                 ApprovalCount = approvals.Count,
@@ -533,7 +536,9 @@ namespace Fabx.Installer.Tests
         private Process StartFrozenHelper(StateSnapshot decoys)
         {
             var helper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FABX.TestHelper.exe");
-            var decoy = decoys.InventoryPaths.First(File.Exists);
+            // A decoy file from the inventory (files have a hash, folders none), never checked with File.Exists: looking at a decoy
+            // is a decoy opening, and that earlier open once let the helper's own open go before FABX froze it.
+            var decoy = decoys.DecoyFiles.First();
             var result = Path.Combine(Path.GetTempPath(), "fabx-helper-" + Guid.NewGuid().ToString("N") + ".txt");
             return Track(Process.Start(new ProcessStartInfo(helper, $"open \"{decoy}\" \"{result}\"") { UseShellExecute = false, CreateNoWindow = true })!);
         }

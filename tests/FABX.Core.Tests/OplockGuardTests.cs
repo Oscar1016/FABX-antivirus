@@ -40,7 +40,7 @@ namespace Fabx.Core.Tests
             using var g = new OplockGuard(f, TimeSpan.FromMilliseconds(300), (_, _) => throw new InvalidOperationException());
             g.Arm();
             using var p = TestHelper.Start("open", f, TempFiles.NewPath());
-            Assert.True(p.WaitForExit(1500));
+            Assert.True(p.WaitForExit(5000));   // the hold is 300 ms; the rest is the helper starting on a slow machine
             Assert.Equal(0, p.ExitCode);
         }
 
@@ -51,7 +51,7 @@ namespace Fabx.Core.Tests
             using var g = new OplockGuard(f, TimeSpan.FromMilliseconds(300), (_, _) => new TaskCompletionSource<bool>().Task);
             g.Arm();
             using var p = TestHelper.Start("open", f, TempFiles.NewPath());
-            Assert.True(p.WaitForExit(1500));
+            Assert.True(p.WaitForExit(5000));   // the hold is 300 ms; the rest is the helper starting on a slow machine
         }
 
         [Fact]
@@ -75,7 +75,7 @@ namespace Fabx.Core.Tests
             });
             g.Arm();
             using var p = TestHelper.Start("open", f, TempFiles.NewPath());
-            Assert.True(p.WaitForExit(1500), "reader held past the timeout");
+            Assert.True(p.WaitForExit(2500), "reader held past the timeout");   // under the 3 s the cancellation blocks: the hold (300 ms) must not wait for it
         }
 
         [Fact] // review: a reader that denied sharing must not leave the guard disarmed for good

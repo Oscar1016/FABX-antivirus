@@ -1,4 +1,6 @@
+using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Fabx.Core.State;
 
@@ -70,6 +72,43 @@ namespace Fabx.Ui
         {
             _details.Visible = !_details.Visible;
             _toggle.Text = _details.Visible ? T.HideDetails : T.ViewDetails;
+        }
+
+        /// <summary>
+        /// An alert must be seen even when another window (an installer's) is in front: it comes to the front and, if Windows does not
+        /// let it take the focus, its taskbar button flashes until the user looks at it.
+        /// </summary>
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (!ActivateOnShow) return;   // tests and quiet windows
+            try
+            {
+                Activate();
+                FlashTaskbarButton(Handle);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { /* the window is going away */ }
+        }
+
+        private const uint FlashAll = 3;          // FLASHW_ALL: caption and taskbar button
+        private const uint FlashTimerNoForeground = 12;   // FLASHW_TIMERNOFG: until the window is in the foreground
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FlashInfo
+        {
+            public uint Size;
+            public IntPtr Window;
+            public uint Flags;
+            public uint Count;
+            public uint Timeout;
+        }
+
+        [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FlashInfo info);
+
+        internal static void FlashTaskbarButton(IntPtr window)
+        {
+            var info = new FlashInfo { Size = (uint)Marshal.SizeOf(typeof(FlashInfo)), Window = window, Flags = FlashAll | FlashTimerNoForeground, Count = uint.MaxValue, Timeout = 0 };
+            FlashWindowEx(ref info);
         }
 
         /// <summary>Esc closes the window without deciding: the program stays frozen and pending.</summary>

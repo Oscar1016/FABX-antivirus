@@ -81,6 +81,21 @@ namespace Fabx.Ui.Tests
         private static NetworkNoticeView Notice(bool enforced = true, string id = "n") => new() { Id = id, ImagePath = @"C:\Users\Test\x.exe", Enforced = enforced, ProgramApprovable = true, FolderApprovable = true };
 
         [Theory, MemberData(nameof(Cultures))]
+        public void AlertWindow_is_always_on_top_in_the_taskbar_and_can_flash_its_button(string culture) => Sta(culture, t =>
+        {
+            var form = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t);
+            Assert.True(form.TopMost);
+            Assert.True(form.ShowInTaskbar);
+            ShowOffScreen(form);
+            AlertWindow.FlashTaskbarButton(form.Handle);   // FLASHW_ALL | FLASHW_TIMERNOFG: it must not throw, whatever Windows decides
+            form.Close(); form.Dispose();
+            // A decision toast is on top as well (it does not take the focus, so a keystroke meant for another window never lands on it).
+            var toast = new NetworkToast(NoticeView.From(Notice(), t), t);
+            Assert.True(toast.TopMost);
+            toast.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
         public void AlertWindow_opens_and_closes_for_every_kind(string culture) => Sta(culture, t =>
         {
             foreach (FreezeKind kind in Enum.GetValues(typeof(FreezeKind)))
@@ -244,7 +259,7 @@ namespace Fabx.Ui.Tests
             Assert.True(form.IsDisposed);
             Assert.Empty(chosen);
 
-            foreach (var other in new ToastForm[] { new InfoToast("a", "b", t), new LearningPrompt(t) })
+            foreach (var other in new ToastForm[] { new InfoToast("a", "b", t) })
             {
                 Assert.Contains(other.Descendants<Label>(), l => l.Text == "FABX");
                 Assert.Contains(other.Descendants<Label>(), l => l.Text == "\u00D7");
@@ -281,7 +296,6 @@ namespace Fabx.Ui.Tests
                 new NetworkToast(NoticeView.From(Notice(enforced: false), t), t),
                 new InfoToast(t.AlertTitle, "texto", t),
                 new InfoToast(t.AlertTitle, "texto", t, "Abrir", "open"),
-                new LearningPrompt(t),
             };
             foreach (var toast in toasts)
             {
@@ -360,18 +374,6 @@ namespace Fabx.Ui.Tests
             foreach (var l in form.Descendants<LinkLabel>().ToList()) ClickLink(l);
             form.Dispose();
             Assert.Equal(new[] { Actions.AllowInternet, Actions.KeepBlocked, Actions.Close, Actions.AllowFolder }, chosen);
-        });
-
-        [Theory, MemberData(nameof(Cultures))]
-        public void LearningPrompt_offers_enable_and_later(string culture) => Sta(culture, t =>
-        {
-            var form = new LearningPrompt(t);
-            var chosen = new List<string>();
-            form.Chosen += chosen.Add;
-            _ = form.Handle;
-            foreach (var b in form.Descendants<Button>().ToList()) Click(b);
-            form.Dispose();
-            Assert.Equal(new[] { Actions.Enable, Actions.Later }, chosen);
         });
 
         private static HistoryWindow SampleHistory(Texts t)
@@ -607,7 +609,6 @@ namespace Fabx.Ui.Tests
                 ("alert", () => new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t)),
                 ("network toast", () => new NetworkToast(NoticeView.From(Notice(), t), t)),
                 ("info toast", () => new InfoToast("a", "b", t, "c")),
-                ("learning", () => new LearningPrompt(t)),
                 ("history", () => SampleHistory(t)),
                 ("confirm", () => new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t)),
                 ("message", () => new MessageWindow(t.ApproveNotPending, t)),

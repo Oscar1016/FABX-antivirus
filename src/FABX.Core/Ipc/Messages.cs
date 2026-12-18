@@ -44,7 +44,6 @@ namespace Fabx.Core.Ipc
         public const string CloseGroup = "close-group";
         public const string KeepBlocked = "keep-blocked";
         public const string CloseProgram = "close-program";
-        public const string EnableFreezing = "enable-freezing";
         public const string RemoveApproval = "remove-approval";
         public const string ReleaseGroup = "release-group";
         public const string AllowNetwork = "allow-network";
@@ -68,7 +67,6 @@ namespace Fabx.Core.Ipc
                 case CloseGroup:
                 case KeepBlocked:
                 case CloseProgram:
-                case EnableFreezing:
                 case RemoveApproval:
                     return PeerLevel.Tray;
                 case ReleaseGroup:

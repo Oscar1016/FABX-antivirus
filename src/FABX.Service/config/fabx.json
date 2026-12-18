@@ -1,5 +1,4 @@
 {
-  "learningDays": 3,
   "holdTimeoutMs": 1500,
   "selfCheckMinutes": 5,
   "holdRealFiles": true,
@@ -165,7 +164,9 @@
 
   "scriptHosts": [
     "powershell.exe", "pwsh.exe", "cmd.exe", "curl.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
-    "regsvr32.exe", "RegAsm.exe", "MSBuild.exe", "InstallUtil.exe", "AppLaunch.exe", "certutil.exe", "bitsadmin.exe"
+    "regsvr32.exe", "RegAsm.exe", "MSBuild.exe", "InstallUtil.exe", "AppLaunch.exe", "certutil.exe", "bitsadmin.exe",
+    "python.exe", "pythonw.exe", "py.exe", "node.exe", "esentutl.exe", "xcopy.exe", "robocopy.exe", "tar.exe",
+    "AutoIt3.exe", "AutoIt3_x64.exe", "wmic.exe"
   ],
 
   "browsers": [ "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe" ],

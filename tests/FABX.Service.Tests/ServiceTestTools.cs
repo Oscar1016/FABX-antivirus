@@ -145,14 +145,14 @@ namespace Fabx.Service.Tests
             }
         }
 
-        /// <summary>A configuration with one decoy at an absolute path (no tokens: no profile needed), learning over.</summary>
+        /// <summary>A configuration with one decoy at an absolute path (no tokens: no profile needed).</summary>
         public static string WriteConfig(string decoy) =>
             WriteConfig(new DecoySpec { Path = decoy, Label = "cartera de prueba" });
 
-        /// <summary>A configuration with these decoys and no learning period.</summary>
+        /// <summary>A configuration with these decoys.</summary>
         public static string WriteConfig(params DecoySpec[] decoys)
         {
-            var config = new FabxConfig { LearningDays = 0 };
+            var config = new FabxConfig();
             config.Decoys.AddRange(decoys);
             var path = TempFiles.NewPath("fabx.json");
             using (var stream = File.Create(path))
@@ -160,23 +160,29 @@ namespace Fabx.Service.Tests
             return path;
         }
 
-        /// <summary>
-        /// The tests run as administrator, so the unsigned helpers start elevated: <paramref name="adminRunFor"/>
-        /// may run elevated (or they are frozen at start), and <paramref name="internetFor"/> keeps its internet
-        /// (or it is frozen a moment and quarantined at start). Freezing is on, as the user turns it on after learning.
-        /// </summary>
-        public static void Seed(string stateDir, string[] adminRunFor, string[] internetFor, params string[] decoysCreated)
+        /// <summary>The saved state of a test's FABX: these decoys are in its inventory (FABX created them).</summary>
+        public static void Seed(string stateDir, params string[] decoysCreated)
         {
             var store = new StateStore(stateDir);
             var s = store.Load();
             foreach (var decoy in decoysCreated)
                 s.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
-            foreach (var exe in adminRunFor)
-                s.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = ProcessIdentity.Sha256Of(exe), CreatedUtc = DateTime.UtcNow });
-            foreach (var exe in internetFor)
-                s.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Sha256 = ProcessIdentity.Sha256Of(exe), CreatedUtc = DateTime.UtcNow });
-            s.FreezingEnabled = true;
             store.Save(s);
+        }
+
+        /// <summary>
+        /// What a FABX 0.2.0 left behind: this program without internet (its notice, its remembered hash), and the firewall rule of the
+        /// given group. The next start lifts both.
+        /// </summary>
+        public static void SeedOldNotice(string stateDir, string exe, string firewallGroup)
+        {
+            var sha = ProcessIdentity.Sha256Of(exe);
+            var store = new StateStore(stateDir);
+            var s = store.Load();
+            s.NetworkNotices.Add(new NetworkNotice { Id = sha, ImagePath = exe, Paths = { exe }, Sha256 = sha, SignatureState = "Unsigned", Enforced = true, Reason = "programa nuevo sin firma: sin internet hasta que lo apruebes", TimeUtc = DateTime.UtcNow });
+            s.QuarantinedNetwork.Add(sha);
+            store.Save(s);
+            if (!new Fabx.Core.Network.WindowsFirewallQuarantine(firewallGroup).Block(exe, sha)) throw new InvalidOperationException("the old rule could not be made");
         }
 
         /// <summary>Copies these output files to a new folder of their own (user-writable, like a download).</summary>

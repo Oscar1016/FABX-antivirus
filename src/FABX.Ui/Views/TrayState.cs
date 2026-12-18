@@ -15,10 +15,6 @@ namespace Fabx.Ui
         public IReadOnlyList<FrozenGroupView> NewGroups { get; init; } = Array.Empty<FrozenGroupView>();
         public IReadOnlyList<NetworkNoticeView> NewNotices { get; init; } = Array.Empty<NetworkNoticeView>();
         public IReadOnlyList<EngineAlert> NewAlerts { get; init; } = Array.Empty<EngineAlert>();
-        /// <summary>The learning period just ended and freezing is not on: ask the user once.</summary>
-        public bool ProposeFreezing { get; init; }
-        /// <summary>The proposal is pending and not snoozed (a level, not an edge): the tray asks again when a snooze runs out.</summary>
-        public bool ProposalActive { get; init; }
     }
 
     /// <summary>The tray's decisions without windows, so they can be tested.</summary>
@@ -30,11 +26,10 @@ namespace Fabx.Ui
         /// <see cref="EngineAlert.Seq"/> above the last seen one. On the first status, pending groups and notices count as new
         /// (they wait for a decision) but old alerts do not. A notice that turns dismissed is never new again. With a
         /// <paramref name="sessionId"/>, items of another Windows session are left to that session's tray (items of unknown
-        /// session, -1, are shown everywhere). A new <see cref="EngineStatus.EngineId"/> means the service restarted: its alert
-        /// numbers start again, so every alert it lists is new. While <paramref name="freezingProposalSnoozed"/> ("Más tarde"), the
-        /// proposal to turn freezing on does not by itself turn the icon to attention.
+        /// session, -1, and of session 0, the services' and SYSTEM's, such as an installer's custom action, are shown everywhere). A new <see cref="EngineStatus.EngineId"/> means the service restarted: its alert
+        /// numbers start again, so every alert it lists is new.
         /// </summary>
-        public static TrayUpdate Next(EngineStatus? previous, EngineStatus? current, int sessionId = -1, bool freezingProposalSnoozed = false)
+        public static TrayUpdate Next(EngineStatus? previous, EngineStatus? current, int sessionId = -1)
         {
             if (current == null) return new TrayUpdate { Icon = TrayIconState.Offline };
 
@@ -42,7 +37,7 @@ namespace Fabx.Ui
             var seen = previous != null && previous.EngineId == current.EngineId ? previous : null;
             var knownGroups = new HashSet<string>(seen?.Frozen.Select(g => g.Group) ?? Enumerable.Empty<string>());
             var knownNotices = new HashSet<string>(seen?.WithoutInternet.Select(n => n.Id) ?? Enumerable.Empty<string>());
-            var attention = current.Frozen.Count > 0 || current.WithoutInternet.Any(n => !n.Dismissed) || (current.ProposeFreezing && !freezingProposalSnoozed);
+            var attention = current.Frozen.Count > 0 || current.WithoutInternet.Any(n => !n.Dismissed);
 
             return new TrayUpdate
             {
@@ -50,8 +45,6 @@ namespace Fabx.Ui
                 NewGroups = current.Frozen.Where(g => !knownGroups.Contains(g.Group) && Mine(g.SessionId, sessionId)).ToList(),
                 NewNotices = current.WithoutInternet.Where(n => !n.Dismissed && !knownNotices.Contains(n.Id) && Mine(n.SessionId, sessionId)).ToList(),
                 NewAlerts = NewAlertsOf(previous, current).Where(a => Mine(a.SessionId, sessionId)).ToList(),
-                ProposeFreezing = current.ProposeFreezing && !freezingProposalSnoozed && !(previous?.ProposeFreezing ?? false),
-                ProposalActive = current.ProposeFreezing && !freezingProposalSnoozed,
             };
         }
 
@@ -64,7 +57,8 @@ namespace Fabx.Ui
             return current.RecentAlerts.Where(a => a.Seq > lastSeen);
         }
 
-        private static bool Mine(int itemSession, int mySession) => mySession < 0 || itemSession < 0 || itemSession == mySession;
+        /// <summary>Session 0 (services, SYSTEM) and an unknown session (-1) have no tray of their own: every tray shows them.</summary>
+        private static bool Mine(int itemSession, int mySession) => mySession < 0 || itemSession <= 0 || itemSession == mySession;
     }
 
     /// <summary>One toast for the alerts of a window of time: the first one, plus "y N avisos más".</summary>

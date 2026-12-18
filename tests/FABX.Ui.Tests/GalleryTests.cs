@@ -78,14 +78,13 @@ namespace Fabx.Ui.Tests
             Shoot(new NetworkToast(NoticeView.From(Notice(enforced: true), t), t, theme), folder, $"{prefix}-network-toast-enforced");
             Shoot(new NetworkToast(NoticeView.From(Notice(enforced: false), t), t, theme), folder, $"{prefix}-network-toast-not-enforced");
             Shoot(new InfoToast("FABX", t.NotRunning, t, t.Close, theme: theme), folder, $"{prefix}-info-toast");
-            Shoot(new LearningPrompt(t, theme), folder, $"{prefix}-learning-prompt");
 
             var history = new HistoryWindow(t, theme);
             history.SetData(
                 new[]
                 {
                     new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc), Verdict = "Freeze", Reason = "Abrió el cebo de contraseñas de Chrome.", ImagePath = @"C:\Users\ana\Downloads\Hack Launcher.exe", Resource = @"C:\Users\ana\AppData\Local\Google\Chrome\User Data\Default\Login Data" },
-                    new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 30, 0, DateTimeKind.Utc), Verdict = "QuarantineNetwork", Reason = "Programa nuevo sin firmar: sin internet.", ImagePath = @"C:\Users\ana\Downloads\Tool.exe" },
+                    new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 30, 0, DateTimeKind.Utc), Verdict = "AlertOnly", Reason = "Un programa firmado (Acme Backup) leyó contraseñas de Chrome; no se congela.", ImagePath = @"C:\Program Files\Acme\Backup.exe" },
                 },
                 new[]
                 {

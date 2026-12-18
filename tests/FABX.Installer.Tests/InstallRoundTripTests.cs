@@ -131,17 +131,18 @@ namespace Fabx.Installer.Tests
                 var decoys = WaitForInventory();
                 _output.WriteLine("decoys: " + decoys.InventoryPaths.Count);
 
-                // A program that FABX freezes (unsigned and elevated), approved through the approval-helper copy.
+                // A program that FABX freezes (an unsigned program opening a decoy), approved through the approval-helper copy.
                 int approvalsBefore;
                 using (var clients = new PipeClients())
                 {
                     clients.Install();
                     Assert.True(Until(() => Pipe("FABX.Tray.exe", "status").Ok, 60000), "the tray copy gets no status");
-                    var helper = StartFrozenHelper();
+                    var helper = StartFrozenHelper(decoys);
                     var group = WaitForFrozen(helper);
                     var release = Pipe("FABX.Approve.exe", "release-group", group.Id, expected: group.ImagePath);
                     Assert.True(release.Ok, release.Describe());
-                    Assert.True(Until(() => ReadState().ApprovalCount >= 1, 20000), "state.json has no approval after the release");
+                    // "Es mío" on a decoy group retires that decoy (no approval is stored for a decoy).
+                    Assert.True(Until(() => ReadState().InventoryPaths.Count < decoys.InventoryPaths.Count, 20000), "the decoy was not retired from state.json after the release");
                     approvalsBefore = ReadState().ApprovalCount;
                     try { helper.Kill(); } catch (InvalidOperationException) { }
                 }   // the originals are put back here
@@ -190,7 +191,7 @@ namespace Fabx.Installer.Tests
                 Thread.Sleep(5000);
                 Assert.False(tray.HasExited, "the real tray ended by itself");
 
-                var helper = StartFrozenHelper();
+                var helper = StartFrozenHelper(decoys);
                 var service = Path.Combine(InstallDir, "FABX.Service.exe");
                 Assert.True(Until(() =>
                 {
@@ -525,11 +526,16 @@ namespace Fabx.Installer.Tests
             return reader.ReadToEnd().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
-        /// <summary>The test helper, started from the test's own folder: unsigned and elevated, so FABX freezes it (the AdminRun rule).</summary>
-        private Process StartFrozenHelper()
+        /// <summary>
+        /// The test helper, started from the test's own folder (unsigned, like any download) and told to open a decoy FABX created: FABX freezes
+        /// it there, before it reads anything. (Starting elevated and unsigned is no longer a reason to freeze a program.)
+        /// </summary>
+        private Process StartFrozenHelper(StateSnapshot decoys)
         {
             var helper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FABX.TestHelper.exe");
-            return Track(Process.Start(new ProcessStartInfo(helper, "wait") { UseShellExecute = false, CreateNoWindow = true })!);
+            var decoy = decoys.InventoryPaths.First(File.Exists);
+            var result = Path.Combine(Path.GetTempPath(), "fabx-helper-" + Guid.NewGuid().ToString("N") + ".txt");
+            return Track(Process.Start(new ProcessStartInfo(helper, $"open \"{decoy}\" \"{result}\"") { UseShellExecute = false, CreateNoWindow = true })!);
         }
 
         private static (string Id, string ImagePath) WaitForFrozen(Process helper)
@@ -546,7 +552,7 @@ namespace Fabx.Installer.Tests
                         return true;
                     }
                 return false;
-            }, 60000), "FABX never froze the test helper (an unsigned elevated program)");
+            }, 60000), "FABX never froze the test helper (an unsigned program that opened a decoy)");
             return found!.Value;
         }
 

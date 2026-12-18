@@ -193,10 +193,7 @@ namespace Fabx.Core.State
         private List<PendingUnblock>? _pendingUnblocks;
 
         [DataMember(Name = "installedUtc")] public DateTime InstalledUtc { get; set; }
-        /// <summary>
-        /// Layers 1 and 2 freeze only once the user turns this on: when learning ends FABX proposes it
-        /// (docs/diseno.md §5.5). Off until then, they only alert. Layer 3 does not depend on it.
-        /// </summary>
+        /// <summary>Data only, kept so older state files load: nothing reads it (there is no learning period and freezing is always on).</summary>
         [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }
         [DataMember(Name = "approvals")] public List<Approval> Approvals { get => _approvals ??= new List<Approval>(); set => _approvals = value; }
         [DataMember(Name = "pending")] public List<PendingFreeze> Pending { get => _pending ??= new List<PendingFreeze>(); set => _pending = value; }

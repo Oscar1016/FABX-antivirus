@@ -24,7 +24,7 @@ namespace Fabx.Service.Tests
             var config = WriteConfig(decoy);
             var state = TempFiles.NewDir("state");
             var group = NewFirewallGroup();
-            Seed(state, new[] { Fabx.Core.Tests.TestHelper.Path }, new[] { Fabx.Core.Tests.TestHelper.Path }, decoy);   // FABX created this decoy
+            Seed(state, decoy);   // FABX created this decoy
             using var service = StartServiceExe(ConsoleArgs(config, state, group));
             var lines = ReadLines(service);
             try

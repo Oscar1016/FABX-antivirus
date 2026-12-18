@@ -19,7 +19,7 @@ namespace Fabx.Service.Tests
         public EndToEndTests(Xunit.Abstractions.ITestOutputHelper output) => _output = output;
 
         [Fact, Trait("Category", "RequiresAdmin")]
-        public void Fake_stealer_loses_internet_and_is_frozen_at_the_decoy()
+        public void Fake_stealer_is_frozen_at_the_decoy_and_keeps_its_internet()
         {
             Elevation.RequireAdmin();
             var stealer = CopyToOwnFolder("FABX.FakeStealer.exe", "FABX.Core.dll");   // user-writable folder, unsigned
@@ -28,7 +28,7 @@ namespace Fabx.Service.Tests
             var config = WriteConfig(new DecoySpec { Path = decoy, Root = root, Content = "binary", Label = "cartera de prueba" });
             var state = TempFiles.NewDir("state");
             var group = NewFirewallGroup();
-            Seed(state, adminRunFor: new[] { stealer }, internetFor: Array.Empty<string>());   // it runs elevated: allowed, but no internet
+            Seed(state);
             using var service = StartServiceExe(ConsoleArgs(config, state, group));
             var lines = ReadLines(service);
             Process? p = null;
@@ -41,10 +41,10 @@ namespace Fabx.Service.Tests
                 p = StartWithOutput(stealer, $"--config \"{config}\" --test-file \"{TempFiles.NewPath("vigilado.txt")}\" --wait-ms 2000", out var output);
                 Assert.True(SpinWait.SpinUntil(() => output.Any(l => l.StartsWith("Capa 1: abriendo")), 20000), string.Join(" | ", output));
                 Thread.Sleep(2500);
-                Assert.Contains(output, l => l.Contains("BLOQUEADO"));
                 Assert.DoesNotContain(output, l => l.Contains("he podido abrir el cebo"));
                 Assert.True(IsSuspended(p));
-                Assert.Contains(stealer, new WindowsFirewallQuarantine(group).BlockedPaths()!, StringComparer.OrdinalIgnoreCase);
+                // FABX freezes whoever touches a secret, from the first day; it does not cut a new program's internet by precaution.
+                Assert.DoesNotContain(stealer, new WindowsFirewallQuarantine(group).BlockedPaths()!, StringComparer.OrdinalIgnoreCase);
             }
             finally
             {
@@ -69,7 +69,7 @@ namespace Fabx.Service.Tests
             p.WaitForExit();
             Assert.Equal(0, p.ExitCode);
             Assert.Contains(output, l => l.Contains("inofensivo"));
-            Assert.Contains(output, l => l.StartsWith("Capa 3 (internet):"));
+            Assert.Contains(output, l => l.StartsWith("Internet:"));
             Assert.Contains(output, l => l.Contains("sigo funcionando"));
             Assert.Contains(output, l => l.Contains("no encontré ningún cebo"));
             Assert.True(File.Exists(testFile));

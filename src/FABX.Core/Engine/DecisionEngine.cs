@@ -36,13 +36,15 @@ namespace Fabx.Core.Engine
             catch (Exception) { return false; }   // a failed folder check must never break a decision
         }
 
-        /// <summary>Layers 1 and 2 only alert for the first <see cref="FabxConfig.LearningDays"/> days.</summary>
-        public static bool InLearning(FabxState state, FabxConfig config, DateTime nowUtc) =>
-            nowUtc - state.InstalledUtc < TimeSpan.FromDays(config.LearningDays);
+        /// <summary>
+        /// A program that is not validly signed, or one that runs or copies whatever it is told (an interpreter or a copy
+        /// tool, signed or not): when it touches a secret it is frozen. A validly signed program that is not a script host
+        /// only warns.
+        /// </summary>
+        public bool IsSuspect(ProcessIdentity who) =>
+            who.Signature.State != SignatureState.Valid || ProcessRules.IsScriptHost(_config, who);
 
-        /// <summary>Layers 1 and 2 freeze only after learning and once the user turned freezing on (§5.5).</summary>
-        public static bool FreezingActive(FabxState state, FabxConfig config, DateTime nowUtc) =>
-            state.FreezingEnabled && !InLearning(state, config, nowUtc);
+        private static string SignerOf(ProcessIdentity who) => string.IsNullOrEmpty(who.Signature.Signer) ? ProcessRules.ExeName(who) : who.Signature.Signer!;
 
         public Decision Decide(SecurityEvent e, ProcessIdentity who, FabxState state, DateTime nowUtc, bool parentQuarantined)
         {
@@ -64,33 +66,30 @@ namespace Fabx.Core.Engine
                     ? new Decision(Verdict.Ignore, "programa de confianza")
                     : new Decision(Verdict.LogOnly, $"un programa de confianza abrió: {What(e)}");
 
-            var learning = InLearning(state, _config, nowUtc);
-            var freezing = FreezingActive(state, _config, nowUtc);
-            var onlyAlert = learning ? "periodo de aprendizaje, solo aviso" : "congelado aún no activado, solo aviso";
             switch (e)
             {
                 case DecoyOpened d:
                     if (d.Spec is not null && ProcessRules.IsDecoyOwner(d.Spec, who))
                         return new Decision(Verdict.LogOnly, "la aplicación real usa este cebo: se retira", RetireDecoy: true);
                     if (Approvals.IsApproved(state, ApprovalKind.Resource, who, d.Path)) return new Decision(Verdict.LogOnly, $"abrió un cebo (aprobado): {d.Label}");
-                    if (!freezing) return new Decision(Verdict.AlertOnly, $"abrió un cebo ({onlyAlert}): {d.Label}");
-                    return new Decision(Verdict.Freeze, $"abrió un cebo: {d.Label}");
+                    if (IsSuspect(who)) return new Decision(Verdict.Freeze, $"abrió un cebo: {d.Label}");
+                    return new Decision(Verdict.AlertOnly, $"un programa firmado ({SignerOf(who)}) abrió un cebo: {d.Label}; no se congela", SignedProgram: true);
 
                 case GuardedFileOpened g:
                     if (ProcessRules.IsOwner(g.Spec, who)) return new Decision(Verdict.Ignore, "programa dueño del archivo");
                     if (Approvals.IsApproved(state, ApprovalKind.Resource, who, g.Path)) return new Decision(Verdict.LogOnly, $"leyó un archivo protegido (aprobado): {g.Spec.Label}");
-                    if (!freezing) return new Decision(Verdict.AlertOnly, $"leyó un archivo protegido ({onlyAlert}): {g.Spec.Label}");
-                    return new Decision(Verdict.Freeze, $"leyó un archivo protegido: {g.Spec.Label}");
+                    if (IsSuspect(who)) return new Decision(Verdict.Freeze, $"leyó un archivo protegido: {g.Spec.Label}");
+                    return new Decision(Verdict.AlertOnly, $"un programa firmado ({SignerOf(who)}) leyó {g.Spec.Label}; no se congela", SignedProgram: true);
 
                 case ProcessStarted start:
-                    return DecideStart(start, who, state, nowUtc, parentQuarantined);
+                    return DecideStart(start, who, state, parentQuarantined);
 
                 default:
                     return new Decision(Verdict.Ignore, "evento desconocido");
             }
         }
 
-        private Decision DecideStart(ProcessStarted start, ProcessIdentity who, FabxState state, DateTime nowUtc, bool parentQuarantined)
+        private Decision DecideStart(ProcessStarted start, ProcessIdentity who, FabxState state, bool parentQuarantined)
         {
             // Alive but without a readable path: Windows' minimal processes (Registry, MemCompression...).
             if (string.IsNullOrEmpty(who.ImagePath)) return new Decision(Verdict.LogOnly, "proceso sin ruta legible");
@@ -102,28 +101,19 @@ namespace Fabx.Core.Engine
                 const string reason = "navegador lanzado con depuración remota u oculto (técnica para robar cookies)";
                 if (start.Parent is not null && Approvals.IsApproved(state, ApprovalKind.Resource, start.Parent, BrowserDebuggingResource))
                     return new Decision(Verdict.LogOnly, reason + " (aprobado)");
-                // Launched by a program without internet: layer 3, so even while learning.
-                if (parentQuarantined) return new Decision(Verdict.Freeze, reason, IncludeParent: true);
-                if (!FreezingActive(state, _config, nowUtc))
-                    return new Decision(Verdict.AlertOnly, reason + (InLearning(state, _config, nowUtc) ? " (periodo de aprendizaje, solo aviso)" : " (congelado aún no activado, solo aviso)"));
-                return new Decision(Verdict.Freeze, reason, IncludeParent: true);
+                // Launched by a program without internet, by one that is not validly signed or one that runs scripts, or by nobody we can name.
+                if (parentQuarantined || start.Parent is null || IsSuspect(start.Parent))
+                    return new Decision(Verdict.Freeze, reason, IncludeParent: true);
+                return new Decision(Verdict.AlertOnly, reason + " (lo lanzó un programa firmado: no se congela)", SignedProgram: true);
             }
             if (parentQuarantined && ProcessRules.IsScriptHost(_config, who))
                 return new Decision(Verdict.Freeze, "un programa sin internet lanzó un intérprete de comandos", QuarantinedChild: true);
             if (parentQuarantined && isBrowser)
                 return new Decision(Verdict.Freeze, "un programa sin internet abrió el navegador", QuarantinedChild: true);
             if (who.Signature.State == SignatureState.Valid) return new Decision(Verdict.Ignore, "programa firmado");
-            if (who.IsElevated && !Approvals.IsApproved(state, ApprovalKind.AdminRun, who, null))
-            {
-                // Only administrators write there: a failed signature check (CryptSvc not ready at boot) must
-                // not freeze a Windows service host.
-                if (PathRules.IsProtectedWindowsPath(who.ImagePath))
-                    return new Decision(Verdict.AlertOnly, "no se pudo comprobar la firma de un programa de Windows que se ejecuta como administrador (no se congela)");
-                return new Decision(Verdict.FreezeAndWarnAdmin, "un programa sin firma se ejecutó como administrador");
-            }
-            if (PathRules.IsUserWritable(who.ImagePath) && !Approvals.IsApproved(state, ApprovalKind.Network, who, null))
-                return new Decision(Verdict.QuarantineNetwork, "programa nuevo sin firma: sin internet hasta que lo apruebes");
-            return new Decision(Verdict.Ignore, "programa sin firma en una carpeta protegida o aprobado");
+            if (who.IsElevated)
+                return new Decision(Verdict.LogOnly, "programa sin firma como administrador (lo permitiste en el aviso de Windows)");
+            return new Decision(Verdict.Ignore, "programa sin firma");
         }
 
         // A NeverFreeze name in a folder only administrators can write to, whose signature could not be

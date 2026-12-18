@@ -30,7 +30,7 @@ namespace Fabx.Service.Tests
         public void Tray_sees_a_frozen_decoy_reader_and_closes_it_into_quarantine()
         {
             Elevation.RequireAdmin();
-            using var rig = new Rig(withDecoy: true, stealerKeepsInternet: true);
+            using var rig = new Rig(withDecoy: true);
             rig.StartStealerAtDecoy();
             var group = rig.WaitForFrozenGroup();
             Assert.True(group.QuarantinesFile, "the group should offer to move the file");
@@ -50,7 +50,7 @@ namespace Fabx.Service.Tests
         public void Release_is_refused_to_the_tray_and_done_by_the_elevated_helper()
         {
             Elevation.RequireAdmin();
-            using var rig = new Rig(withDecoy: true, stealerKeepsInternet: true);
+            using var rig = new Rig(withDecoy: true);
             rig.StartStealerAtDecoy();
             var group = rig.WaitForFrozenGroup();
             var shown = group.Culprit.ImagePath;   // what the confirmation would show: the path as the status reports it
@@ -80,7 +80,7 @@ namespace Fabx.Service.Tests
         public void A_refused_or_stale_release_thaws_nothing()
         {
             Elevation.RequireAdmin();
-            using var rig = new Rig(withDecoy: true, stealerKeepsInternet: true);
+            using var rig = new Rig(withDecoy: true);
             rig.StartStealerAtDecoy();
             var group = rig.WaitForFrozenGroup();
 
@@ -97,33 +97,24 @@ namespace Fabx.Service.Tests
         }
 
         [Fact, Trait("Category", "RequiresAdmin")]
-        public void Allow_network_removes_the_rule_of_the_test_group()
+        public void The_notices_and_rules_of_an_older_fabx_are_lifted_when_the_service_starts()
         {
             Elevation.RequireAdmin();
-            using var rig = new Rig(withDecoy: false, stealerKeepsInternet: false);   // it runs elevated (allowed) but has no internet
-            rig.StartStealerWaiting();
+            using var rig = new Rig(withDecoy: false, oldNotice: true);   // as if 0.2.0 had left the stealer without internet
             var firewall = new WindowsFirewallQuarantine(rig.Group);
-            Assert.True(Rig.PollUntil(() => firewall.BlockedPaths()?.Contains(rig.StealerExe, StringComparer.OrdinalIgnoreCase) == true, 20000),
-                "the program was not left without internet");
-            var notice = rig.WaitForNotice();
-            Assert.Equal(rig.StealerSha, notice.Id, ignoreCase: true);
-
-            var answer = rig.Pipe(Rig.Approve, Ops.AllowNetwork, notice.Id, expected: notice.ImagePath);
-            Assert.True(answer.Response?.Ok, answer.Describe());
             Assert.DoesNotContain(rig.StealerExe, firewall.BlockedPaths()!, StringComparer.OrdinalIgnoreCase);
-            Assert.DoesNotContain(rig.Status().WithoutInternet, n => n.Id == notice.Id);
+            Assert.Empty(rig.Status().WithoutInternet);
+            Assert.Empty(new StateStore(rig.State).Load().NetworkNotices);
+            Assert.Contains("vuelve a tener internet", File.ReadAllText(Path.Combine(rig.State, "history.jsonl")));
         }
 
         [Fact, Trait("Category", "RequiresAdmin")]
-        public void Allow_network_is_refused_when_the_helper_has_a_module_from_a_temp_folder()
+        public void Release_is_refused_when_the_helper_has_a_module_from_a_temp_folder()
         {
             Elevation.RequireAdmin();
-            using var rig = new Rig(withDecoy: false, stealerKeepsInternet: false);
-            rig.StartStealerWaiting();
-            var firewall = new WindowsFirewallQuarantine(rig.Group);
-            Assert.True(Rig.PollUntil(() => firewall.BlockedPaths()?.Contains(rig.StealerExe, StringComparer.OrdinalIgnoreCase) == true, 20000),
-                "the program was not left without internet");
-            var notice = rig.WaitForNotice();
+            using var rig = new Rig(withDecoy: true);
+            rig.StartStealerAtDecoy();
+            var group = rig.WaitForFrozenGroup();
 
             var folder = Path.Combine(Path.GetTempPath(), "FABX-Test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
@@ -131,10 +122,11 @@ namespace Fabx.Service.Tests
             {
                 var copy = Path.Combine(folder, "version.dll");
                 File.Copy(Path.Combine(Environment.SystemDirectory, "version.dll"), copy);
-                var answer = rig.Pipe(Rig.Approve, Ops.AllowNetwork, notice.Id, expected: notice.ImagePath, loadDll: copy);
+                var answer = rig.Pipe(Rig.Approve, Ops.ReleaseGroup, group.Group, expected: group.Culprit.ImagePath, loadDll: copy);
                 Assert.False(answer.Response?.Ok ?? true, answer.Describe());
                 Assert.Equal(ModuleCheck.Refusal, answer.Response?.Error);
-                Assert.Contains(rig.StealerExe, firewall.BlockedPaths()!, StringComparer.OrdinalIgnoreCase);   // still without internet
+                Thread.Sleep(500);
+                Assert.True(IsSuspended(rig.StealerProcess!), "a refused release must leave the program frozen");
             }
             finally
             {
@@ -144,21 +136,19 @@ namespace Fabx.Service.Tests
         }
 
         [Fact, Trait("Category", "RequiresAdmin")]
-        public void The_elevated_helper_is_never_frozen_at_start_even_without_approvals()
+        public void The_elevated_helper_is_never_frozen_at_start()
         {
             Elevation.RequireAdmin();
-            // No AdminRun and no Network approval for the clients: as an unsigned program that starts elevated from a user-writable
-            // place it would be frozen. It is FABX's own helper in the trusted folder, so it is not.
-            using var rig = new Rig(withDecoy: false, stealerKeepsInternet: false, seedClients: false);
-            // Approvals match unsigned programs by SHA-256 alone: nothing in the state may carry the helper's hash (the stealer has another one).
+            // The helper is unsigned and starts elevated from a user-writable place (a build folder), with no approval of any kind: it is
+            // FABX's own helper in the trusted folder, so nothing is done about it (and nothing is done about any program starting).
+            using var rig = new Rig(withDecoy: false);
             var helperSha = ProcessIdentity.Sha256Of(Path.Combine(rig.ClientsDir, Rig.Approve));
-            Assert.DoesNotContain(new StateStore(rig.State).Load().Approvals, a => string.Equals(a.Sha256, helperSha, StringComparison.OrdinalIgnoreCase));
+            Assert.Empty(new StateStore(rig.State).Load().Approvals);
             Assert.NotEqual(helperSha, rig.StealerSha);
             var answer = rig.Pipe(Rig.Approve, Ops.Status, null);   // a frozen helper never answers: the call gives up after 40 s
             Assert.True(answer.Response?.Ok == true, answer.Describe());
-            var history = File.Exists(Path.Combine(rig.State, "history.jsonl")) ? File.ReadAllText(Path.Combine(rig.State, "history.jsonl")) : "";
-            Assert.DoesNotContain("sin firma se ejecutó como administrador", history);
-            Assert.DoesNotContain("sin internet hasta que lo apruebes", history);
+            Assert.Empty(rig.Status().Frozen);
+            Assert.Empty(rig.Status().WithoutInternet);
         }
 
         /// <summary>One console FABX with its clients and its stealer; everything it started is undone on dispose.</summary>
@@ -207,7 +197,7 @@ namespace Fabx.Service.Tests
 
             private readonly string _serviceExe = Fabx.Core.Ipc.FolderAccess.LongPath(Path.GetFullPath(ServiceExe));
 
-            public Rig(bool withDecoy, bool stealerKeepsInternet, bool seedClients = true)
+            public Rig(bool withDecoy, bool oldNotice = false)
             {
                 try
                 {
@@ -231,12 +221,10 @@ namespace Fabx.Service.Tests
                     OwnFolderOf(config);
                     State = TempFiles.NewDir("state");
                     OwnFolderOf(State);
-                    // The tray and the helper (same bytes: one hash) and the stealer start elevated, like this test: they may run elevated,
-                    // and the clients keep their internet. The stealer keeps it only when the test says so.
-                    var tray = Path.Combine(ClientsDir, Tray);
-                    // seedClients false: FABX's own programs must not need any approval.
-                    var clients = seedClients ? new[] { tray } : new string[0];
-                    Seed(State, adminRunFor: new[] { StealerExe }.Concat(clients).ToArray(), internetFor: (stealerKeepsInternet ? new[] { StealerExe } : new string[0]).Concat(clients).ToArray());
+                    // Nothing is approved for anybody: FABX judges no program that merely starts (the tray, the helper and the stealer run
+                    // elevated and unsigned, like the user's own installers), and freezes only who touches a secret.
+                    Seed(State);
+                    if (oldNotice) SeedOldNotice(State, StealerExe, Group);
 
                     var args = ConsoleArgs(config, State, Group).Concat(new[] { "--trusted-clients", ClientsDir }).ToArray();
                     _sessionsBefore = ConsoleSessions();
@@ -291,8 +279,6 @@ namespace Fabx.Service.Tests
                 StealerProcess = Track(StartWithOutput(StealerExe, $"open \"{Decoy}\" \"{StealerResult}\"", out _));
             }
 
-            public void StartStealerWaiting() => StealerProcess = Track(StartWithOutput(StealerExe, "wait", out _));
-
             private Process Track(Process p) { _started.Add(p); return p; }
 
             public FrozenGroupView WaitForFrozenGroup()
@@ -304,17 +290,6 @@ namespace Fabx.Service.Tests
                     return found != null;
                 }, 30000), "the status never showed the frozen stealer");
                 Assert.True(Rig.PollUntil(() => IsSuspended(StealerProcess!), 10000), "the stealer is not frozen");
-                return found!;
-            }
-
-            public NetworkNoticeView WaitForNotice()
-            {
-                NetworkNoticeView? found = null;
-                Assert.True(Rig.PollUntil(() =>
-                {
-                    found = Status().WithoutInternet.FirstOrDefault(n => string.Equals(n.Sha256, StealerSha, StringComparison.OrdinalIgnoreCase));
-                    return found != null;
-                }, 30000), "the status never showed the program without internet");
                 return found!;
             }
 

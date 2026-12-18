@@ -71,7 +71,6 @@ namespace Fabx.Service.Tests
             var dir = TempFiles.NewDir("state");
             var store = new StateStore(dir);
             var state = store.Load();
-            state.InstalledUtc = DateTime.UtcNow.AddDays(-30);
             state.Pending.Add(Pending(901, "g-mine", MySession));
             state.Pending.Add(Pending(902, "g-other", OtherSession));
             state.NetworkNotices.Add(Notice("n-mine", MySession));
@@ -81,7 +80,6 @@ namespace Fabx.Service.Tests
             store.Save(state);
             var f = new Fixture { History = new History(dir) };
             var config = FabxConfig.SafeDefault();
-            config.LearningDays = 0;
             f.Engine = new FabxEngine(config, new StateStore(dir), f.Actions,
                 new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"), Array.Empty<UserProfile>()));
             return f;
@@ -208,10 +206,6 @@ namespace Fabx.Service.Tests
             Assert.True(remove.Ok, remove.Error);
             Assert.DoesNotContain(remove.Status!.Approvals, a => a.Id == "ap-1");
 
-            var freezing = Ask(f, Tray, PeerLevel.Tray, Ops.EnableFreezing);
-            Assert.True(freezing.Ok);
-            Assert.True(freezing.Status!.FreezingEnabled);
-
             Assert.False(Ask(f, Tray, PeerLevel.Tray, "nope").Ok);
         }
 
@@ -262,7 +256,7 @@ namespace Fabx.Service.Tests
             var poll = System.Threading.Tasks.Task.Run(() => Ask(f, Tray, PeerLevel.Tray, Ops.Status, after: version));
             await System.Threading.Tasks.Task.Delay(200);
             Assert.False(poll.IsCompleted);
-            f.Engine.EnableFreezing();
+            f.Engine.RemoveApproval("ap-1");   // any change the tray shows
             var done = await System.Threading.Tasks.Task.WhenAny(poll, System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(10)));
             Assert.Same(poll, done);
             Assert.True((await poll).Status!.Version > version);

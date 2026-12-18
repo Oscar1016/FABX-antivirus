@@ -118,7 +118,7 @@ namespace Fabx.Core.Tests
             var c = FabxConfig.SafeDefault();
             foreach (var exe in new[] { "csrss.exe", "lsass.exe", "winlogon.exe", "wininit.exe", "services.exe", "smss.exe", "svchost.exe", "explorer.exe", "dwm.exe", "fontdrvhost.exe" })
                 Assert.Contains(c.NeverFreeze, m => m.ExeName == exe && m.Signer == "Microsoft Windows");
-            Assert.Equal(15, c.ScriptHosts.Count);
+            Assert.Equal(26, c.ScriptHosts.Count);
         }
     }
 }

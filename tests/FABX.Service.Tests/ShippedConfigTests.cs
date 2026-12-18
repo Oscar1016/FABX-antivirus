@@ -49,6 +49,20 @@ namespace Fabx.Service.Tests
             }
         }
 
+        [Fact] // signed or not, these run or copy whatever they are told: when one touches a secret it is frozen
+        public void Shipped_config_lists_the_interpreters_and_copy_tools_as_script_hosts()
+        {
+            var shipped = ConfigLoader.Load(ShippedConfigPath()).Config.ScriptHosts;
+            foreach (var host in new[] { "powershell.exe", "pwsh.exe", "cmd.exe", "curl.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "RegAsm.exe",
+                "MSBuild.exe", "InstallUtil.exe", "AppLaunch.exe", "certutil.exe", "bitsadmin.exe",
+                "python.exe", "pythonw.exe", "py.exe", "node.exe", "esentutl.exe", "xcopy.exe", "robocopy.exe", "tar.exe", "AutoIt3.exe", "AutoIt3_x64.exe", "wmic.exe" })
+                Assert.Contains(host, shipped, StringComparer.OrdinalIgnoreCase);
+            // The file itself lists them (not only the defaults the loader adds).
+            var text = File.ReadAllText(ShippedConfigPath());
+            foreach (var host in new[] { "python.exe", "node.exe", "robocopy.exe", "AutoIt3_x64.exe", "wmic.exe" }) Assert.Contains("\"" + host + "\"", text);
+            Assert.DoesNotContain("learningDays", text);
+        }
+
         [Fact]
         public void Decoys_are_well_formed()
         {

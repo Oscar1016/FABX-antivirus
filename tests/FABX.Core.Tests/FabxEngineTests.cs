@@ -147,22 +147,6 @@ namespace Fabx.Core.Tests
             }
         }
 
-        [Fact] // review #1: a quarantined program reading secrets during learning still raises an alert
-        public void Quarantined_program_still_alerts_during_learning()
-        {
-            var (engine, fake) = NewEngine(learning: true);
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                var who = StandardUser(p.Id)!;
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), who);
-                engine.Handle(new GuardedFileOpened(p.Id, DateTime.UtcNow, ChromeSpec.Path, ChromeSpec), who);
-                Assert.Single(fake.Quarantined);
-                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.AlertOnly && a.Resource == ChromeSpec.Path);
-            }
-            finally { p.Kill(); }
-        }
-
         [Fact] // review #2: a decoy reader is frozen before it is identified, and thawed if it turns out to be allowed
         public void Decoy_reader_is_frozen_first_and_resumed_if_approved()
         {
@@ -197,17 +181,6 @@ namespace Fabx.Core.Tests
                 && string.Equals(a.Who?.ImagePath, TestHelper.Path, StringComparison.OrdinalIgnoreCase));
         }
 
-        [Fact] // review #8: an unsigned program run as administrator also stays without internet (spec 5.4)
-        public void Unsigned_admin_program_is_frozen_and_loses_internet()
-        {
-            var (engine, fake) = NewEngine();
-            var who = new ProcessIdentity(987_654, 1, @"C:\Users\ana\Downloads\x.exe", "AB", SignatureInfo.Unsigned, DateTime.UtcNow, IsElevated: true);
-            engine.Handle(new ProcessStarted(who.Pid, DateTime.UtcNow, 1), who);
-            Assert.Contains(fake.Frozen, pids => pids.Contains(who.Pid));
-            Assert.Single(fake.Quarantined);
-            Assert.Contains("AB", engine.CurrentState.QuarantinedNetwork);
-        }
-
         [Fact] // review #7: leveldb renames its files; a guarded '*' in the file name must match files created later
         public void Guarded_files_created_after_start_are_matched()
         {
@@ -230,8 +203,7 @@ namespace Fabx.Core.Tests
             try
             {
                 var who = StandardUser(parent.Id)!;   // unsigned, in a temp folder → no internet
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
-                Assert.Single(fake.Quarantined);
+                Seed(engine, who);   // an old state: this program was left without internet
                 Assert.Contains(who.Sha256, engine.CurrentState.QuarantinedNetwork);
 
                 var shell = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Windows\System32\cmd.exe", "EE",
@@ -254,7 +226,7 @@ namespace Fabx.Core.Tests
             try
             {
                 var who = StandardUser(parent.Id)!;
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
+                Seed(engine, who);
                 var shell = Shell(parent, 0);
                 engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
 
@@ -283,7 +255,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), StandardUser(parent.Id)!);
+                Seed(engine, StandardUser(parent.Id)!);
                 var first = Shell(parent, 0);
                 var second = Shell(parent, 1);
                 engine.Handle(new ProcessStarted(first.Pid, DateTime.UtcNow, parent.Id), first);
@@ -307,7 +279,7 @@ namespace Fabx.Core.Tests
             try
             {
                 var who = StandardUser(parent.Id)!;
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
+                Seed(engine, who);
                 var first = Shell(parent, 0);
                 var second = Shell(parent, 1);
                 engine.Handle(new ProcessStarted(first.Pid, DateTime.UtcNow, parent.Id), first);
@@ -329,7 +301,7 @@ namespace Fabx.Core.Tests
             using var parent = TestHelper.Start("wait");
             try
             {
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), StandardUser(parent.Id)!);
+                Seed(engine, StandardUser(parent.Id)!);
                 var shell = Shell(parent, 0);
                 engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
                 var member = engine.CurrentState.Pending.Single(p => p.Pid == shell.Pid);
@@ -352,42 +324,6 @@ namespace Fabx.Core.Tests
             File.WriteAllText(Path.Combine(dir, "state.json"), "{\"pending\":[{\"pid\":7,\"imagePath\":\"x\"}]}");
             var loaded = new StateStore(dir).Load().Pending.Single();
             Assert.Equal((0, ""), (loaded.ParentPid, loaded.ParentImagePath));
-        }
-
-        [Fact] // the elevation flag, and only it, decides between the quarantine and the AdminRun rule (why the other tests use StandardUser)
-        public void The_same_unsigned_program_is_quarantined_when_ordinary_and_frozen_when_elevated()
-        {
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                var ordinary = StandardUser(p.Id)! with { Signature = SignatureInfo.Unsigned };
-                var (quarantineEngine, quarantineFake) = NewEngine();
-                quarantineEngine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, ordinary.ParentPid), ordinary);
-                Assert.Single(quarantineFake.Quarantined);
-                Assert.DoesNotContain(quarantineEngine.CurrentState.Pending, x => x.Pid == p.Id);   // ordinary: no internet, but not frozen
-
-                var elevated = ordinary with { IsElevated = true };
-                var (adminEngine, _) = NewEngine();
-                adminEngine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, elevated.ParentPid), elevated);
-                Assert.Equal(FreezeKind.AdminRun, Assert.Single(adminEngine.CurrentState.Pending, x => x.Pid == p.Id).Kind);
-            }
-            finally { p.Kill(); }
-        }
-
-        [Fact]
-        public void An_unsigned_program_run_as_administrator_is_frozen_as_an_admin_run()
-        {
-            var (engine, _) = NewEngine();
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                var who = StandardUser(p.Id)! with { Signature = SignatureInfo.Unsigned, IsElevated = true };
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, who.ParentPid), who);
-                var pending = Assert.Single(engine.CurrentState.Pending, x => x.Pid == p.Id);
-                Assert.Equal(FreezeKind.AdminRun, pending.Kind);
-                Assert.Equal(MemberRole.Culprit, pending.Role);
-            }
-            finally { p.Kill(); }
         }
 
         [Fact] // a real wallet where a decoy would go must never be treated as a decoy (its own app would be frozen)
@@ -447,7 +383,7 @@ namespace Fabx.Core.Tests
             try
             {
                 var who = StandardUser(parent.Id)!;
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
+                Seed(engine, who);
                 engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, who, null));
                 var shell = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Windows\System32\cmd.exe", "EE",
                     new SignatureInfo(SignatureState.Valid, "Microsoft Windows"), DateTime.UtcNow);
@@ -468,92 +404,6 @@ namespace Fabx.Core.Tests
             Assert.Contains("abrió un cebo: cartera Exodus", h.ReadLast(5)[0]);
         }
 
-        [Fact] // Review Focus 4
-        public void Quarantine_freezes_the_program_while_the_rule_is_created()
-        {
-            var (engine, fake) = NewEngine();
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe"));
-                Assert.Equal(new[] { "freeze " + p.Id, "quarantine " + p.Id, "resume " + p.Id }, fake.Calls);
-                Assert.Single(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork);
-            }
-            finally { p.Kill(); }
-        }
-
-        [Theory] // review I2 / Review Focus 3: the history never claims a program lost internet when it did not
-        [InlineData(NetworkQuarantineResult.NotEnforcing, "firewall de Windows está apagado")]
-        [InlineData(NetworkQuarantineResult.Failed, "no se pudo crear la regla")]
-        [InlineData(NetworkQuarantineResult.Unavailable, "cuarentena de red no disponible")]
-        public void A_quarantine_that_did_not_work_says_the_program_keeps_internet(NetworkQuarantineResult outcome, string why)
-        {
-            var (engine, fake) = NewEngine();
-            fake.QuarantineResult = outcome;
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe"));
-                Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork);
-                var alert = Assert.Single(fake.Alerts, a => a.Who?.Pid == p.Id);
-                Assert.Equal(Verdict.AlertOnly, alert.Verdict);
-                Assert.Contains(why, alert.Reason);
-                Assert.Contains("sigue con internet", alert.Reason);
-            }
-            finally { p.Kill(); }
-        }
-
-        [Fact] // review I6: a new program from a user folder is held while it is identified (hashing a padded exe takes seconds)
-        public void A_new_program_from_a_user_folder_is_held_while_it_is_identified()
-        {
-            var (engine, fake) = NewEngine();
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                Thread.Sleep(100);
-                var helper = StandardUser(p.Id)!;
-                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, helper, null));   // it turns out fine
-                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.AdminRun, helper, null));
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, helper.ParentPid), null);
-                Assert.Equal(new[] { "freeze " + p.Id, "resume " + p.Id }, fake.Calls);
-            }
-            finally { p.Kill(); }
-        }
-
-        [Fact] // a program that turned out fine is not held again while it is unchanged
-        public void A_program_known_to_be_fine_is_not_held_again()
-        {
-            var (engine, fake) = NewEngine();
-            using var first = TestHelper.Start("wait");
-            using var second = TestHelper.Start("wait");
-            try
-            {
-                Thread.Sleep(100);
-                var helper = StandardUser(first.Id)!;
-                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, helper, null));
-                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.AdminRun, helper, null));
-                engine.Handle(new ProcessStarted(first.Id, DateTime.UtcNow, helper.ParentPid), null);
-                fake.Calls.Clear();
-                engine.Handle(new ProcessStarted(second.Id, DateTime.UtcNow, helper.ParentPid), null);
-                Assert.Empty(fake.Calls);
-            }
-            finally { first.Kill(); second.Kill(); }
-        }
-
-        [NotElevatedFact] // review I6 / Review Focus 4: held from the moment it is seen until its rule exists, frozen only once
-        public void A_new_unsigned_program_is_held_from_identification_until_its_rule_exists()
-        {
-            var (engine, fake) = NewEngine();
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                Thread.Sleep(100);
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), null);
-                Assert.Equal(new[] { "freeze " + p.Id, "quarantine " + p.Id, "resume " + p.Id }, fake.Calls);
-            }
-            finally { p.Kill(); }
-        }
-
         [Theory] // review I6: a reader held by a real file's oplock is frozen while identified, unless it has the owner's name
         [InlineData("chrome.exe", true)]
         [InlineData("FABX.TestHelper.exe", false)]
@@ -568,19 +418,6 @@ namespace Fabx.Core.Tests
                 engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Resource, StandardUser(p.Id)!, spec.Path));   // it may read it
                 engine.Handle(new GuardedFileOpened(p.Id, DateTime.UtcNow, spec.Path, spec, Held: true), null);
                 Assert.Equal(heldWhileIdentified ? new[] { "freeze " + p.Id, "resume " + p.Id } : Array.Empty<string>(), fake.Calls);
-            }
-            finally { p.Kill(); }
-        }
-
-        [Fact] // an elevated unsigned program is already frozen: the quarantine neither freezes nor thaws it
-        public void Quarantine_of_a_frozen_program_leaves_it_frozen()
-        {
-            var (engine, fake) = NewEngine();
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe") with { IsElevated = true });
-                Assert.Equal(new[] { "freeze " + p.Id, "quarantine " + p.Id }, fake.Calls);
             }
             finally { p.Kill(); }
         }
@@ -922,20 +759,6 @@ namespace Fabx.Core.Tests
             Assert.Equal(1, fake.SelfChecks);
         }
 
-        [Fact] // review I3: the rules of quarantined programs that still run are kept
-        public void Self_check_tells_the_actions_which_quarantined_programs_still_run()
-        {
-            var (engine, fake) = NewEngine();
-            using var p = TestHelper.Start("wait");
-            try
-            {
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe"));
-                engine.SelfCheck();
-                Assert.Equal(new[] { @"C:\Users\ana\Downloads\x.exe" }, fake.LastRunningQuarantined);
-            }
-            finally { p.Kill(); }
-        }
-
         [Fact]
         public void A_frozen_decoy_reader_forms_a_group_with_its_details()
         {
@@ -1170,25 +993,21 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
-        public void Release_of_an_admin_group_approves_AdminRun_and_the_program_stays_without_internet()
+        public void Release_of_an_old_admin_group_approves_AdminRun()
         {
             var (engine, fake) = NewEngine();
             using var p = TestHelper.Start("wait");
             try
             {
                 var who = UnsignedLive(p, @"C:\Users\ana\Downloads\x.exe") with { IsElevated = true };
-                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), who);
-                Assert.Equal(FreezeKind.AdminRun, Assert.Single(engine.CurrentState.Pending).Kind);
-                var group = engine.CurrentState.Pending[0].GroupKey;
-                Assert.Equal(GroupOutcome.Done, engine.Release(group));
+                // A group an older FABX froze (nothing freezes an elevated unsigned program any more) that the migration could not resume.
+                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = p.Id, StartTimeUtc = who.StartTimeUtc, ImagePath = who.ImagePath, Group = "old-admin", Kind = FreezeKind.AdminRun, Role = MemberRole.Culprit, Sha256 = who.Sha256, SignatureState = "Unsigned" });
+                Assert.Equal(GroupOutcome.Done, engine.Release("old-admin"));
                 var approval = Assert.Single(engine.CurrentState.Approvals);
                 Assert.Equal(ApprovalKind.AdminRun, approval.Kind);
                 Assert.Equal(who.Sha256, approval.Sha256);
                 Assert.DoesNotContain(engine.CurrentState.Approvals, a => a.Kind == ApprovalKind.Network);
-                Assert.Single(fake.Calls, c => c == "quarantine " + p.Id);   // the network quarantine from the freeze was not undone
                 Assert.Contains($"resumefully {p.Id}", fake.Calls);
-                engine.SelfCheck();
-                Assert.Contains(who.ImagePath, fake.LastRunningQuarantined);   // still in quarantine: its rule stays
             }
             finally { p.Kill(); }
         }
@@ -1450,11 +1269,45 @@ namespace Fabx.Core.Tests
         private const string ShaA = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         private const string ShaB = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FabxEngine, FakeActions> Fakes = new();
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FabxEngine, List<(int Pid, DateTime Start, string Path)>> Simulated = new();
+
+        /// <summary>A program an older FABX left without internet: its notice, its rule and its remembered hash (nothing creates them any more).</summary>
         private static ProcessIdentity Started(FabxEngine engine, int pid, string path, string sha, DateTime? start = null)
         {
             var who = new ProcessIdentity(pid, 1, path, sha, SignatureInfo.Unsigned, start ?? DateTime.UtcNow.AddMinutes(-1), false);
-            engine.Handle(new ProcessStarted(pid, DateTime.UtcNow, 1), who);
+            Seed(engine, who);
             return who;
+        }
+
+        /// <summary>
+        /// What the removed "new unsigned program: no internet" rule left behind, written the way it did: the notice (one per program,
+        /// with every path), the hash remembered as quarantined and the firewall rule of the fake actions. The notice says whether its rule applies
+        /// from <see cref="FakeActions.QuarantineResult"/>; "unavailable" means there is no firewall, so nothing at all.
+        /// </summary>
+        private static void Seed(FabxEngine engine, ProcessIdentity who)
+        {
+            var fake = Fakes.TryGetValue(engine, out var f) ? f : null;
+            var result = fake?.QuarantineResult ?? NetworkQuarantineResult.Blocked;
+            if (result == NetworkQuarantineResult.Unavailable) return;
+            var state = engine.CurrentState;
+            var id = who.Sha256.Length > 0 ? who.Sha256 : who.ImagePath.ToUpperInvariant();
+            var notice = state.NetworkNotices.FirstOrDefault(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (notice is null) state.NetworkNotices.Add(notice = new NetworkNotice { Id = id });
+            var paths = notice.Paths.Concat(new[] { notice.ImagePath }).Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!paths.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) paths.Add(who.ImagePath);
+            notice.Paths = paths;
+            notice.ImagePath = who.ImagePath;
+            notice.Sha256 = who.Sha256;
+            notice.Signer = who.Signature.Signer;
+            notice.SignatureState = who.Signature.State.ToString();
+            notice.Enforced = result == NetworkQuarantineResult.Blocked;
+            notice.Reason = "programa nuevo sin firma: sin internet hasta que lo apruebes";
+            notice.TimeUtc = DateTime.UtcNow;
+            notice.SessionId = Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)who.Pid, out var session) ? (int)session : -1;
+            if (who.Sha256.Length > 0 && !state.QuarantinedNetwork.Contains(who.Sha256)) state.QuarantinedNetwork.Add(who.Sha256);
+            Simulated.GetOrCreateValue(engine).Add((who.Pid, who.StartTimeUtc, who.ImagePath));
+            if (fake is not null && result != NetworkQuarantineResult.Failed && !fake.Blocked.Contains(who.ImagePath)) fake.Blocked.Add(who.ImagePath);
         }
 
         [Fact]
@@ -1639,7 +1492,7 @@ namespace Fabx.Core.Tests
             var (engine, fake) = NewEngine();
             var p = TestHelper.Start("wait");
             var who = StandardUser(p.Id)!;
-            engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), who);   // quarantined: remembered by pid and start
+            Seed(engine, who);   // an old notice
             p.Kill(); p.WaitForExit(); p.Dispose();
 
             Assert.True(engine.CloseProgram(who.Sha256, Process.GetCurrentProcess().SessionId));
@@ -1704,7 +1557,7 @@ namespace Fabx.Core.Tests
             try
             {
                 var who = StandardUser(parent.Id)!;
-                engine.Handle(new ProcessStarted(parent.Id, DateTime.UtcNow, 1), who);
+                Seed(engine, who);
                 var key = FabxEngine.QuarantinedGroupKey(who);
                 engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_540, StartTimeUtc = DateTime.UtcNow, ImagePath = @"C:\Windows\System32\cmd.exe", Group = key, Kind = FreezeKind.QuarantinedChild, Role = MemberRole.Child });
                 var shell = Shell(parent, 5);
@@ -2043,19 +1896,6 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
-        public void The_notice_cap_drops_the_oldest_never_the_new_one()
-        {
-            var (engine, _) = NewEngine();
-            for (var i = 0; i < 500; i++)
-                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "old" + i, ImagePath = @"C:\x\old" + i + ".exe", TimeUtc = DateTime.UtcNow.AddHours(-1).AddSeconds(i) });
-            Started(engine, 987_730, @"C:\Users\ana\Downloads\new.exe", ShaA);
-            Assert.Equal(500, engine.CurrentState.NetworkNotices.Count);
-            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == ShaA);
-            Assert.DoesNotContain(engine.CurrentState.NetworkNotices, n => n.Id == "old0");
-            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == "old1");
-        }
-
-        [Fact]
         public void CloseProgram_does_not_follow_a_tree_node_of_another_process_with_the_same_pid()
         {
             var (engine, fake) = NewEngine();
@@ -2179,51 +2019,6 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
-        public void A_rule_made_after_AllowNetwork_removed_the_notice_is_taken_off_again()
-        {
-            var (engine, fake) = NewEngine();
-            const string path = @"C:\Users\ana\Downloads\x.exe";
-            Started(engine, 987_820, path, ShaA);
-            Assert.Single(engine.CurrentState.NetworkNotices);
-            // A second start was already decided when the user allows; its rule is created just after.
-            fake.OnQuarantine = _ => { fake.OnQuarantine = null; Assert.True(engine.AllowNetwork(ShaA, false)); };
-            Started(engine, 987_821, path, ShaA);
-            Assert.Empty(fake.Blocked);
-            Assert.Empty(engine.CurrentState.NetworkNotices);
-            Assert.DoesNotContain(ShaA, engine.CurrentState.QuarantinedNetwork);
-            Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork && a.Who?.Pid == 987_821);
-            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("aprobado"));
-        }
-
-        [Fact]
-        public void A_rule_for_a_new_path_made_after_AllowNetwork_copied_its_paths_is_taken_off_too()
-        {
-            var (engine, fake) = NewEngine();
-            const string one = @"C:\Users\ana\Downloads\x.exe";
-            const string two = @"C:\Users\ana\Desktop\x.exe";
-            Started(engine, 987_850, one, ShaA);
-            // The second copy was decided before the approval: AllowNetwork knows only the first path.
-            fake.OnQuarantine = _ => { fake.OnQuarantine = null; Assert.True(engine.AllowNetwork(ShaA, false)); };
-            Started(engine, 987_851, two, ShaA);
-            Assert.Empty(fake.Blocked);
-            Assert.Contains(two, fake.Unblocked);
-            Assert.Empty(engine.CurrentState.NetworkNotices);
-            Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.QuarantineNetwork && a.Who?.Pid == 987_851);
-        }
-
-        [Fact]
-        public void The_firewall_is_asked_at_the_path_cap_only_when_a_path_would_be_added()
-        {
-            var (engine, fake) = NewEngine();
-            var paths = Enumerable.Range(0, 32).Select(i => @"C:\Users\ana\Downloads\copy" + i + @"\x.exe").ToList();
-            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = paths[31], Sha256 = ShaA, Paths = paths.ToList() });
-            Started(engine, 987_860, paths[5], ShaA);   // a path the notice already has
-            Assert.Equal(0, fake.BlockedPathsCalls);
-            Started(engine, 987_861, @"C:\Users\ana\Downloads\copy99\x.exe", ShaA);
-            Assert.True(fake.BlockedPathsCalls > 0);
-        }
-
-        [Fact]
         public void CloseProgram_leaves_the_frozen_bookkeeping_of_the_members_it_drops()
         {
             var (engine, fake) = NewEngine();
@@ -2244,33 +2039,6 @@ namespace Fabx.Core.Tests
                 Assert.Single(fake.Frozen);
             }
             finally { try { copied?.Kill(); } catch (InvalidOperationException) { } copied?.Dispose(); }
-        }
-
-        [Fact]
-        public void The_notice_cap_evicts_dismissed_notices_before_undecided_ones()
-        {
-            var (engine, _) = NewEngine();
-            for (var i = 0; i < 500; i++)
-                engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = "n" + i, ImagePath = @"C:\x\n" + i + ".exe", TimeUtc = DateTime.UtcNow.AddHours(-2).AddSeconds(i), Dismissed = i == 300 });
-            Started(engine, 987_830, @"C:\Users\ana\Downloads\new.exe", ShaA);
-            Assert.Equal(500, engine.CurrentState.NetworkNotices.Count);
-            Assert.DoesNotContain(engine.CurrentState.NetworkNotices, n => n.Id == "n300");   // the dismissed one goes, though it is not the oldest
-            Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == "n0");
-        }
-
-        [Fact]
-        public void A_notice_past_its_path_cap_keeps_the_paths_that_still_have_a_rule()
-        {
-            var (engine, fake) = NewEngine();
-            var paths = Enumerable.Range(0, 32).Select(i => @"C:\Users\ana\Downloads\copy" + i + @"\x.exe").ToList();
-            engine.CurrentState.NetworkNotices.Add(new NetworkNotice { Id = ShaA, ImagePath = paths[31], Sha256 = ShaA, Paths = paths.ToList() });
-            fake.Blocked.Add(paths[0]);   // the oldest still has its rule: it must stay unblockable
-            Started(engine, 987_840, @"C:\Users\ana\Downloads\copy32\x.exe", ShaA);
-            var notice = Assert.Single(engine.CurrentState.NetworkNotices);
-            Assert.Equal(32, notice.Paths.Count);
-            Assert.Contains(paths[0], notice.Paths);
-            Assert.DoesNotContain(paths[1], notice.Paths);
-            Assert.Contains(@"C:\Users\ana\Downloads\copy32\x.exe", notice.Paths);
         }
 
         [Fact]
@@ -2349,9 +2117,8 @@ namespace Fabx.Core.Tests
             waiter.Start();
             Thread.Sleep(200);
             Assert.Null(woke);
-            engine.EnableFreezing();   // freezing is already on in this engine: no change
-            engine.CurrentState.FreezingEnabled = false;
-            engine.EnableFreezing();
+            engine.CurrentState.Approvals.Add(new Approval { Id = "x", Kind = ApprovalKind.Resource, Resource = @"C:\cebo", Sha256 = "AA" });
+            Assert.True(engine.RemoveApproval("x"));   // a change the tray shows
             Assert.True(waiter.Join(TimeSpan.FromSeconds(10)));
             Assert.True(woke);
         }
@@ -2373,12 +2140,12 @@ namespace Fabx.Core.Tests
         [Fact]
         public void Recent_alerts_belong_to_a_session_like_the_groups()
         {
-            var (engine, _) = NewEngine(learning: true, configError: "roto");
+            var (engine, _) = NewEngine(configError: "roto");
             engine.ReportStartupProblems();   // a machine alert: no process
             using var p = TestHelper.Start("wait");
             try
             {
-                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(p.Id));
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), SignedLive(p, @"C:\Program Files\Acme\x.exe", "Acme Corp"));   // signed: it only warns
                 var own = engine.Status(null).RecentAlerts.Single(a => a.ImagePath is not null);
                 Assert.True(own.SessionId >= 0);
                 var machine = engine.Status(null).RecentAlerts.Single(a => a.ImagePath is null);
@@ -2487,31 +2254,6 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
-        public void ProposeFreezing_after_learning_until_EnableFreezing()
-        {
-            var (learning, _) = NewEngine(learning: true);
-            var during = learning.Status(null);
-            Assert.True(during.Learning);
-            Assert.False(during.ProposeFreezing);
-            Assert.False(during.FreezingEnabled);
-            Assert.Equal(learning.CurrentState.InstalledUtc.AddDays(3), during.LearningEndsUtc);
-
-            var (engine, fake) = NewEngine();
-            engine.CurrentState.FreezingEnabled = false;
-            var before = engine.Status(null);
-            Assert.False(before.Learning);
-            Assert.True(before.ProposeFreezing);
-
-            engine.EnableFreezing();
-            var after = engine.Status(null);
-            Assert.True(after.FreezingEnabled);
-            Assert.False(after.ProposeFreezing);
-            Assert.True(after.Version > before.Version);
-            Assert.True(engine.CurrentState.FreezingEnabled);
-            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("congelado"));
-        }
-
-        [Fact]
         public void Approvals_get_an_id_and_RemoveApproval_removes_it()
         {
             var dir = TempFiles.NewDir("state");
@@ -2546,10 +2288,10 @@ namespace Fabx.Core.Tests
         [Fact]
         public void RecentAlerts_keep_the_last_50_AlertOnly_with_increasing_Seq()
         {
-            var (engine, fake) = NewEngine(learning: true);   // while learning a decoy open is an alert only
+            var (engine, fake) = NewEngine();   // a validly signed program opening a decoy is an alert only
             for (var i = 0; i < 60; i++)
             {
-                var who = new ProcessIdentity(988_000 + i, 1, $@"C:\Users\ana\Downloads\x{i}.exe", ShaA, SignatureInfo.Unsigned, DateTime.UtcNow.AddMinutes(-1), false);
+                var who = new ProcessIdentity(988_000 + i, 1, $@"C:\Users\ana\Downloads\x{i}.exe", "AB" + i, new SignatureInfo(SignatureState.Valid, "Acme Corp"), DateTime.UtcNow.AddMinutes(-1), false);
                 engine.Handle(new DecoyOpened(who.Pid, DateTime.UtcNow, @"C:\cebo", "cebo"), who);
             }
             var alerts = engine.Status(null).RecentAlerts;
@@ -2559,8 +2301,274 @@ namespace Fabx.Core.Tests
             Assert.EndsWith("x59.exe", alerts.Last().ImagePath);
             Assert.EndsWith("x10.exe", alerts.First().ImagePath);
             Assert.Equal(@"C:\cebo", alerts.Last().Resource);
-            Assert.Contains("aviso", alerts.Last().Reason);
+            Assert.Contains("un programa firmado", alerts.Last().Reason);
             Assert.DoesNotContain(fake.Alerts, a => a.Verdict == Verdict.Freeze);
+        }
+
+        // ---- the new principle: nothing gets in the way of installing programs; secrets are protected from the first day ----
+
+        private static ProcessIdentity SignedAs(int pid, string path, string signer, string sha) =>
+            new(pid, 1, path, sha, new SignatureInfo(SignatureState.Valid, signer), DateTime.UtcNow.AddMinutes(-1), false);
+
+        [Fact]
+        public void An_unsigned_program_opening_a_decoy_is_frozen_on_the_first_day()
+        {
+            var (engine, fake) = NewEngine();   // installed just now, freezing never turned on
+            Assert.False(engine.CurrentState.FreezingEnabled);
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(p.Id));
+                Assert.Equal(p.Id, fake.Frozen.Single().Single());
+                Assert.Equal(FreezeKind.Decoy, Assert.Single(engine.CurrentState.Pending).Kind);
+                Assert.Empty(fake.Quarantined);   // frozen, not cut off from the internet
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void A_signed_program_opening_a_decoy_only_warns_and_is_not_frozen()
+        {
+            var (engine, fake) = NewEngine();
+            var who = SignedAs(988_500, @"C:\Program Files\Acme\backup.exe", "Acme Corp", "AC01");
+            engine.Handle(new DecoyOpened(who.Pid, DateTime.UtcNow, @"C:\cebo", "cartera"), who);
+            Assert.Empty(fake.Frozen);
+            Assert.Empty(engine.CurrentState.Pending);
+            var alert = Assert.Single(fake.Alerts, a => a.Verdict == Verdict.AlertOnly);
+            Assert.Contains("un programa firmado (Acme Corp) abrió un cebo", alert.Reason);
+            Assert.Single(engine.Status(null).RecentAlerts);
+        }
+
+        [Fact]
+        public void A_signed_program_reading_a_guarded_file_only_warns()
+        {
+            var (engine, fake) = NewEngine();
+            var who = SignedAs(988_501, @"C:\Program Files\Acme\backup.exe", "Acme Corp", "AC01");
+            engine.Handle(new GuardedFileOpened(who.Pid, DateTime.UtcNow, ChromeSpec.Path, ChromeSpec), who);
+            Assert.Empty(fake.Frozen);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.AlertOnly && a.Reason.Contains("leyó contraseñas de Chrome; no se congela"));
+        }
+
+        [Fact]
+        public void A_validly_signed_script_host_opening_a_decoy_is_frozen()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                var powershell = SignedLive(p, @"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "Microsoft Windows");
+                engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), powershell);
+                Assert.Single(fake.Frozen);
+                Assert.Single(engine.CurrentState.Pending);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void The_same_signed_program_warns_about_the_same_resource_once_every_24_hours()
+        {
+            var (engine, fake) = NewEngine();
+            var now = DateTime.UtcNow;
+            engine.Clock = () => now;
+            // Same program (hash), different processes: each is a new alert for the engine, but the tray hears of it once.
+            for (var i = 0; i < 3; i++)
+                engine.Handle(new DecoyOpened(988_600 + i, DateTime.UtcNow, @"C:\cebo", "cartera"), SignedAs(988_600 + i, @"C:\Program Files\Acme\backup.exe", "Acme Corp", "AC02"));
+            Assert.Single(engine.Status(null).RecentAlerts);
+            Assert.Single(fake.Alerts, a => a.Verdict == Verdict.AlertOnly);
+            Assert.Equal(2, fake.Alerts.Count(a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("un programa firmado (Acme Corp) abrió un cebo")));   // the repeats are in the history
+
+            // Another resource, or another program, is a new warning.
+            engine.Handle(new DecoyOpened(988_610, DateTime.UtcNow, @"C:\otro-cebo", "otra"), SignedAs(988_610, @"C:\Program Files\Acme\backup.exe", "Acme Corp", "AC02"));
+            engine.Handle(new DecoyOpened(988_611, DateTime.UtcNow, @"C:\cebo", "cartera"), SignedAs(988_611, @"C:\Program Files\Beta\sync.exe", "Beta Inc", "BE02"));
+            Assert.Equal(3, engine.Status(null).RecentAlerts.Count);
+
+            // A day later it warns again.
+            now = now.AddHours(24).AddMinutes(1);
+            engine.Handle(new DecoyOpened(988_620, DateTime.UtcNow, @"C:\cebo", "cartera"), SignedAs(988_620, @"C:\Program Files\Acme\backup.exe", "Acme Corp", "AC02"));
+            Assert.Equal(4, engine.Status(null).RecentAlerts.Count);
+        }
+
+        [Fact]
+        public void Without_a_hash_a_signed_program_is_the_same_by_signer_and_exe_name()
+        {
+            var (engine, _) = NewEngine();
+            for (var i = 0; i < 2; i++)
+                engine.Handle(new DecoyOpened(988_700 + i, DateTime.UtcNow, @"C:\cebo", "cartera"), SignedAs(988_700 + i, @"C:\Program Files\Acme\backup.exe", "Acme Corp", ""));
+            Assert.Single(engine.Status(null).RecentAlerts);
+        }
+
+        [Fact]
+        public void Log_only_entries_never_reach_the_tray_alerts()
+        {
+            var (engine, fake) = NewEngine();
+            var who = SignedAs(988_800, @"C:\Program Files\Acme\backup.exe", "Acme Corp", "AC03");
+            engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Resource, who, @"C:\cebo"));
+            engine.Handle(new DecoyOpened(who.Pid, DateTime.UtcNow, @"C:\cebo", "cartera"), who);   // approved: LogOnly
+            var unsignedAdmin = new ProcessIdentity(988_801, 1, @"C:\Users\ana\Downloads\x.exe", "AD01", SignatureInfo.Unsigned, DateTime.UtcNow.AddMinutes(-1), IsElevated: true);
+            engine.Handle(new ProcessStarted(unsignedAdmin.Pid, DateTime.UtcNow, 1), unsignedAdmin);   // LogOnly
+            Assert.Equal(2, fake.Alerts.Count(a => a.Verdict == Verdict.LogOnly));
+            Assert.Empty(engine.Status(null).RecentAlerts);
+        }
+
+        [Fact]
+        public void An_unsigned_program_run_as_administrator_is_only_logged()
+        {
+            var (engine, fake) = NewEngine();
+            var who = new ProcessIdentity(988_900, 1, @"C:\Users\ana\AppData\Local\Temp\is-ABCDE.tmp\Setup.tmp", "AD02", SignatureInfo.Unsigned, DateTime.UtcNow.AddMinutes(-1), IsElevated: true);
+            engine.Handle(new ProcessStarted(who.Pid, DateTime.UtcNow, 1), who);
+            Assert.Empty(fake.Frozen);
+            Assert.Empty(fake.Quarantined);
+            Assert.Empty(engine.CurrentState.Pending);
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("sin firma como administrador"));
+        }
+
+        [Fact]
+        public void A_new_unsigned_program_in_a_user_folder_is_neither_held_nor_cut_off()
+        {
+            var (engine, fake) = NewEngine();
+            using var p = TestHelper.Start("wait");
+            try
+            {
+                Thread.Sleep(100);
+                engine.Handle(new ProcessStarted(p.Id, DateTime.UtcNow, 1), null);   // identified by the engine itself, as the watcher reports it
+                Assert.Empty(fake.Calls);   // not frozen while identified, no rule, nothing thawed
+                Assert.DoesNotContain(fake.Alerts, a => a.Verdict != Verdict.LogOnly);
+                Assert.Empty(engine.CurrentState.NetworkNotices);
+                Assert.Empty(engine.CurrentState.QuarantinedNetwork);
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void A_browser_debug_launch_by_a_signed_program_only_warns()
+        {
+            var (engine, fake) = NewEngine();
+            using var browser = TestHelper.Start("wait");
+            try
+            {
+                var chrome = SignedLive(browser, @"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC");
+                var ide = SignedAs(988_950, @"C:\Program Files\IDE\ide.exe", "Acme IDE", "ID01");
+                engine.Handle(new ProcessStarted(browser.Id, DateTime.UtcNow, ide.Pid, "chrome.exe --remote-debugging-port=9222", ide), chrome);
+                Assert.Empty(fake.Frozen);
+                Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.AlertOnly && a.Reason.Contains("lo lanzó un programa firmado"));
+            }
+            finally { browser.Kill(); }
+        }
+
+        [Fact]
+        public void A_session_0_group_is_shown_to_every_session()
+        {
+            var (engine, _) = NewEngine();
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 7, StartTimeUtc = DateTime.UtcNow, ImagePath = @"C:\Users\ana\Downloads\x.exe", Group = "s0", Kind = FreezeKind.Decoy, SessionId = 0 });
+            engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 8, StartTimeUtc = DateTime.UtcNow, ImagePath = @"C:\Users\ana\Downloads\y.exe", Group = "s2", Kind = FreezeKind.Decoy, SessionId = 2 });
+            Assert.Equal(new[] { "s0", "s2" }, engine.Status(2).Frozen.Select(g => g.Group).OrderBy(x => x));
+            Assert.Equal(new[] { "s0" }, engine.Status(1).Frozen.Select(g => g.Group));
+        }
+
+        [Fact]
+        public void Status_always_says_freezing_is_on_and_there_is_no_learning()
+        {
+            var (engine, _) = NewEngine();
+            var status = engine.Status(null);
+            Assert.False(status.Learning);
+            Assert.False(status.ProposeFreezing);
+            Assert.True(status.FreezingEnabled);
+            Assert.Equal(DateTime.MinValue, status.LearningEndsUtc);
+        }
+
+        // ---- the migration of an install upgraded from 0.2.0 ----
+
+        private static PendingFreeze PendingOf(Process p, string group, FreezeKind kind, string path) =>
+            new() { Pid = p.Id, StartTimeUtc = ProcessIdentity.StartTimeOf(p.Id)!.Value, ImagePath = path, Group = group, Kind = kind, Role = MemberRole.Culprit, SignatureState = "Unsigned" };
+
+        [Fact]
+        public void The_migration_lifts_every_notice_resumes_old_admin_groups_and_keeps_the_other_groups()
+        {
+            var dir = TempFiles.NewDir("state");
+            var (engine, fake) = NewEngine(stateDir: dir);
+            using var admin = TestHelper.Start("wait");
+            using var thief = TestHelper.Start("wait");
+            try
+            {
+                const string a = @"C:\Users\ana\Downloads\a.exe";
+                const string b = @"C:\Users\ana\AppData\Local\Temp\is-X.tmp\Setup.tmp";
+                Started(engine, 987_900, a, ShaA);
+                Started(engine, 987_901, b, ShaB);
+                engine.CurrentState.Pending.Add(PendingOf(admin, "old-admin", FreezeKind.AdminRun, b));
+                engine.CurrentState.Pending.Add(PendingOf(thief, "thief", FreezeKind.Decoy, @"C:\Users\ana\Downloads\thief.exe"));
+                Assert.Equal(2, fake.Blocked.Count);
+
+                engine.MigrateRemovedRules();
+
+                Assert.Empty(engine.CurrentState.NetworkNotices);
+                Assert.Empty(engine.CurrentState.QuarantinedNetwork);
+                Assert.Empty(fake.Blocked);
+                Assert.Contains(a, fake.Unblocked);
+                Assert.Contains(b, fake.Unblocked);
+                Assert.Empty(engine.CurrentState.PendingUnblocks);
+                Assert.Single(fake.Alerts, x => x.Verdict == Verdict.LogOnly && x.Reason == "FABX ya no deja sin internet a los programas por precaución: vuelve a tener internet: " + a);
+                Assert.Single(fake.Alerts, x => x.Verdict == Verdict.LogOnly && x.Reason == "FABX ya no deja sin internet a los programas por precaución: vuelve a tener internet: " + b);
+                // The group frozen for being elevated and unsigned is resumed and dropped; the one frozen for touching a decoy stays frozen.
+                Assert.Contains($"resumefully {admin.Id}", fake.Calls);
+                Assert.DoesNotContain($"resumefully {thief.Id}", fake.Calls);
+                Assert.DoesNotContain(engine.CurrentState.Pending, x => x.Group == "old-admin");
+                Assert.Contains(engine.CurrentState.Pending, x => x.Group == "thief");
+                Assert.Single(fake.Alerts, x => x.Reason == "ya no se congelan los programas sin firma que se ejecutan como administrador: reanudado " + b);
+                Assert.Empty(engine.Status(null).WithoutInternet);
+
+                // The next start has nothing to lift: nothing happens and nothing is written.
+                var stateFile = Path.Combine(dir, "state.json");
+                var written = File.GetLastWriteTimeUtc(stateFile);
+                var alerts = fake.Alerts.Count;
+                var unblocks = fake.Unblocked.Count;
+                var calls = fake.Calls.Count;
+                Thread.Sleep(50);
+                engine.MigrateRemovedRules();
+                Assert.Equal(alerts, fake.Alerts.Count);
+                Assert.Equal(unblocks, fake.Unblocked.Count);
+                Assert.Equal(calls, fake.Calls.Count);
+                Assert.Equal(written, File.GetLastWriteTimeUtc(stateFile));
+            }
+            finally { admin.Kill(); thief.Kill(); }
+        }
+
+        [Fact]
+        public void A_rule_the_migration_cannot_remove_stays_in_the_retry_list_and_the_self_check_removes_it()
+        {
+            var (engine, fake) = NewEngine();
+            const string path = @"C:\Users\ana\Downloads\a.exe";
+            Started(engine, 987_910, path, ShaA);
+            fake.UnblockWorks = false;
+            engine.MigrateRemovedRules();
+            Assert.Empty(engine.CurrentState.NetworkNotices);   // the notice goes whatever came of the rule
+            var pending = Assert.Single(engine.CurrentState.PendingUnblocks);
+            Assert.Equal(path, pending.Path);
+            Assert.Equal(FabxEngine.MigrationApprovalId, pending.ApprovalId);
+
+            fake.UnblockWorks = true;
+            engine.SelfCheck();
+            Assert.Empty(fake.Blocked);
+            Assert.Empty(engine.CurrentState.PendingUnblocks);
+        }
+
+        [Fact]
+        public void The_migration_also_removes_a_rule_of_the_group_that_no_notice_explains()
+        {
+            var (engine, fake) = NewEngine();
+            fake.Blocked.Add(@"C:\Users\ana\Downloads\stray.exe");
+            engine.MigrateRemovedRules();
+            Assert.Empty(fake.Blocked);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("quitadas 1 reglas del firewall de FABX"));
+        }
+
+        [Fact]
+        public void The_migration_forgets_the_hashes_that_froze_the_shells_of_programs_without_internet()
+        {
+            var (engine, _) = NewEngine();
+            engine.CurrentState.QuarantinedNetwork.Add(ShaA);
+            engine.MigrateRemovedRules();
+            Assert.Empty(engine.CurrentState.QuarantinedNetwork);
         }
 
         // ---- helpers -----------------------------------------------------------------------
@@ -2592,19 +2600,21 @@ namespace Fabx.Core.Tests
 
         private static bool IsSuspended(Process p) => Suspension.IsFrozen(p);
 
-        /// <param name="learning">In the learning period (layers 1-2 only alert); otherwise learning is over and freezing is on.</param>
-        private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false, bool learning = false,
+        private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false,
             FabxConfig? config = null, UserProfile? profile = null, int? onlyDescendantsOf = null, string? stateDir = null)
         {
             config ??= FabxConfig.SafeDefault();
-            config.LearningDays = learning ? 3 : 0;
             var dir = stateDir ?? TempFiles.NewDir("state");
             if (corruptState) File.WriteAllText(Path.Combine(dir, "state.json"), "{ roto");
             var fake = new FakeActions();
             var options = new EngineOptions("FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"),
                 profile is null ? Array.Empty<UserProfile>() : new[] { profile }, configError, onlyDescendantsOf);
             var engine = new FabxEngine(config, new StateStore(dir), fake, options);
-            engine.CurrentState.FreezingEnabled = !learning;
+            Fakes.Add(engine, fake);
+            // "Cerrar" finds a program's running processes by path: the programs seeded below count as running (they are made up).
+            engine.RunningFinder = paths => FabxEngine.RunningFrom(paths)
+                .Concat(Simulated.GetOrCreateValue(engine).Where(r => paths.Contains(r.Path, StringComparer.OrdinalIgnoreCase)).Select(r => (r.Pid, r.Start)))
+                .GroupBy(r => r.Pid).Select(g => g.First()).ToList();
             return (engine, fake);
         }
     }
@@ -2742,6 +2752,21 @@ namespace Fabx.Core.Tests
             finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")]   // an install upgraded from 0.2.0 starts with its old notices lifted
+        public void Starting_lifts_the_notices_an_older_fabx_left()
+        {
+            Elevation.RequireAdmin();
+            const string path = @"C:\Users\ana\Downloads\old.exe";
+            using var engine = StartedEngine(FabxConfig.SafeDefault(), out var fake, seed: state =>
+            {
+                state.NetworkNotices.Add(new NetworkNotice { Id = "AA", ImagePath = path, Sha256 = "AA", SignatureState = "Unsigned", Enforced = true });
+                state.QuarantinedNetwork.Add("AA");
+            });
+            Assert.Empty(engine.CurrentState.NetworkNotices);
+            Assert.Empty(engine.CurrentState.QuarantinedNetwork);
+            Assert.Contains(fake.Alerts, a => a.Reason.EndsWith("vuelve a tener internet: " + path));
+        }
+
         [Fact, Trait("Category", "RequiresAdmin")]
         public void Stopped_etw_session_is_restarted_and_decoys_still_work()
         {
@@ -2849,41 +2874,22 @@ namespace Fabx.Core.Tests
             Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.AlertOnly && a.Reason.Contains("archivos"));
         }
 
-        /// <summary>
-        /// A state store whose inventory says FABX created this decoy (as Plan 3 will record it). The test
-        /// helper is approved to run elevated: these tests run as administrator, so without that approval the
-        /// unsigned helper would be frozen as soon as it starts, before it ever touches the decoy.
-        /// </summary>
+        /// <summary>A state store whose inventory says FABX created this decoy (as Plan 3 will record it).</summary>
         internal static StateStore StoreWithDecoy(string decoy, string? directory = null)
         {
             var store = new StateStore(directory ?? TempFiles.NewDir("s"));
             var state = store.Load();
             state.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
-            ApproveTestHelper(state);
             store.Save(state);
             return store;
         }
 
-        /// <summary>
-        /// The test helper may run elevated and keep its internet: these tests run as administrator, so the
-        /// unsigned helper would otherwise be frozen or quarantined as soon as it starts, and a test could pass
-        /// for the wrong reason. Freezing is turned on, as the user does after learning (spec 5.5).
-        /// </summary>
-        internal static void ApproveTestHelper(FabxState state)
+        /// <summary>A started engine that freezes only this test's helper. <paramref name="seed"/> prepares the saved state before it starts.</summary>
+        internal static FabxEngine StartedEngine(FabxConfig config, out RecordingActions fake, UserProfile? profile = null, string? fileSession = null, Action<FabxState>? seed = null)
         {
-            var sha = ProcessIdentity.Sha256Of(TestHelper.Path);
-            state.Approvals.Add(new Approval { Kind = ApprovalKind.AdminRun, Sha256 = sha, CreatedUtc = DateTime.UtcNow });
-            state.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Sha256 = sha, CreatedUtc = DateTime.UtcNow });
-            state.FreezingEnabled = true;
-        }
-
-        /// <summary>A started engine (learning over, freezing on) that freezes only this test's helper.</summary>
-        internal static FabxEngine StartedEngine(FabxConfig config, out RecordingActions fake, UserProfile? profile = null, string? fileSession = null)
-        {
-            config.LearningDays = 0;
             var store = new StateStore(TempFiles.NewDir("s"));
             var state = store.Load();
-            ApproveTestHelper(state);
+            seed?.Invoke(state);
             store.Save(state);
             fake = new RecordingActions(new DefaultEngineActions(new History(TempFiles.NewDir("h"))));
             var options = new EngineOptions(fileSession ?? "FABX-Test-f-" + Guid.NewGuid().ToString("N"), "FABX-Test-p-" + Guid.NewGuid().ToString("N"),

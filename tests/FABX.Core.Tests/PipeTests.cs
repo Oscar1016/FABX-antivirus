@@ -193,11 +193,11 @@ namespace Fabx.Core.Tests
 
         [Theory]
         [InlineData(PeerLevel.Refused, new string[0])]
-        [InlineData(PeerLevel.Tray, new[] { "status", "history", "close-group", "keep-blocked", "close-program", "enable-freezing", "remove-approval" })]
-        [InlineData(PeerLevel.Elevated, new[] { "status", "history", "close-group", "keep-blocked", "close-program", "enable-freezing", "remove-approval", "release-group", "allow-network" })]
+        [InlineData(PeerLevel.Tray, new[] { "status", "history", "close-group", "keep-blocked", "close-program", "remove-approval" })]
+        [InlineData(PeerLevel.Elevated, new[] { "status", "history", "close-group", "keep-blocked", "close-program", "remove-approval", "release-group", "allow-network" })]
         public void Authorization_matrix(PeerLevel level, string[] allowed)
         {
-            var all = new[] { "status", "history", "close-group", "keep-blocked", "close-program", "enable-freezing", "remove-approval", "release-group", "allow-network" };
+            var all = new[] { "status", "history", "close-group", "keep-blocked", "close-program", "remove-approval", "release-group", "allow-network" };
             foreach (var op in all)
                 Assert.Equal(Array.IndexOf(allowed, op) >= 0, Authorization.Allows(level, op));
             Assert.False(Authorization.Allows(level, "made-up"));

@@ -16,10 +16,11 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "version")] public long Version { get; set; }
         /// <summary>Different for every engine instance (every service start): alert numbers (<see cref="AlertView.Seq"/>) restart with it.</summary>
         [DataMember(Name = "engineId")] public string EngineId { get; set; } = "";
+        // The next four fields are only kept for the wire (an older tray reads them): there is no learning period and freezing is always on, so
+        // the engine reports Learning=false, ProposeFreezing=false, FreezingEnabled=true and LearningEndsUtc=UtcTime.Min.
         [DataMember(Name = "learning")] public bool Learning { get; set; }
         [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get => _LearningEndsUtc; set => _LearningEndsUtc = UtcTime.Of(value); } private DateTime _LearningEndsUtc = UtcTime.Min;
         [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }
-        /// <summary>Learning is over and freezing is not on yet: the tray offers to turn it on.</summary>
         [DataMember(Name = "proposeFreezing")] public bool ProposeFreezing { get; set; }
         /// <summary>How many intact decoys FABX treats as decoys now (an older service leaves it 0).</summary>
         [DataMember(Name = "decoys")] public int Decoys { get; set; }

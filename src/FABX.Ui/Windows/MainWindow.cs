@@ -495,11 +495,18 @@ namespace Fabx.Ui
                     g.DrawLine(pen, left + w * 0.22f, y + s * 0.82f, left + w * 0.62f, y + s * 0.82f);
                     break;
                 }
-                case DashboardCardKind.Internet:
-                    g.DrawEllipse(pen, x, y, s, s);
-                    g.DrawEllipse(pen, cx - s * 0.20f, y, s * 0.40f, s);
-                    g.DrawLine(pen, x, cy, x + s, cy);
+                case DashboardCardKind.Browsers:
+                {
+                    // A browser window: a rounded rectangle, a top bar and three dots in it.
+                    var h = s * 0.82f; var top = cy - h / 2; var bar = top + h * 0.30f;
+                    using (var path = RoundRect(new Rectangle((int)Math.Round(x), (int)Math.Round(top), (int)Math.Round(s), (int)Math.Round(h)), Math.Max(2, (int)(s * 0.16f))))
+                        g.DrawPath(pen, path);
+                    g.DrawLine(pen, x, bar, x + s, bar);
+                    using var dot = new SolidBrush(color);
+                    var d = Math.Max(1.6f, s * 0.11f);
+                    for (var k = 0; k < 3; k++) g.FillEllipse(dot, x + s * 0.16f + k * s * 0.17f - d / 2, top + (bar - top) / 2 - d / 2, d, d);
                     break;
+                }
                 default:
                     for (var k = 0; k < 3; k++)
                     {

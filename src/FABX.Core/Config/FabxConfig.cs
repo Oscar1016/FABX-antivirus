@@ -90,6 +90,7 @@ namespace Fabx.Core.Config
         [DataMember(Name = "neverFreeze")] public List<ProcessMatch> NeverFreeze { get => _neverFreeze ??= new List<ProcessMatch>(); set => _neverFreeze = value; }
         [DataMember(Name = "logOnly")] public List<ProcessMatch> LogOnly { get => _logOnly ??= new List<ProcessMatch>(); set => _logOnly = value; }
         [DataMember(Name = "scriptHosts")] public List<string> ScriptHosts { get => _scriptHosts ??= new List<string>(); set => _scriptHosts = value; }
+        /// <summary>Data only, kept so older configuration files load: there is no learning period any more.</summary>
         [DataMember(Name = "learningDays")] public int LearningDays { get; set; } = DefaultLearningDays;
         [DataMember(Name = "holdTimeoutMs")] public int HoldTimeoutMs { get; set; } = DefaultHoldTimeoutMs;
         /// <summary>Browser exe names: launched for remote debugging, or by a quarantined program, they get frozen.</summary>
@@ -140,6 +141,8 @@ namespace Fabx.Core.Config
         {
             "powershell.exe", "pwsh.exe", "cmd.exe", "curl.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe",
             "regsvr32.exe", "RegAsm.exe", "MSBuild.exe", "InstallUtil.exe", "AppLaunch.exe", "certutil.exe", "bitsadmin.exe",
+            "python.exe", "pythonw.exe", "py.exe", "node.exe", "esentutl.exe", "xcopy.exe", "robocopy.exe", "tar.exe",
+            "AutoIt3.exe", "AutoIt3_x64.exe", "wmic.exe",
         };
     }
 }

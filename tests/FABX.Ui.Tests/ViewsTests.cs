@@ -309,9 +309,9 @@ namespace Fabx.Ui.Tests
             Assert.Contains("LogOnly", lines[1]);
         }
 
-        private static EngineStatus Status(long version, FrozenGroupView[]? groups = null, NetworkNoticeView[]? notices = null, EngineAlert[]? alerts = null, bool propose = false, string engine = "e1")
+        private static EngineStatus Status(long version, FrozenGroupView[]? groups = null, NetworkNoticeView[]? notices = null, EngineAlert[]? alerts = null, string engine = "e1")
         {
-            var s = new EngineStatus { Version = version, ProposeFreezing = propose, EngineId = engine };
+            var s = new EngineStatus { Version = version, EngineId = engine };
             if (groups != null) s.Frozen.AddRange(groups);
             if (notices != null) s.WithoutInternet.AddRange(notices);
             if (alerts != null) s.RecentAlerts.AddRange(alerts);
@@ -380,14 +380,32 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
+        public void A_session_0_item_is_shown_by_a_session_1_tray_and_by_every_other()
+        {
+            var notice = Notice(id: "svc"); notice.SessionId = 0;
+            var group = Group(FreezeKind.Decoy, "svc-group"); group.SessionId = 0;
+            foreach (var session in new[] { 1, 2, 7 })
+            {
+                var r = TrayState.Next(Status(1), Status(2, new[] { group }, new[] { notice }, new[] { A(1, 0) }), sessionId: session);
+                Assert.Equal(new[] { "svc-group" }, r.NewGroups.Select(g => g.Group));
+                Assert.Equal(new[] { "svc" }, r.NewNotices.Select(n => n.Id));
+                Assert.Equal(new long[] { 1 }, r.NewAlerts.Select(a => a.Seq));
+            }
+            // An item of another real session is still left to that session's tray.
+            var elsewhere = Group(FreezeKind.Decoy, "elsewhere"); elsewhere.SessionId = 3;
+            Assert.Empty(TrayState.Next(Status(1), Status(2, new[] { elsewhere }), sessionId: 1).NewGroups);
+        }
+
+        [Fact]
         public void TrayState_filters_by_session_and_restarts_reset_alert_numbers()
         {
             var mine = Group(FreezeKind.Decoy, "mine"); mine.SessionId = 1;
             var other = Group(FreezeKind.Decoy, "other"); other.SessionId = 2;
             var unknown = Group(FreezeKind.Decoy, "unknown"); unknown.SessionId = -1;
-            var r = TrayState.Next(Status(1), Status(2, new[] { mine, other, unknown }, alerts: new[] { A(1, 1), A(2, 2), A(3, -1) }), sessionId: 1);
-            Assert.Equal(new[] { "mine", "unknown" }, r.NewGroups.Select(g => g.Group));
-            Assert.Equal(new long[] { 1, 3 }, r.NewAlerts.Select(a => a.Seq));
+            var services = Group(FreezeKind.Decoy, "services"); services.SessionId = 0;   // a service or SYSTEM (an installer's custom action): no tray of its own
+            var r = TrayState.Next(Status(1), Status(2, new[] { mine, other, unknown, services }, alerts: new[] { A(1, 1), A(2, 2), A(3, -1), A(4, 0) }), sessionId: 1);
+            Assert.Equal(new[] { "mine", "unknown", "services" }, r.NewGroups.Select(g => g.Group));
+            Assert.Equal(new long[] { 1, 3, 4 }, r.NewAlerts.Select(a => a.Seq));
             Assert.Equal(TrayIconState.Attention, r.Icon);
 
             // Same engine, numbers going back are not a restart: nothing is new.
@@ -399,30 +417,6 @@ namespace Fabx.Ui.Tests
             // ...and the next status of that engine goes back to the usual rule.
             var after = TrayState.Next(Status(3, alerts: new[] { A(41), A(42) }, engine: "e2"), Status(4, alerts: new[] { A(41), A(42), A(43) }, engine: "e2"));
             Assert.Equal(new long[] { 43 }, after.NewAlerts.Select(a => a.Seq));
-        }
-
-        [Fact]
-        public void TrayState_proposes_freezing_once()
-        {
-            Assert.True(TrayState.Next(Status(1), Status(2, propose: true)).ProposeFreezing);
-            Assert.False(TrayState.Next(Status(2, propose: true), Status(3, propose: true)).ProposeFreezing);
-        }
-
-        [Fact]
-        public void TrayState_snoozed_proposal_does_not_ask_for_attention()
-        {
-            var proposing = Status(2, propose: true);
-            Assert.Equal(TrayIconState.Attention, TrayState.Next(Status(1), proposing).Icon);
-            Assert.True(TrayState.Next(Status(1), proposing).ProposalActive);
-
-            var snoozed = TrayState.Next(Status(1), proposing, freezingProposalSnoozed: true);
-            Assert.Equal(TrayIconState.Normal, snoozed.Icon);
-            Assert.False(snoozed.ProposeFreezing);
-            Assert.False(snoozed.ProposalActive);
-
-            // Snoozed, but something else waits: still attention.
-            var withGroup = Status(2, new[] { Group(FreezeKind.Decoy) }, propose: true);
-            Assert.Equal(TrayIconState.Attention, TrayState.Next(Status(1), withGroup, freezingProposalSnoozed: true).Icon);
         }
 
         [Fact]

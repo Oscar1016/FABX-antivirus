@@ -26,7 +26,6 @@ namespace Fabx.Tray
         private const int UacCancelled = 1223;
         private const string ApproveExe = "FABX.Approve.exe";
         private static readonly TimeSpan ActionTimeout = TimeSpan.FromSeconds(60);
-        private static readonly TimeSpan SnoozeFor = TimeSpan.FromHours(24);
 
         private readonly Texts _t = Texts.Current;
         private readonly Theme _theme = Theme.Detect();
@@ -50,8 +49,6 @@ namespace Fabx.Tray
         private readonly ToolStripMenuItem _miNotices;
         private readonly ToolStripMenuItem _miHistory;
         private readonly ToolStripMenuItem _miMore;
-        private readonly ToolStripMenuItem _miEnable;
-        private ToastForm? _learning;
         private HistoryWindow? _history;
         private MainWindow? _main;
         private readonly string _version;
@@ -61,7 +58,6 @@ namespace Fabx.Tray
         private EngineStatus? _status;
         private bool _online;
         private TrayIconState? _shown;
-        private DateTime _snoozedUntilUtc = DateTime.MinValue;
         private volatile bool _exiting;
 
         public TrayApp(bool openMain = false)
@@ -86,9 +82,8 @@ namespace Fabx.Tray
             _miNotices = new ToolStripMenuItem(_t.MenuWithoutInternet(0), null, (_, _) => ShowPendingNotices());
             _miHistory = new ToolStripMenuItem(_t.MenuHistory, null, (_, _) => OpenHistory());
             _miMore = new ToolStripMenuItem("", null) { Enabled = false, Visible = false };
-            _miEnable = new ToolStripMenuItem(_t.MenuEnableFullProtection, null, (_, _) => EnableFreezing()) { Visible = false };
             var miExit = new ToolStripMenuItem(_t.MenuExit, null, (_, _) => ExitTray());
-            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miAlerts, _miNotices, _miHistory, _miMore, _miEnable, new ToolStripSeparator(), miExit });
+            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miAlerts, _miNotices, _miHistory, _miMore, new ToolStripSeparator(), miExit });
             menu.Opening += (_, _) => RefreshMenu();
 
             _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
@@ -139,7 +134,7 @@ namespace Fabx.Tray
             if (change != StatusChange.Changed) return;
             var reloadHistory = TrayLogic.NeedsHistoryRefresh(_status, status);
 
-            var update = TrayState.Next(_status, status, _session, Snoozed);
+            var update = TrayState.Next(_status, status, _session);
             _status = status;
             _online = true;
             ShowState(update.Icon, TooltipFor(status, update.Icon));
@@ -170,13 +165,10 @@ namespace Fabx.Tray
             _ => _t.NotRunning,
         };
 
-        private bool Snoozed => DateTime.UtcNow < _snoozedUntilUtc;
-
         private string TooltipFor(EngineStatus status, TrayIconState icon)
         {
             if (icon != TrayIconState.Attention) return _t.TrayProtected;
-            var count = PendingCount(status);
-            return count == 0 ? _t.TrayLearningOver : _t.TrayAttention(count);
+            return _t.TrayAttention(PendingCount(status));
         }
 
         private static int PendingCount(EngineStatus status) => status.Frozen.Count + status.WithoutInternet.Count(n => !n.Dismissed);
@@ -201,9 +193,6 @@ namespace Fabx.Tray
             foreach (var notice in update.NewNotices) ShowNoticeToast(notice);
             foreach (var alert in update.NewAlerts) _batcher.Add(alert);
             PumpAlerts();
-
-            if (!status.ProposeFreezing) _learning?.Close();
-            else if (update.ProposeFreezing) ShowLearning();
         }
 
         // ---- timer ----
@@ -211,18 +200,8 @@ namespace Fabx.Tray
         private void Tick()
         {
             PumpAlerts();
-            // The days left of the learning period change slowly: once a minute is enough.
+            // The main window shows the time of the last alerts: once a minute is enough.
             if (_main != null && DateTime.UtcNow - _mainRefreshedUtc >= TimeSpan.FromMinutes(1)) RefreshMain();
-            if (_snoozedUntilUtc != DateTime.MinValue && DateTime.UtcNow >= _snoozedUntilUtc)
-            {
-                _snoozedUntilUtc = DateTime.MinValue;
-                if (_online && _status != null && _status.ProposeFreezing)
-                {
-                    var icon = TrayState.Next(_status, _status, _session, false).Icon;
-                    ShowState(icon, TooltipFor(_status, icon));
-                    ShowLearning();
-                }
-            }
         }
 
         private void PumpAlerts()
@@ -295,38 +274,6 @@ namespace Fabx.Tray
                 case Actions.KeepBlocked: RunAction(new PipeRequest { Op = Ops.KeepBlocked, Id = id }, ok => { if (ok) toast.Close(); }); break;
                 case Actions.Close: RunAction(new PipeRequest { Op = Ops.CloseProgram, Id = id }, ok => { if (ok) toast.Close(); }); break;
             }
-        }
-
-        private void ShowLearning()
-        {
-            if (_learning != null && !_learning.IsDisposed) return;
-            var prompt = new LearningPrompt(_t, _theme) { ActivateOnShow = false, AutoHideAfter = TimeSpan.FromMinutes(2) };
-            _learning = prompt;
-            var chosen = false;
-            prompt.Chosen += action => Guard(() =>
-            {
-                chosen = true;
-                prompt.Close();
-                if (action == Actions.Enable) EnableFreezing();
-                else if (action == Actions.Later) Snooze();
-            });
-            prompt.FormClosed += (_, _) =>
-            {
-                if (ReferenceEquals(_learning, prompt)) _learning = null;
-                prompt.Dispose();
-                // It went away by itself (auto-hide, the cross): offer it again in 24 hours, like "Más tarde".
-                if (!chosen && !_exiting && _online && _status != null && _status.ProposeFreezing && !Snoozed) Snooze();
-            };
-            AddToast(prompt);
-        }
-
-        /// <summary>"Más tarde": ask again after 24 hours (in memory: a restart of the tray asks again).</summary>
-        private void Snooze()
-        {
-            _snoozedUntilUtc = DateTime.UtcNow + SnoozeFor;
-            if (_status == null || !_online) return;
-            var icon = TrayState.Next(_status, _status, _session, true).Icon;
-            ShowState(icon, TooltipFor(_status, icon));
         }
 
         private void AddToast(ToastForm toast)
@@ -403,7 +350,6 @@ namespace Fabx.Tray
             switch (id)
             {
                 case DashboardActions.Review: ShowPendingAlerts(); ShowPendingNotices(); break;
-                case DashboardActions.EnableFreezing: EnableFreezing(); break;
                 case DashboardActions.History: OpenHistory(); break;
                 case DashboardActions.Notices:
                     OpenHistory();
@@ -427,7 +373,6 @@ namespace Fabx.Tray
             var omitted = _status == null ? 0 : _status.OmittedFrozen + _status.OmittedNotices + _status.OmittedApprovals;
             _miMore.Visible = _online && omitted > 0;
             _miMore.Text = _t.MoreInHistory(omitted);
-            _miEnable.Visible = _online && _status != null && _status.ProposeFreezing;
         }
 
         // ---- history ----
@@ -490,8 +435,6 @@ namespace Fabx.Tray
         }
 
         // ---- actions ----
-
-        private void EnableFreezing() => RunAction(new PipeRequest { Op = Ops.EnableFreezing });
 
         /// <summary>A tray-level call to the service, off the UI thread. One at a time per operation and id (a double click is one request).</summary>
         private void RunAction(PipeRequest request, Action<bool>? done = null)
@@ -581,7 +524,6 @@ namespace Fabx.Tray
             foreach (var window in _alertWindows.Values.ToList()) window.Close();
             foreach (var toast in _noticeToasts.Values.ToList()) toast.Close();
             foreach (var toast in _allToasts.ToList()) toast.Close();
-            _learning?.Close();
             _history?.Close();
             _main?.Close();
             ExitThread();

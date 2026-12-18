@@ -69,10 +69,6 @@ namespace Fabx.Service
                 case Ops.RemoveApproval:
                     return Outcome(engine, session, engine.RemoveApproval(r.Id!), failure: NotFound);
 
-                case Ops.EnableFreezing:
-                    engine.EnableFreezing();
-                    return Fresh(engine, session);
-
                 default:
                     return PipeResponse.Fail("operación desconocida");
             }

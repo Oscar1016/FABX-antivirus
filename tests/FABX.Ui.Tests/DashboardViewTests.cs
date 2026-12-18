@@ -20,28 +20,25 @@ namespace Fabx.Ui.Tests
             var view = Build(DashboardSamples.Status("protected"), Es);
             Assert.Equal(DashboardLevel.Protected, view.Level);
             Assert.Equal("Estás protegido", view.Headline);
-            Assert.Equal("Las tres capas de FABX están activas.", view.Detail);
+            Assert.Equal("FABX congela al instante a quien intente robar tus contraseñas, cookies y sesiones.", view.Detail);
             Assert.Null(view.ActionText);
             Assert.Null(view.ActionId);
             Assert.Equal("You are protected", Build(DashboardSamples.Status("protected"), En).Headline);
+            Assert.Equal("FABX instantly freezes anything that tries to steal your passwords, cookies and sessions.", Build(DashboardSamples.Status("protected"), En).Detail);
         }
 
-        [Theory]
-        [InlineData(1.0, "Durante 1 día más, los cebos y tus archivos solo avisan. La cuarentena de internet ya funciona.", "For 1 more day, decoys and your files only warn. The internet quarantine already works.")]
-        [InlineData(1.2, "Durante 2 días más, los cebos y tus archivos solo avisan. La cuarentena de internet ya funciona.", "For 2 more days, decoys and your files only warn. The internet quarantine already works.")]
-        [InlineData(0.01, "Durante 1 día más, los cebos y tus archivos solo avisan. La cuarentena de internet ya funciona.", "For 1 more day, decoys and your files only warn. The internet quarantine already works.")]
-        [InlineData(-2, "Durante 1 día más, los cebos y tus archivos solo avisan. La cuarentena de internet ya funciona.", "For 1 more day, decoys and your files only warn. The internet quarantine already works.")]
-        public void Learning_counts_the_days_left_rounded_up_and_at_least_one(double days, string es, string en)
+        [Fact] // the wire still carries the old learning fields (an older service): nothing reads them any more
+        public void There_is_no_learning_level_whatever_an_older_service_says()
         {
-            var status = DashboardSamples.Status("learning");
-            status.LearningEndsUtc = Now.AddDays(days);
+            var status = DashboardSamples.Status("protected");
+            status.Learning = true;
+            status.ProposeFreezing = true;
+            status.FreezingEnabled = false;
             var view = Build(status, Es);
-            Assert.Equal(DashboardLevel.Learning, view.Level);
-            Assert.Equal("Protegido, en modo aprendizaje", view.Headline);
-            Assert.Equal(es, view.Detail);
+            Assert.Equal(DashboardLevel.Protected, view.Level);
             Assert.Null(view.ActionId);
-            Assert.Equal(en, Build(status, En).Detail);
-            Assert.Equal("Protected, learning", Build(status, En).Headline);
+            Assert.Equal(new[] { "Activo", "Activo", "Activo", "Activo" }, view.Cards.Select(c => c.Chip));
+            Assert.Equal(new[] { "Protected", "Attention", "Offline" }, Enum.GetNames(typeof(DashboardLevel)));
         }
 
         [Theory]
@@ -69,50 +66,28 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
-        public void Pending_things_come_before_the_proposal_to_turn_freezing_on()
-        {
-            var status = DashboardSamples.Status("propose");
-            status.Frozen.Add(new FrozenGroupView { Group = "g" });
-            Assert.Equal("review", Build(status, Es).ActionId);
-        }
-
-        [Fact]
-        public void Proposal_to_turn_freezing_on()
-        {
-            var view = Build(DashboardSamples.Status("propose"), Es);
-            Assert.Equal(DashboardLevel.Attention, view.Level);
-            Assert.Equal("Activa la protección completa", view.Headline);
-            Assert.Equal("El aprendizaje terminó: activa el congelado para frenar a los ladrones.", view.Detail);
-            Assert.Equal("Activar", view.ActionText);
-            Assert.Equal("enable-freezing", view.ActionId);
-            var en = Build(DashboardSamples.Status("propose"), En);
-            Assert.Equal("Turn on full protection", en.Headline);
-            Assert.Equal("Turn on", en.ActionText);
-        }
-
-        [Fact]
-        public void Protected_cards_show_the_counts()
+        public void Protected_cards_are_decoys_files_browsers_and_freezing_in_that_order()
         {
             var view = Build(DashboardSamples.Status("protected"), Es);
-            Assert.Equal(new[] { DashboardCardKind.Decoys, DashboardCardKind.RealFiles, DashboardCardKind.Internet, DashboardCardKind.Freezing }, view.Cards.Select(c => c.Kind));
-            var (decoys, files, internet, freezing) = (view.Cards[0], view.Cards[1], view.Cards[2], view.Cards[3]);
+            Assert.Equal(new[] { DashboardCardKind.Decoys, DashboardCardKind.RealFiles, DashboardCardKind.Browsers, DashboardCardKind.Freezing }, view.Cards.Select(c => c.Kind));
+            var (decoys, files, browsers, freezing) = (view.Cards[0], view.Cards[1], view.Cards[2], view.Cards[3]);
             Assert.Equal(("Cebos", "9 activos", "Activo", ChipTone.Good), (decoys.Title, decoys.Value, decoys.Chip, decoys.ChipTone));
             Assert.Equal("Archivos trampa donde buscan los ladrones.", decoys.Detail);
             Assert.Equal(("Tus archivos", "14 vigilados", "Activo", ChipTone.Good), (files.Title, files.Value, files.Chip, files.ChipTone));
             Assert.Equal("Contraseñas, sesiones y carteras de tus programas.", files.Detail);
-            Assert.Equal(("Internet", "1 sin internet", "Activo"), (internet.Title, internet.Value, internet.Chip));
-            Assert.Equal("Ver", internet.ActionText);
-            Assert.Equal("notices", internet.ActionId);
-            Assert.Equal(("Congelado", "Activado", "Activo", ChipTone.Good), (freezing.Title, freezing.Value, freezing.Chip, freezing.ChipTone));
-            Assert.Equal("Quien abre un cebo o un archivo que no es suyo se congela.", freezing.Detail);
-            Assert.Null(freezing.ActionId);
-            Assert.Null(decoys.ActionId);
+            Assert.Equal(("Navegadores", "Vigilados", "Activo", ChipTone.Good), (browsers.Title, browsers.Value, browsers.Chip, browsers.ChipTone));
+            Assert.Equal("Si un programa sin firma maneja tu navegador para robar cookies, se congela.", browsers.Detail);
+            Assert.Equal(("Congelado", "Al instante", "Activo", ChipTone.Good), (freezing.Title, freezing.Value, freezing.Chip, freezing.ChipTone));
+            Assert.Equal("Los programas sin firma que tocan tus secretos se congelan; los firmados solo avisan.", freezing.Detail);
+            Assert.All(view.Cards, c => { Assert.Null(c.ActionId); Assert.Null(c.ActionText); });
 
             var en = Build(DashboardSamples.Status("protected"), En).Cards;
             Assert.Equal(("Decoys", "9 active"), (en[0].Title, en[0].Value));
             Assert.Equal(("Your files", "14 watched"), (en[1].Title, en[1].Value));
-            Assert.Equal("1 without internet", en[2].Value);
-            Assert.Equal(("Freezing", "On"), (en[3].Title, en[3].Value));
+            Assert.Equal(("Browsers", "Watched"), (en[2].Title, en[2].Value));
+            Assert.Equal("If an unsigned program drives your browser to steal cookies, it is frozen.", en[2].Detail);
+            Assert.Equal(("Freezing", "Instant"), (en[3].Title, en[3].Value));
+            Assert.Equal("Unsigned programs that touch your secrets are frozen; signed ones only warn.", en[3].Detail);
         }
 
         [Fact]
@@ -124,42 +99,6 @@ namespace Fabx.Ui.Tests
             Assert.Equal("1 activo", Build(status, Es).Cards[0].Value);
             Assert.Equal("1 vigilado", Build(status, Es).Cards[1].Value);
             Assert.Equal("1 active", Build(status, En).Cards[0].Value);
-        }
-
-        [Fact]
-        public void Internet_counts_only_the_programs_really_cut_off()
-        {
-            var status = DashboardSamples.Status("protected");
-            status.WithoutInternet.Clear();
-            status.WithoutInternet.Add(new NetworkNoticeView { Id = "a", Enforced = true, Dismissed = true });
-            status.WithoutInternet.Add(new NetworkNoticeView { Id = "b", Enforced = false });
-            status.WithoutInternet.Add(new NetworkNoticeView { Id = "c", Enforced = true });
-            Assert.Equal("2 sin internet", Build(status, Es).Cards[2].Value);
-        }
-
-        [Fact]
-        public void Learning_cards_only_warn_and_freezing_waits()
-        {
-            var status = DashboardSamples.Status("learning");
-            status.LearningEndsUtc = Now.AddDays(1.4);
-            var cards = Build(status, Es).Cards;
-            Assert.All(cards.Take(2), c => Assert.Equal(("Solo avisa", ChipTone.Warn), (c.Chip, c.ChipTone)));
-            Assert.Equal(("En aprendizaje", "Empieza dentro de 2 días.", "Aprendiendo", ChipTone.Warn), (cards[3].Value, cards[3].Detail, cards[3].Chip, cards[3].ChipTone));
-            Assert.Null(cards[3].ActionId);
-            status.LearningEndsUtc = Now.AddHours(5);
-            Assert.Equal("Empieza dentro de 1 día.", Build(status, Es).Cards[3].Detail);
-            Assert.Equal("Starts in 1 day.", Build(status, En).Cards[3].Detail);
-            Assert.Equal(("Learning", "Learning"), (Build(status, En).Cards[3].Value, Build(status, En).Cards[3].Chip));
-            Assert.Equal("Warns only", Build(status, En).Cards[0].Chip);
-        }
-
-        [Fact]
-        public void Freezing_off_after_learning_offers_to_turn_it_on()
-        {
-            var freezing = Build(DashboardSamples.Status("propose"), Es).Cards[3];
-            Assert.Equal(("Desactivado", "Actívalo para congelar a los ladrones.", "Desactivado", ChipTone.Muted), (freezing.Value, freezing.Detail, freezing.Chip, freezing.ChipTone));
-            Assert.Equal(("Activar", "enable-freezing"), (freezing.ActionText, freezing.ActionId));
-            Assert.Equal(("Off", "Off"), (Build(DashboardSamples.Status("propose"), En).Cards[3].Value, Build(DashboardSamples.Status("propose"), En).Cards[3].Chip));
         }
 
         [Fact]

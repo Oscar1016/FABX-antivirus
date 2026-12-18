@@ -6,9 +6,9 @@ using Fabx.Core.Engine;
 
 namespace Fabx.Ui
 {
-    public enum DashboardLevel { Protected, Learning, Attention, Offline }
+    public enum DashboardLevel { Protected, Attention, Offline }
 
-    public enum DashboardCardKind { Decoys, RealFiles, Internet, Freezing }
+    public enum DashboardCardKind { Decoys, RealFiles, Browsers, Freezing }
 
     public enum ChipTone { Good, Warn, Muted }
 
@@ -16,7 +16,6 @@ namespace Fabx.Ui
     public static class DashboardActions
     {
         public const string Review = "review";
-        public const string EnableFreezing = "enable-freezing";
         public const string Notices = "notices";
         public const string History = "history";
     }
@@ -54,7 +53,7 @@ namespace Fabx.Ui
                     {
                         Offline(DashboardCardKind.Decoys, t.CardDecoys, t.CardDecoysDetail, t),
                         Offline(DashboardCardKind.RealFiles, t.CardFiles, t.CardFilesDetail, t),
-                        Offline(DashboardCardKind.Internet, t.CardInternet, t.CardInternetDetail, t),
+                        Offline(DashboardCardKind.Browsers, t.CardBrowsers, t.CardBrowsersDetail, t),
                         Offline(DashboardCardKind.Freezing, t.CardFreezing, t.CardFreezingDetailOn, t),
                     },
                     Footer = footer,
@@ -74,20 +73,6 @@ namespace Fabx.Ui
                 actionText = t.DashReview;
                 actionId = DashboardActions.Review;
             }
-            else if (status.ProposeFreezing)
-            {
-                level = DashboardLevel.Attention;
-                headline = t.DashProposeHeadline;
-                detail = t.DashProposeDetail;
-                actionText = t.DashEnable;
-                actionId = DashboardActions.EnableFreezing;
-            }
-            else if (status.Learning)
-            {
-                level = DashboardLevel.Learning;
-                headline = t.DashLearningHeadline;
-                detail = t.DashLearningDetail(DaysLeft(status, nowUtc));
-            }
             else
             {
                 level = DashboardLevel.Protected;
@@ -95,14 +80,7 @@ namespace Fabx.Ui
                 detail = t.DashProtectedDetail;
             }
 
-            var chip = status.Learning ? t.ChipWarnsOnly : t.ChipOn;
-            var chipTone = status.Learning ? ChipTone.Warn : ChipTone.Good;
-            var freezing = status.FreezingEnabled
-                ? new DashboardCard(DashboardCardKind.Freezing, t.CardFreezing, t.CardFreezingOn, t.CardFreezingDetailOn, t.ChipOn, ChipTone.Good, null, null)
-                : status.Learning
-                    ? new DashboardCard(DashboardCardKind.Freezing, t.CardFreezing, t.CardFreezingLearning, t.DashFreezingLearningDetail(DaysLeft(status, nowUtc)), t.ChipLearning, ChipTone.Warn, null, null)
-                    : new DashboardCard(DashboardCardKind.Freezing, t.CardFreezing, t.CardFreezingOff, t.CardFreezingDetailOff, t.ChipOff, ChipTone.Muted,
-                        status.ProposeFreezing ? t.DashEnable : null, status.ProposeFreezing ? DashboardActions.EnableFreezing : null);
+            var freezing = new DashboardCard(DashboardCardKind.Freezing, t.CardFreezing, t.CardFreezingOn, t.CardFreezingDetailOn, t.ChipOn, ChipTone.Good, null, null);
 
             var today = nowUtc.ToLocalTime().Date;
             var recent = status.RecentAlerts.AsEnumerable().Reverse().Take(MaxRecent)
@@ -118,10 +96,9 @@ namespace Fabx.Ui
                 ActionId = actionId,
                 Cards = new[]
                 {
-                    new DashboardCard(DashboardCardKind.Decoys, t.CardDecoys, t.CardDecoysValue(status.Decoys), t.CardDecoysDetail, chip, chipTone, null, null),
-                    new DashboardCard(DashboardCardKind.RealFiles, t.CardFiles, t.CardFilesValue(status.GuardedFiles), t.CardFilesDetail, chip, chipTone, null, null),
-                    new DashboardCard(DashboardCardKind.Internet, t.CardInternet, t.CardInternetValue(status.WithoutInternet.Count(w => w.Enforced)), t.CardInternetDetail,
-                        t.ChipOn, ChipTone.Good, t.CardSee, DashboardActions.Notices),
+                    new DashboardCard(DashboardCardKind.Decoys, t.CardDecoys, t.CardDecoysValue(status.Decoys), t.CardDecoysDetail, t.ChipOn, ChipTone.Good, null, null),
+                    new DashboardCard(DashboardCardKind.RealFiles, t.CardFiles, t.CardFilesValue(status.GuardedFiles), t.CardFilesDetail, t.ChipOn, ChipTone.Good, null, null),
+                    new DashboardCard(DashboardCardKind.Browsers, t.CardBrowsers, t.CardBrowsersValue, t.CardBrowsersDetail, t.ChipOn, ChipTone.Good, null, null),
                     freezing,
                 },
                 Recent = recent,
@@ -131,10 +108,6 @@ namespace Fabx.Ui
 
         private static DashboardCard Offline(DashboardCardKind kind, string title, string detail, Texts t) =>
             new(kind, title, Texts.Dash, detail, t.ChipNoData, ChipTone.Muted, null, null);
-
-        /// <summary>Whole days left of the learning period, at least 1 (the last day still counts).</summary>
-        private static int DaysLeft(EngineStatus status, DateTime nowUtc) =>
-            Math.Max(1, (int)Math.Ceiling((status.LearningEndsUtc - nowUtc).TotalDays));
 
         private static string TimeText(DateTime utc, DateTime localToday)
         {

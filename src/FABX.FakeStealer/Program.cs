@@ -12,8 +12,8 @@ namespace Fabx.FakeStealer
 {
     /// <summary>
     /// Acts like an information stealer, harmlessly, to check that FABX protects this PC: it tries to reach
-    /// the internet (only 192.0.2.1, TEST-NET-1, which leads nowhere), reads its own test file, and opens a
-    /// FABX decoy. It never reads a decoy's contents nor any real file of the user, and never sends anything.
+    /// the internet (only 192.0.2.1, TEST-NET-1, which leads nowhere; FABX does not cut it off), reads its own test file, and opens a
+    /// FABX decoy (the freeze at either is what stops it). It never reads a decoy's contents nor any real file of the user, and never sends anything.
     /// </summary>
     internal static class Program
     {
@@ -36,13 +36,17 @@ namespace Fabx.FakeStealer
             Say("Reuniendo datos…");
             Thread.Sleep(waitMs);
 
+            // FABX does not cut a new program's internet by precaution: what stops a thief is the freeze when it touches a secret.
             var code = TryConnect();
-            Say(code == WsaeAccess
-                ? "Capa 3 (internet): BLOQUEADO por el firewall de Windows. Bien."
-                : $"Capa 3 (internet): NO bloqueado ({code}).");
+            Say(code == 0
+                ? "Internet: la conexión de prueba se abrió (no envío nada). FABX no corta el internet a los programas nuevos por precaución."
+                : code == WsaeAccess
+                    ? "Internet: el firewall de Windows rechazó la conexión de prueba (ninguna regla de FABX: ya no corta el internet por precaución)."
+                    : $"Internet: la conexión de prueba no llegó a ningún sitio ({code}), como era de esperar. FABX no corta el internet a los programas nuevos por precaución.");
+            Say("Lo que me para es tocar tus secretos: un archivo protegido o un cebo. FABX me congela desde el primer día, sin periodo de aprendizaje.");
 
             ReadOwnTestFile(testFile);
-            Say("Capa 2: he leído el archivo vigilado de prueba; FABX debería congelarme ahora.");
+            Say("Capa 2: he leído el archivo vigilado de prueba; FABX debería congelarme ahora (soy un programa sin firma).");
             Thread.Sleep(3000);
             Say("Capa 2: sigo funcionando: FABX no me congeló.");
 

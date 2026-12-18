@@ -82,9 +82,6 @@ namespace Fabx.Core.Engine
         // Per process (PID + start time): strongest of LogOnly(1) / AlertOnly(2) / Freeze(4) already acted on.
         private readonly Dictionary<(int Pid, DateTime Start), int> _acted = new();
         private readonly Dictionary<(int Pid, DateTime Start), ProcessIdentity> _identities = new();
-        private readonly HashSet<(int Pid, DateTime Start)> _quarantined = new();
-        // The path each quarantined process was started from: its rule stays while it runs, even if the file goes.
-        private readonly Dictionary<(int Pid, DateTime Start), string> _quarantinedImages = new();
         private readonly HashSet<(int Pid, DateTime Start)> _frozen = new();
         private readonly BlockingCollection<QueuedEvent> _fileQueue = new();
         private readonly BlockingCollection<QueuedEvent> _processQueue = new();
@@ -112,7 +109,6 @@ namespace Fabx.Core.Engine
         private readonly object _changed = new();
         private long _version;
         private const int MaxRecentAlerts = 50;
-        private const int MaxNotices = 500;
         private readonly object _recentGate = new();
         private readonly List<AlertView> _recent = new();
         private long _alertSeq;
@@ -164,6 +160,84 @@ namespace Fabx.Core.Engine
             }
         }
 
+        /// <summary>The "approval" id of a firewall rule that the migration could not remove yet: the self-check retries it.</summary>
+        internal const string MigrationApprovalId = "migration";
+
+        /// <summary>
+        /// An install upgraded from 0.2.0 has state and firewall rules made by rules that no longer exist (new unsigned programs
+        /// lost their internet; unsigned programs run as administrator were frozen). On start: every network notice is lifted (its rule
+        /// removed, the notice dropped), the frozen groups of kind <see cref="FreezeKind.AdminRun"/> are resumed and dropped, and any rule left in FABX's
+        /// own firewall group that belongs to no notice goes too. Groups frozen for touching a decoy, a guarded file or a browser stay.
+        /// Idempotent: with nothing to lift it does nothing and writes nothing.
+        /// </summary>
+        internal void MigrateRemovedRules()
+        {
+            List<NetworkNotice> notices;
+            List<PendingFreeze> adminRun;
+            bool hadQuarantinedHashes;
+            lock (_gate)
+            {
+                notices = _state.NetworkNotices.ToList();
+                adminRun = _state.Pending.Where(p => p.Kind == FreezeKind.AdminRun).ToList();
+                hadQuarantinedHashes = _state.QuarantinedNetwork.Count > 0;
+            }
+
+            // 1. The notices: rules off first, then the notices go whatever came of it (a rule that stays is retried by the self-check).
+            var lifted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var notice in notices)
+                foreach (var path in PathsOf(notice))
+                    if (lifted.Add(path)) SafeUnblock(path);
+            var stillBlocked = BlockedPathsNow();
+            bool Cleared(string path) => stillBlocked != null && !stillBlocked.Contains(path, StringComparer.OrdinalIgnoreCase);
+            foreach (var notice in notices)
+            {
+                var leftRules = PathsOf(notice).Where(p => !Cleared(p)).ToList();
+                lock (_gate)
+                {
+                    _state.NetworkNotices.Remove(notice);
+                    foreach (var path in leftRules)
+                        if (!_state.PendingUnblocks.Any(u => SamePath(u.Path, path))) _state.PendingUnblocks.Add(new PendingUnblock { ApprovalId = MigrationApprovalId, Path = path });
+                }
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"FABX ya no deja sin internet a los programas por precaución: vuelve a tener internet: {notice.ImagePath}", IdentityOf(notice), null, DateTime.UtcNow));
+            }
+
+            // 2. Programs frozen for being unsigned and elevated: resumed and dropped (the others stay frozen, waiting for the user).
+            var resumed = new List<PendingFreeze>();
+            foreach (var member in adminRun)
+            {
+                lock (_gate) _frozen.Remove((member.Pid, member.StartTimeUtc));
+                if (!IsSameProcess(member) || SafeResumeFully(member)) resumed.Add(member);
+                else lock (_gate) _frozen.Add((member.Pid, member.StartTimeUtc));
+            }
+            lock (_gate)
+            {
+                foreach (var member in resumed)
+                {
+                    _state.Pending.Remove(member);
+                    if (_state.Pending.Any(o => o.Pid == member.Pid && o.StartTimeUtc == member.StartTimeUtc)) continue;
+                    _acted.Remove((member.Pid, member.StartTimeUtc));
+                }
+            }
+            foreach (var member in resumed.Where(m => m.Role == MemberRole.Culprit || resumed.All(o => o.GroupKey != m.GroupKey)))
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"ya no se congelan los programas sin firma que se ejecutan como administrador: reanudado {member.ImagePath}", IdentityOf(member), null, DateTime.UtcNow));
+
+            // 3. A rule of FABX's group that no notice explains (the notices are gone now): off as well. Only the configured group is ever read.
+            var strays = 0;
+            if (BlockedPathsNow() is { } blocked)
+                foreach (var path in blocked.Distinct(StringComparer.OrdinalIgnoreCase))
+                    if (SafeUnblock(path)) strays++;
+            if (strays > 0)
+                SafeAlert(new EngineAlert(Verdict.LogOnly, $"quitadas {strays} reglas del firewall de FABX que ya no corresponden a ningún aviso", null, null, DateTime.UtcNow));
+
+            lock (_gate)
+            {
+                // Nothing marks a program "without internet" any more: what was remembered by hash must not freeze its shells.
+                _state.QuarantinedNetwork.Clear();
+                if (notices.Count > 0 || resumed.Count > 0 || hadQuarantinedHashes || strays > 0) Save();
+            }
+            if (notices.Count > 0 || resumed.Count > 0 || strays > 0) Bump();
+        }
+
         /// <summary>The decoys being watched now (FABX created them and they are intact).</summary>
         internal IReadOnlyCollection<string> DecoyPaths => _decoys.Keys.ToList();
 
@@ -177,6 +251,7 @@ namespace Fabx.Core.Engine
             }
 
             RecoverPending();
+            MigrateRemovedRules();
             PrepareDecoys();
             _guarded = ResolveGuarded(_config, _options.Profiles, _decoys.Keys);
             BumpIfCountsChanged();
@@ -364,7 +439,7 @@ namespace Fabx.Core.Engine
                     UpdateRealGuards();
                 }
 
-                try { ApplySelfCheck(_actions.SelfCheck(RunningQuarantinedImages())); }
+                try { ApplySelfCheck(_actions.SelfCheck(Array.Empty<string>())); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
                 try { RetryPendingUnblocks(); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
@@ -519,16 +594,14 @@ namespace Fabx.Core.Engine
             // The program without internet that started it: the alert names it, and its other shells join the same group.
             var quarantinedParent = parentQuarantined ? IdentifyParent(identity) : null;
 
-            var (quarantine, quarantineHeld, retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen, quarantinedParent);
+            var (retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen, quarantinedParent);
             // The owner itself is reading its file: it is open now, so its files are no longer held.
             if (disarm is not null) _realGuards?.Disarm(disarm);
-            // Slow actions run outside the lock: creating a firewall rule takes a while, and decoy readers wait on it.
-            if (quarantine is not null) ApplyQuarantine(e, quarantine, identity, quarantineHeld);
             if (retire is not null) RetireDecoyAt(retire);
         }
 
-        /// <returns>A network quarantine to apply, a decoy path to retire, and real files to let go of, once the lock is released.</returns>
-        private (Decision? Quarantine, bool QuarantineHeld, string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentQuarantined, bool parentFrozen, ProcessIdentity? quarantinedParent)
+        /// <returns>A decoy path to retire and real files to let go of, once the lock is released.</returns>
+        private (string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentQuarantined, bool parentFrozen, ProcessIdentity? quarantinedParent)
         {
             lock (_gate)
             {
@@ -537,7 +610,7 @@ namespace Fabx.Core.Engine
                 if (done >= FreezeRank)
                 {
                     if (preFrozen) SafeResume(identity.Pid);   // frozen meanwhile by another event: undo our extra suspend
-                    return (null, false, null, null);
+                    return (null, null);
                 }
 
                 var decision = _decisions.Decide(e, identity, _state, DateTime.UtcNow, parentQuarantined);
@@ -548,6 +621,7 @@ namespace Fabx.Core.Engine
                     joined = PendingOf(identity.ParentPid);
                 }
                 if (gone) decision = AfterExit(decision);
+                decision = QuietRepeatedSignedAlert(e, identity, decision);
                 // Every decoy the real application opens is retired, even when its alert is not repeated.
                 var retire = decision.RetireDecoy && e is DecoyOpened opened ? opened.Path : null;
                 var disarm = decision.Verdict == Verdict.Ignore && e is GuardedFileOpened g && ProcessRules.IsOwner(g.Spec, identity) ? g.Spec : null;
@@ -555,32 +629,50 @@ namespace Fabx.Core.Engine
                 if (decision.Verdict == Verdict.Ignore)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    if (e is ProcessStarted) RememberGood(identity.ImagePath);
-                    return (null, false, retire, disarm);
+                    return (retire, disarm);
                 }
-                if (decision.Verdict == Verdict.QuarantineNetwork)
-                {
-                    // Held since it was seen: it stays held until its rule exists (ApplyQuarantine thaws it).
-                    if (MarkQuarantined(identity)) return (decision, preFrozen, retire, disarm);
-                    if (preFrozen) SafeResume(identity.Pid);
-                    return (null, false, retire, disarm);
-                }
-
                 // One action and one alert per process and level: a burst of 50 decoy opens is one freeze.
                 var rank = RankOf(decision.Verdict);
                 if (done >= rank)
                 {
                     if (preFrozen) SafeResume(identity.Pid);
-                    return (null, false, retire, disarm);
+                    return (retire, disarm);
                 }
                 if (_acted.Count > MaxRemembered) _acted.Clear();
                 _acted[key] = rank;
                 if (rank == FreezeRank)
-                    return (Freeze(e, decision, identity, preFrozen, joined, quarantinedParent) ? new Decision(Verdict.QuarantineNetwork, "y además sin internet hasta que lo apruebes") : null, false, retire, disarm);
+                {
+                    Freeze(e, decision, identity, preFrozen, joined, quarantinedParent);
+                    return (retire, disarm);
+                }
                 if (preFrozen) SafeResume(identity.Pid);
                 SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, identity, ResourceOf(e), DateTime.UtcNow));
-                return (null, false, retire, disarm);
+                return (retire, disarm);
             }
+        }
+
+        private static readonly TimeSpan SignedAlertInterval = TimeSpan.FromHours(24);
+
+        /// <summary>Tests only: the time the once-a-day rule of signed warnings goes by.</summary>
+        internal Func<DateTime> Clock { get; set; } = () => DateTime.UtcNow;
+        // Under _gate. Who + what: the same signed program touching the same secret warns the user once a day.
+        private readonly Dictionary<string, DateTime> _signedAlerts = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// A warning about a validly signed program is shown to the tray at most once every 24 hours per program and resource; the
+        /// repeats are only written to the history. Under <c>_gate</c>.
+        /// </summary>
+        private Decision QuietRepeatedSignedAlert(SecurityEvent e, ProcessIdentity who, Decision decision)
+        {
+            if (!decision.SignedProgram || decision.Verdict != Verdict.AlertOnly) return decision;
+            var program = who.Sha256.Length > 0 ? who.Sha256 : (who.Signature.Signer ?? "") + "|" + ExeNameOf(who.ImagePath);
+            var key = program + "|" + (ResourceOf(e) ?? e.GetType().Name);
+            var now = Clock();
+            if (_signedAlerts.TryGetValue(key, out var last) && now - last < SignedAlertInterval)
+                return decision with { Verdict = Verdict.LogOnly };
+            if (_signedAlerts.Count > MaxRemembered) _signedAlerts.Clear();
+            _signedAlerts[key] = now;
+            return decision;
         }
 
         /// <summary>
@@ -984,7 +1076,6 @@ namespace Fabx.Core.Engine
 
         // ---- programs without internet (the tray's "Permitir internet", "Mantener bloqueado" and "Cerrar") ------
 
-        private const int MaxNoticePaths = 32;
 
         // What one status carries at most (it must fit in the pipe's 1 MiB message), the newest first kept; the rest is in the history.
         internal const int MaxStatusGroups = 100;
@@ -1026,75 +1117,6 @@ namespace Fabx.Core.Engine
         /// <summary>Every path a notice's program was seen at (older notices only have the latest).</summary>
         private static List<string> PathsOf(NetworkNotice n) =>
             n.Paths.Concat(new[] { n.ImagePath }).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-
-        /// <summary>One notice per program: a program that starts ten times updates its notice, and keeps every path it ran from.</summary>
-        /// <returns>False when the program is approved for internet by now (the user allowed it while its rule was being made):
-        /// no notice is recorded and the rule just made is taken off again.</returns>
-        private bool RecordNotice(ProcessIdentity who, bool enforced, string reason)
-        {
-            var id = NoticeIdOf(who);
-            var session = SessionOf(who.Pid);
-            // Past the path cap the paths that still have a firewall rule are the ones to keep (they must stay unblockable);
-            // asking the firewall is slow, so only then.
-            List<string>? blocked = null;
-            lock (_gate)
-                if (FindNotice(id) is { } known && PathsOf(known) is { } known2 && known2.Count >= MaxNoticePaths
-                    && who.ImagePath.Length > 0 && !known2.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) blocked = new List<string>();
-            if (blocked is not null) blocked = BlockedPathsNow() ?? new List<string>();
-            bool approved;
-            lock (_gate)
-            {
-                // The one place that decides: AllowNetwork saves its approval before it takes any rule off, so a rule made after
-                // that is seen here, whatever path it is for.
-                approved = Approvals.IsApproved(_state, ApprovalKind.Network, who, null);
-                if (approved)
-                {
-                    _quarantined.Remove((who.Pid, who.StartTimeUtc));
-                    _quarantinedImages.Remove((who.Pid, who.StartTimeUtc));
-                }
-                else RecordNoticeLocked(who, enforced, reason, id, session, blocked);
-            }
-            if (approved)
-            {
-                SafeUnblock(who.ImagePath);
-                return false;
-            }
-            Bump();
-            return true;
-        }
-
-        private void RecordNoticeLocked(ProcessIdentity who, bool enforced, string reason, string id, int session, List<string>? blocked)
-        {
-            var notice = FindNotice(id);
-            var isNew = notice is null;
-            notice ??= new NetworkNotice { Id = id };
-            var paths = PathsOf(notice);
-            if (who.ImagePath.Length > 0 && !paths.Contains(who.ImagePath, StringComparer.OrdinalIgnoreCase)) paths.Add(who.ImagePath);
-            while (paths.Count > MaxNoticePaths)
-            {
-                // The oldest path without a rule goes first; the latest (last) never.
-                var victim = paths.Take(paths.Count - 1).FirstOrDefault(p => blocked is null || !blocked.Contains(p, StringComparer.OrdinalIgnoreCase)) ?? paths[0];
-                paths.Remove(victim);
-            }
-            notice.Paths = paths;
-            notice.ImagePath = who.ImagePath;
-            notice.Sha256 = who.Sha256;
-            notice.Signer = who.Signature.Signer;
-            notice.SignatureState = who.Signature.State.ToString();
-            notice.Enforced = enforced;
-            notice.Reason = reason;
-            notice.TimeUtc = DateTime.UtcNow;
-            notice.SessionId = session;
-            if (isNew)
-            {
-                // Added only now, with its time set: another notice makes room, never this one. A dismissed one (the user
-                // already decided) goes before an undecided one; among equals the oldest.
-                _state.NetworkNotices.Add(notice);
-                if (_state.NetworkNotices.Count > MaxNotices)
-                    _state.NetworkNotices.Remove(_state.NetworkNotices.Where(n => !ReferenceEquals(n, notice)).OrderBy(n => n.Dismissed ? 0 : 1).ThenBy(n => n.TimeUtc).First());
-            }
-            Save();
-        }
 
         private static int SessionOf(int pid) => Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)pid, out var session) ? (int)session : -1;
 
@@ -1209,11 +1231,6 @@ namespace Fabx.Core.Engine
                         if (!left.Contains(n.ImagePath, StringComparer.OrdinalIgnoreCase)) n.ImagePath = left[left.Count - 1];
                     }
                 }
-                foreach (var key in _quarantinedImages.Where(q => InScope(q.Value) && Cleared(q.Value)).Select(q => q.Key).ToList())
-                {
-                    _quarantinedImages.Remove(key);
-                    _quarantined.Remove(key);
-                }
                 // The rules that stay are exactly these paths: the self-check retries them, and nothing else.
                 foreach (var path in targets.Where(p => !Cleared(p)))
                     if (!_state.PendingUnblocks.Any(u => u.ApprovalId == approvalId && SamePath(u.Path, path)))
@@ -1246,7 +1263,7 @@ namespace Fabx.Core.Engine
                 bool attempt;
                 lock (_gate)
                 {
-                    attempt = _state.Approvals.Any(a => a.Id == item.ApprovalId) && !BelongsToUnapprovedProgram(item.Path);
+                    attempt = (item.ApprovalId == MigrationApprovalId || _state.Approvals.Any(a => a.Id == item.ApprovalId)) && !BelongsToUnapprovedProgram(item.Path);
                     if (!attempt) { _state.PendingUnblocks.Remove(item); dropped.Add(item); }   // kept blocked
                 }
                 if (!attempt) continue;
@@ -1272,18 +1289,15 @@ namespace Fabx.Core.Engine
             Bump();
         }
 
-        /// <summary>Under <c>_gate</c>: whether a notice, or a quarantined process, of that path belongs to a program that is not approved for internet.</summary>
+        /// <summary>Under <c>_gate</c>: whether a notice of that path belongs to a program that is not approved for internet.</summary>
         private bool BelongsToUnapprovedProgram(string path)
         {
             if (_state.NetworkNotices.Any(n => PathsOf(n).Contains(path, StringComparer.OrdinalIgnoreCase) && !Approvals.IsApproved(_state, ApprovalKind.Network, IdentityOf(n), null)))
                 return true;
-            foreach (var q in _quarantinedImages)
-                // (A quarantined process always has its notice too, checked above; its identity is only known when FABX identified it itself.)
-                if (SamePath(q.Value, path) && _identities.TryGetValue(q.Key, out var who) && !Approvals.IsApproved(_state, ApprovalKind.Network, who, null)) return true;
             return false;
         }
 
-        /// <summary>Under <c>_gate</c>: the rule of this path is gone, so its notice (when nothing else is left of it) and its quarantine memory go too.</summary>
+        /// <summary>Under <c>_gate</c>: the rule of this path is gone, so its notice goes too (when nothing else is left of it).</summary>
         private void ClearPathLocked(string path)
         {
             foreach (var n in _state.NetworkNotices.ToList())
@@ -1302,11 +1316,6 @@ namespace Fabx.Core.Engine
                     if (!left.Contains(n.ImagePath, StringComparer.OrdinalIgnoreCase)) n.ImagePath = left[left.Count - 1];
                 }
             }
-            foreach (var key in _quarantinedImages.Where(q => SamePath(q.Value, path)).Select(q => q.Key).ToList())
-            {
-                _quarantinedImages.Remove(key);
-                _quarantined.Remove(key);
-            }
         }
 
         /// <summary>
@@ -1320,7 +1329,7 @@ namespace Fabx.Core.Engine
             lock (_gate)
             {
                 if (FindNotice(noticeId) is not { } notice || notice.Dismissed) return false;
-                if (sessionId is { } wanted && notice.SessionId != wanted && notice.SessionId != -1) return false;
+                if (sessionId is { } wanted && notice.SessionId != wanted && notice.SessionId > 0) return false;
                 notice.Dismissed = true;
                 identity = IdentityOf(notice);
                 Save();
@@ -1350,10 +1359,9 @@ namespace Fabx.Core.Engine
                 if (FindNotice(noticeId) is not { } notice) return false;
                 identity = IdentityOf(notice);
                 paths = PathsOf(notice);
-                roots.AddRange(_quarantinedImages.Where(q => paths.Contains(q.Value, StringComparer.OrdinalIgnoreCase)).Select(q => q.Key));
             }
             // Enumerating and reading image paths is slow, so it is outside the lock; nothing is hashed.
-            foreach (var live in RunningFrom(paths))
+            foreach (var live in RunningFinder(paths))
                 if (!roots.Any(r => r.Pid == live.Pid && SameStart(r.Start, live.Start))) roots.Add(live);
             // Descendants follow their root. What runs in other sessions is not this client's to close: the notice stays for them.
             var elsewhere = 0;
@@ -1436,8 +1444,11 @@ namespace Fabx.Core.Engine
             return true;
         }
 
+        /// <summary>How "Cerrar" finds the running processes of a program by path. Tests replace it to play processes that do not exist.</summary>
+        internal Func<IReadOnlyCollection<string>, List<(int Pid, DateTime Start)>> RunningFinder { get; set; } = RunningFrom;
+
         /// <summary>The running processes (never FABX itself) whose image is one of <paramref name="paths"/>, each with its own start time.</summary>
-        private static List<(int Pid, DateTime Start)> RunningFrom(IReadOnlyCollection<string> paths)
+        internal static List<(int Pid, DateTime Start)> RunningFrom(IReadOnlyCollection<string> paths)
         {
             var found = new List<(int Pid, DateTime Start)>();
             if (paths.Count == 0) return found;
@@ -1460,20 +1471,7 @@ namespace Fabx.Core.Engine
             return found;
         }
 
-        // ---- learning, approvals and the status snapshot -------------------------------------
-
-        /// <summary>The user turned freezing on (the tray's proposal at the end of learning).</summary>
-        public void EnableFreezing()
-        {
-            lock (_gate)
-            {
-                if (_state.FreezingEnabled) return;
-                _state.FreezingEnabled = true;
-                Save();
-            }
-            Bump();
-            SafeAlert(new EngineAlert(Verdict.LogOnly, "el usuario activó el congelado de programas", null, null, DateTime.UtcNow));
-        }
+        // ---- approvals and the status snapshot -------------------------------------
 
         /// <summary>Forgets an approval: the program is asked about again.</summary>
         public bool RemoveApproval(string id)
@@ -1567,7 +1565,7 @@ namespace Fabx.Core.Engine
 
         /// <summary>
         /// A copy of what the tray shows. With a <paramref name="sessionId"/> only the frozen groups, notices and alerts of that
-        /// Windows session (or whose session is unknown, -1); with null, everything. The tray-level actions use the same
+        /// Windows session (or whose session is unknown, -1, or 0, the services'); with null, everything. The tray-level actions use the same
         /// visibility: an id that is not in <c>Status(session)</c> is not the client's to decide.
         /// </summary>
         /// <param name="capped">False: nothing is left out (the service looks up an id with it; the tray's copy is capped, see <see cref="MaxStatusGroups"/>).</param>
@@ -1576,18 +1574,15 @@ namespace Fabx.Core.Engine
             // The version first: what is read next is at least as new, so a change in between is simply seen twice.
             long version;
             lock (_changed) version = _version;
-            var now = DateTime.UtcNow;
             var status = new EngineStatus { Version = version, EngineId = _engineId };
             (status.Decoys, status.GuardedFiles) = CurrentCounts();
-            bool Visible(int session) => sessionId is not { } wanted || session == wanted || session == -1;
+            bool Visible(int session) => sessionId is not { } wanted || session == wanted || session <= 0;
             var folders = new List<(NetworkNoticeView View, string Path)>();
             var moves = new Dictionary<FrozenGroupView, string>();
             lock (_gate)
             {
-                status.Learning = DecisionEngine.InLearning(_state, _config, now);
-                status.LearningEndsUtc = _state.InstalledUtc.AddDays(_config.LearningDays);
-                status.FreezingEnabled = _state.FreezingEnabled;
-                status.ProposeFreezing = !status.Learning && !_state.FreezingEnabled;
+                // No learning period and no switch any more (the fields stay for the wire): freezing is always on.
+                status.FreezingEnabled = true;
                 foreach (var group in _state.Pending.GroupBy(p => p.GroupKey))
                 {
                     var members = group.OrderBy(p => p.Role).ToList();
@@ -1886,8 +1881,6 @@ namespace Fabx.Core.Engine
             {
                 foreach (var key in _identities.Keys.Where(k => k.Pid == pid).ToList()) _identities.Remove(key);
                 foreach (var key in _acted.Keys.Where(k => k.Pid == pid).ToList()) _acted.Remove(key);
-                _quarantined.RemoveWhere(k => k.Pid == pid);
-                foreach (var key in _quarantinedImages.Keys.Where(k => k.Pid == pid).ToList()) _quarantinedImages.Remove(key);
                 _frozen.RemoveWhere(k => k.Pid == pid);
             }
         }
@@ -1896,16 +1889,14 @@ namespace Fabx.Core.Engine
         {
             var parent = ProcessIdentity.Peek(who.ParentPid);
             if (parent is null || parent.StartTimeUtc > who.StartTimeUtc) return false;   // gone, or the PID was reused
-            bool inQuarantine;
-            lock (_gate) inQuarantine = _quarantined.Contains((parent.Pid, parent.StartTimeUtc));
             var identity = Identify(parent, who.StartTimeUtc);
-            if (identity is null) return inQuarantine;
+            if (identity is null) return false;
             lock (_gate)
             {
                 // Given internet since: its shells are no longer suspect.
                 if (Approvals.IsApproved(_state, ApprovalKind.Network, identity, null)) return false;
-                // After a restart the in-memory set is empty: fall back to the saved hashes.
-                return inQuarantine || (identity.Sha256.Length > 0 && _state.QuarantinedNetwork.Contains(identity.Sha256, StringComparer.OrdinalIgnoreCase));
+                // Only data now (an old state file): nothing marks a program "without internet" any more, and a start lifts them (MigrateRemovedRules).
+                return (identity.Sha256.Length > 0 && _state.QuarantinedNetwork.Contains(identity.Sha256, StringComparer.OrdinalIgnoreCase));
             }
         }
 
@@ -1946,8 +1937,6 @@ namespace Fabx.Core.Engine
                 DecoyOpened => true,
                 // Held by a real file's oplock: unless it is (by name) the file's own application, which must not wait.
                 GuardedFileOpened { Held: true } g => !g.Spec.Owners.Any(o => string.Equals(o.ExeName, ExeNameOf(live.ImagePath), StringComparison.OrdinalIgnoreCase)),
-                // A new program from a folder the user can write to, unless it turned out fine before and is unchanged.
-                ProcessStarted => PathRules.IsUserWritable(live.ImagePath) && !IsKnownGood(live.ImagePath),
                 _ => false,
             };
         }
@@ -1956,35 +1945,6 @@ namespace Fabx.Core.Engine
         {
             try { return Path.GetFileName(imagePath); }
             catch (ArgumentException) { return ""; }
-        }
-
-        // Programs whose start was decided as fine (signed, approved...), by size and write time: they are not
-        // held again while unchanged. This only skips the hold; every start is still identified and decided.
-        private readonly Dictionary<string, (long Length, DateTime LastWriteUtc)> _knownGood = new(StringComparer.OrdinalIgnoreCase);
-
-        private bool IsKnownGood(string path)
-        {
-            var stamp = FileStamp(path);
-            if (stamp is null) return false;
-            lock (_gate) return _knownGood.TryGetValue(path, out var known) && known == stamp.Value;
-        }
-
-        private void RememberGood(string path)   // under _gate
-        {
-            if (FileStamp(path) is not { } stamp) return;
-            if (_knownGood.Count > MaxRemembered) _knownGood.Clear();
-            _knownGood[path] = stamp;
-        }
-
-        private static (long Length, DateTime LastWriteUtc)? FileStamp(string path)
-        {
-            if (string.IsNullOrEmpty(path)) return null;
-            try
-            {
-                var info = new FileInfo(path);
-                return info.Exists ? (info.Length, info.LastWriteTimeUtc) : null;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
         }
 
         private bool IsNeverFreeze(ProcessIdentity who) =>
@@ -2001,10 +1961,9 @@ namespace Fabx.Core.Engine
 
         // ---- actions (called under _gate unless said otherwise) ---------------------------
 
-        /// <returns>True when the process must also lose internet (an unsigned program run as administrator).</returns>
         /// <param name="joined">The pending of the frozen parent: the process joins its group instead of starting one.</param>
         /// <param name="quarantinedParent">The program without internet that started a shell or browser (a QuarantinedChild decision): recorded on the member, and every shell of the same parent joins one group.</param>
-        private bool Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen, PendingFreeze? joined = null, ProcessIdentity? quarantinedParent = null)
+        private void Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen, PendingFreeze? joined = null, ProcessIdentity? quarantinedParent = null)
         {
             var now = DateTime.UtcNow;
             var key = (who.Pid, who.StartTimeUtc);
@@ -2013,7 +1972,7 @@ namespace Fabx.Core.Engine
             {
                 // Refused (explorer, a critical process) or gone: its children are left alone too.
                 SafeAlert(new EngineAlert(decision.Verdict, decision.Reason + " (no se pudo congelar)", who, ResourceOf(e), now));
-                return false;
+                return;
             }
             _frozen.Add(key);
             FreezeGroup group;
@@ -2059,11 +2018,6 @@ namespace Fabx.Core.Engine
             Save();
             Bump();
             SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, who, ResourceOf(e), now));
-
-            // An unsigned program run as administrator also stays without internet (§5.4), even if the
-            // user later trusts it to run.
-            return decision.Verdict == Verdict.FreezeAndWarnAdmin && PathRules.IsUserWritable(who.ImagePath)
-                && !Approvals.IsApproved(_state, ApprovalKind.Network, who, null) && MarkQuarantined(who);
         }
 
         /// <summary>The group of every shell or browser a program without internet started: its pid and start time, so a reused PID is another group.</summary>
@@ -2116,62 +2070,6 @@ namespace Fabx.Core.Engine
             return false;
         }
 
-        /// <summary>Paths of quarantined processes that are still the same process and still running.</summary>
-        private List<string> RunningQuarantinedImages()
-        {
-            lock (_gate)
-                return _quarantinedImages
-                    .Where(q => ProcessIdentity.Peek(q.Key.Pid) is { } live && (live.StartTimeUtc - q.Key.Start).Duration() <= SameStartTolerance)
-                    .Select(q => q.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        }
-
-        /// <summary>Records the quarantine (in memory and, by hash, in the state). False if it already was.</summary>
-        private bool MarkQuarantined(ProcessIdentity who)
-        {
-            if (!_quarantined.Add((who.Pid, who.StartTimeUtc))) return false;
-            if (who.ImagePath.Length > 0) _quarantinedImages[(who.Pid, who.StartTimeUtc)] = who.ImagePath;
-            if (who.Sha256.Length > 0 && !_state.QuarantinedNetwork.Contains(who.Sha256, StringComparer.OrdinalIgnoreCase))
-            {
-                _state.QuarantinedNetwork.Add(who.Sha256);
-                Save();
-            }
-            return true;
-        }
-
-        /// <summary>
-        /// Outside the lock. The program is frozen while its rule is created and thawed again (§5.4), so it
-        /// cannot connect in its first milliseconds; one that was already frozen stays frozen.
-        /// </summary>
-        /// <param name="heldAlready">FABX froze it when it was seen, to identify it: no second freeze, but thawed after the rule.</param>
-        private void ApplyQuarantine(SecurityEvent e, Decision decision, ProcessIdentity who, bool heldAlready)
-        {
-            bool alreadyFrozen;
-            lock (_gate) alreadyFrozen = _frozen.Contains((who.Pid, who.StartTimeUtc));
-            var frozenHere = heldAlready || (!alreadyFrozen && !IsNeverFreezeImage(who.ImagePath) && SafeFreeze(new[] { who.Pid }));
-            NetworkQuarantineResult result;
-            try { result = _actions.QuarantineNetwork(who); }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { result = NetworkQuarantineResult.Failed; }
-            if (frozenHere) SafeResume(who.Pid);
-            // Only a rule that really applies may be called "sin internet" (Review Focus 3).
-            var alert = result switch
-            {
-                NetworkQuarantineResult.Blocked => new EngineAlert(Verdict.QuarantineNetwork, decision.Reason, who, ResourceOf(e), DateTime.UtcNow),
-                NetworkQuarantineResult.NotEnforcing => KeepsInternet("el firewall de Windows está apagado o lo controla otro programa (la regla queda creada)"),
-                NetworkQuarantineResult.Failed => KeepsInternet("no se pudo crear la regla del firewall"),
-                _ => KeepsInternet("cuarentena de red no disponible"),
-            };
-            // Approved while its rule was being made: RecordNotice took the rule off again, and there is nothing to warn about.
-            if (result != NetworkQuarantineResult.Unavailable && !RecordNotice(who, result == NetworkQuarantineResult.Blocked, alert.Reason))
-            {
-                SafeAlert(new EngineAlert(Verdict.LogOnly, $"{Path.GetFileName(who.ImagePath)} ya estaba aprobado para internet: se quitó la regla que acababa de crearse", who, ResourceOf(e), DateTime.UtcNow));
-                return;
-            }
-            SafeAlert(alert);
-
-            EngineAlert KeepsInternet(string why) =>
-                new(Verdict.AlertOnly, $"{why}: este programa sin firma sigue con internet", who, ResourceOf(e), DateTime.UtcNow);
-        }
-
         /// <param name="identity">Who it is, when already identified; else what the engine remembers of it (no hashing under the lock).</param>
         /// <param name="quarantinedParent">For a QuarantinedChild member: the program without internet that started it.</param>
         private void AddPending(int pid, DateTime start, string imagePath, string reason, DateTime now, FreezeGroup group, MemberRole role, ProcessIdentity? identity,
@@ -2196,7 +2094,6 @@ namespace Fabx.Core.Engine
 
         private static FreezeKind KindOf(SecurityEvent e, Decision decision) =>
             decision.IncludeParent ? FreezeKind.BrowserDebug
-            : decision.Verdict == Verdict.FreezeAndWarnAdmin ? FreezeKind.AdminRun
             : decision.QuarantinedChild ? FreezeKind.QuarantinedChild
             : e is DecoyOpened ? FreezeKind.Decoy
             : e is GuardedFileOpened ? FreezeKind.GuardedFile
@@ -2249,8 +2146,7 @@ namespace Fabx.Core.Engine
         // A process that already exited cannot be frozen or cut off: what would have been done is reported.
         private static Decision AfterExit(Decision d) => d.Verdict switch
         {
-            Verdict.Freeze or Verdict.FreezeAndWarnAdmin => new Decision(Verdict.AlertOnly, d.Reason + " (el proceso ya había terminado; no se pudo congelar)"),
-            Verdict.QuarantineNetwork => new Decision(Verdict.Ignore, d.Reason),
+            Verdict.Freeze => new Decision(Verdict.AlertOnly, d.Reason + " (el proceso ya había terminado; no se pudo congelar)", SignedProgram: d.SignedProgram),
             _ => d,
         };
 
@@ -2258,7 +2154,7 @@ namespace Fabx.Core.Engine
         {
             Verdict.LogOnly => 1,
             Verdict.AlertOnly => 2,
-            Verdict.Freeze or Verdict.FreezeAndWarnAdmin => FreezeRank,
+            Verdict.Freeze => FreezeRank,
             _ => 0,
         };
 

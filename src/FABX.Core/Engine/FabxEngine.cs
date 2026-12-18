@@ -1916,6 +1916,11 @@ namespace Fabx.Core.Engine
                 DecoyOpened => true,
                 // Held by a real file's oplock: unless it is (by name) the file's own application, which must not wait.
                 GuardedFileOpened { Held: true } g => !g.Spec.Owners.Any(o => string.Equals(o.ExeName, ExeNameOf(live.ImagePath), StringComparison.OrdinalIgnoreCase)),
+                // A program from a folder the user can write to, with the exe name of a guarded file's application
+                // (chrome.exe, Discord.exe...): its start let go of that application's files at once, so it waits
+                // until it is identified; an impostor gets the files held again (NoteImpostor) before it runs on.
+                // Other starts are never held: starting a program has no consequence (0.3.0).
+                ProcessStarted => PathRules.IsUserWritable(live.ImagePath) && OwnerSpecs(ExeNameOf(live.ImagePath)).Count > 0,
                 _ => false,
             };
         }

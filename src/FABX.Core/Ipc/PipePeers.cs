@@ -58,10 +58,20 @@ namespace Fabx.Core.Ipc
         }
 
         /// <summary>The full path of the program that created the pipe the client is connected to.</summary>
+        /// <remarks>
+        /// Read from the process when this user may open it (an administrator, a test). A standard user may not open a process that
+        /// runs as SYSTEM: then, if that process is the one the service manager runs FABX's service in, the answer is that service's
+        /// program. Without this, the tray of every real install took FABX's service for another program and never connected.
+        /// </remarks>
         public static string? ServerImageOf(NamedPipeClientStream pipe)
         {
             if (!NativeMethods.GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid)) return null;
-            using var process = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, (int)pid);
+            return ImageOfProcess((int)pid) ?? ServiceImages.ImageIfServiceRunsIn(ServiceImages.FabxService, (int)pid);
+        }
+
+        private static string? ImageOfProcess(int pid)
+        {
+            using var process = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if (process.IsInvalid) return null;
             var size = 1024;
             var name = new StringBuilder(size);

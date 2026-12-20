@@ -100,7 +100,8 @@ namespace Fabx.Service.Tests
             Assert.True(created, "another console FABX is running");
             var (code, output) = RunServiceExe("--console", "--firewall-group", NewFirewallGroup(), "--only-descendants-of", System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
             Assert.Equal(2, code);
-            Assert.Contains("otro FABX", output);
+            // On a PC where FABX is installed and running, the service is the first reason it gives (it refuses for both).
+            Assert.Contains(Program.ServiceIsRunning() ? "Para el servicio FABX" : "otro FABX", output);
         }
     }
 }

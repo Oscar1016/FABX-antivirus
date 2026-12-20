@@ -1,6 +1,6 @@
 # FABX — Fake Antivirus Blocker by Xia
 
-> **Versión 0.3.0:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.3.0:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
+> **Versión 0.3.1:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.3.1:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
 
 **ES** — FABX es un bloqueador gratuito y de código abierto contra los programas que roban contraseñas, cookies, sesiones de Roblox y Discord y carteras de cripto en Windows 11. Pone cebos falsos donde buscan estos ladrones, vigila tus archivos reales y congela al instante al programa que intente robarlos, antes de que lea nada. No se mete en lo que instalas ni en lo que ejecutas: solo actúa cuando algo toca tus secretos. No sustituye a Windows Defender: úsalo junto a él.
 
@@ -31,7 +31,7 @@
 - la ventana principal (0.2.0): doble clic en el icono (una X verde) y ves si estás protegido, las tres capas y la actividad reciente;
 - solo actúa ante un robo (0.3.0): congela desde el primer día a los programas sin firma (o intérpretes como PowerShell) que tocan tus secretos o manejan tu navegador; los firmados solo avisan. Ya no congela instaladores ni deja sin internet a nada por precaución, y el aviso sale siempre delante.
 
-Versión actual: 0.3.0.
+Versión actual: 0.3.1.
 
 **EN** — Done:
 - feasibility tests: ETW + oplocks freeze the stealer before it reads a byte of the decoy (30/30);
@@ -54,14 +54,14 @@ Versión actual: 0.3.0.
 - the main window (0.2.0): double-click the icon (a green X) to see whether you are protected, the three layers and recent activity;
 - it only acts on theft (0.3.0): from day one it freezes unsigned programs (or interpreters such as PowerShell) that touch your secrets or drive your browser; signed ones only warn. It no longer freezes installers or cuts anything off the internet as a precaution, and its alert always comes to the front.
 
-Current version: 0.3.0.
+Current version: 0.3.1.
 
 ## Instalar
 
 **ES**
 - **Necesitas:** Windows 11 22H2 o posterior y .NET Framework 4.8.1 (viene con Windows 11 22H2). Si Smart App Control está **activado**, Windows bloquearía FABX (no está firmado): el instalador lo dice y no instala. FABX no te pide que lo apagues.
-- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.3.0-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
-- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.3.0-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
+- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.3.1-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
+- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.3.1-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
 - **Doble clic** en el `.msi`. Windows dirá "Windows protegió su PC" porque FABX no está firmado. Solo si el hash coincide: **Más información** y **Ejecutar de todas formas**.
 - **Acepta el aviso de Windows (UAC).** Se instala en `C:\Program Files\FABX` (la carpeta no se puede cambiar).
 - **Después:**
@@ -74,7 +74,7 @@ Current version: 0.3.0.
 ## Probar con el ladrón falso
 
 **ES**
-- Descarga `FABX-FakeStealer-0.3.0.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas).
+- Descarga `FABX-FakeStealer-0.3.1.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas).
 - Ejecuta `FABX.FakeStealer.exe`. Hace lo que haría un ladrón, pero sin hacer daño, y te cuenta en español qué pasó en cada capa:
   - intenta conectar con `192.0.2.1`, una dirección de documentación que no lleva a ningún sitio;
   - lee su propio archivo de prueba (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);
@@ -114,8 +114,8 @@ El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y v
 ## Install
 
 - **You need:** Windows 11 22H2 or later and .NET Framework 4.8.1 (it comes with Windows 11 22H2). If Smart App Control is **on**, Windows would block FABX (it is not signed): the installer says so and does not install. FABX never asks you to turn it off.
-- **Download** from the Releases page the `.msi` for your language (`FABX-0.3.0-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
-- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.3.0-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
+- **Download** from the Releases page the `.msi` for your language (`FABX-0.3.1-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
+- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.3.1-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
 - **Double-click** the `.msi`. Windows will say "Windows protected your PC" because FABX is not signed. Only if the hash matches: **More info**, then **Run anyway**. (On a Spanish Windows the text is "Windows protegió su PC", "Más información", "Ejecutar de todas formas".)
 - **Accept the Windows prompt (UAC).** It installs into `C:\Program Files\FABX` (the folder cannot be changed).
 - **Afterwards:**
@@ -127,7 +127,7 @@ El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y v
 
 ## Try it with the fake stealer
 
-- Download `FABX-FakeStealer-0.3.0.zip` and unzip it into a folder of yours (for example Downloads).
+- Download `FABX-FakeStealer-0.3.1.zip` and unzip it into a folder of yours (for example Downloads).
 - Run `FABX.FakeStealer.exe`. It does what a stealer would, harmlessly, and tells you (in Spanish) what happened in each layer:
   - it tries to connect to `192.0.2.1`, an address reserved for documentation that goes nowhere;
   - it reads its own test file (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);

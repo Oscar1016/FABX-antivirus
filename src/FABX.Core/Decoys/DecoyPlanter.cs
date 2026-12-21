@@ -165,12 +165,13 @@ namespace Fabx.Core.Decoys
                     parentPath = path;
                 }
 
-                var content = DecoyContent.Create(spec);
+                var content = DecoyContent.Create(spec, nowUtc);
                 var fileStatus = OpenRelative(parent, names[names.Length - 1], directory: false, create: true, spec.Hidden, out var fileHandle);
                 if (fileStatus != 0) { fileHandle.Dispose(); reason = Describe(fileStatus); return false; }
                 opened.Add((fileHandle, file, true));
                 if (!FinalPathIs(fileHandle, file)) { reason = PathChanged; return false; }
                 WriteAll(fileHandle, content);
+                BackDate(opened, nowUtc);
 
                 foreach (var (_, path, created) in opened)
                     if (created && !string.Equals(path, file, StringComparison.OrdinalIgnoreCase)) Record(state, path, CreatedKind.Folder, "", nowUtc);
@@ -188,6 +189,37 @@ namespace Fabx.Core.Decoys
                     opened[i].Handle.Dispose();
                 }
             }
+        }
+
+        // A decoy dated on the day FABX was installed is the first one a thief skips: it looks as old as 60 to 850 days.
+        private const int MinAgeDays = 60;
+        private const int MaxFileAgeDays = 850;
+        private const int MaxAgeDays = 900;
+
+        /// <summary>
+        /// Gives the new file one random moment between 60 and 850 days ago (created, written and read), and the folders FABX made for it
+        /// older still (each a little older than what is inside it, never more than 900 days). Through the handles already open, after the
+        /// last write: the times then stay. Best effort: a decoy whose times cannot be set is still a decoy.
+        /// </summary>
+        private static void BackDate(List<(SafeFileHandle Handle, string Path, bool Created)> opened, DateTime nowUtc)
+        {
+            var moment = nowUtc.AddSeconds(-(MinAgeDays * 86400L + DecoyContent.RandomBelow((MaxFileAgeDays - MinAgeDays) * 86400)));
+            SetTimes(opened[opened.Count - 1].Handle, moment);
+            var floor = nowUtc.AddDays(-MaxAgeDays);
+            for (var i = opened.Count - 2; i >= 1; i--)   // inside out; opened[0] is the folder that already existed
+            {
+                moment = moment.AddSeconds(-(3600 + DecoyContent.RandomBelow(10 * 86400)));
+                if (moment < floor) moment = floor;
+                if (opened[i].Created) SetTimes(opened[i].Handle, moment);
+            }
+        }
+
+        // Attributes 0 and change time 0: left as they are (a hidden decoy stays hidden and system).
+        private static void SetTimes(SafeFileHandle handle, DateTime utc)
+        {
+            var time = utc.ToFileTimeUtc();
+            var basic = new FILE_BASIC_INFO { CreationTime = time, LastAccessTime = time, LastWriteTime = time };
+            SetFileInformationByHandle(handle, FileBasicInfo, ref basic, Marshal.SizeOf<FILE_BASIC_INFO>());
         }
 
         /// <summary>Removes every decoy and folder FABX created (uninstall, <c>--retire-decoys</c>).</summary>
@@ -354,7 +386,7 @@ namespace Fabx.Core.Decoys
                     ObjectName = nameAddress,
                     Attributes = OBJ_CASE_INSENSITIVE,
                 };
-                var access = directory ? FolderAccess | DELETE : GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE;
+                var access = directory ? FolderAccess | DELETE | FILE_WRITE_ATTRIBUTES : GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE;
                 var options = FILE_SYNCHRONOUS_IO_NONALERT | NT_FILE_OPEN_REPARSE_POINT | (directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE);
                 var fileAttributes = hidden ? HiddenAndSystem : FILE_ATTRIBUTE_NORMAL;
                 return NtCreateFile(out handle, access, ref attributes, out _, IntPtr.Zero, fileAttributes,

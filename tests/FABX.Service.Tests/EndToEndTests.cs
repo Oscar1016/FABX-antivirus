@@ -19,7 +19,7 @@ namespace Fabx.Service.Tests
         public EndToEndTests(Xunit.Abstractions.ITestOutputHelper output) => _output = output;
 
         [Fact, Trait("Category", "RequiresAdmin")]
-        public void Fake_stealer_is_frozen_at_the_decoy_and_keeps_its_internet()
+        public void Fake_stealer_is_frozen_at_the_decoy_and_loses_its_internet_while_frozen()
         {
             Elevation.RequireAdmin();
             var stealer = CopyToOwnFolder("FABX.FakeStealer.exe", "FABX.Core.dll");   // user-writable folder, unsigned
@@ -43,8 +43,8 @@ namespace Fabx.Service.Tests
                 Thread.Sleep(2500);
                 Assert.DoesNotContain(output, l => l.Contains("he podido abrir el cebo"));
                 Assert.True(IsSuspended(p));
-                // FABX freezes whoever touches a secret, from the first day; it does not cut a new program's internet by precaution.
-                Assert.DoesNotContain(stealer, new WindowsFirewallQuarantine(group).BlockedPaths()!, StringComparer.OrdinalIgnoreCase);
+                // Caught touching a secret: frozen, and cut off from the internet too (not by precaution: a thief somebody wakes cannot send).
+                Assert.Contains(stealer, new WindowsFirewallQuarantine(group).BlockedPaths()!, StringComparer.OrdinalIgnoreCase);
             }
             finally
             {
@@ -55,6 +55,55 @@ namespace Fabx.Service.Tests
                 }
                 ResumeEverythingFrozen(state, _output.WriteLine);
                 if (p is { HasExited: false }) p.Kill();
+                new WindowsFirewallQuarantine(group).RemoveAll();
+            }
+        }
+
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void A_frozen_thief_that_another_program_wakes_is_closed_within_two_seconds()
+        {
+            Elevation.RequireAdmin();
+            var stealer = CopyToOwnFolder("FABX.FakeStealer.exe", "FABX.Core.dll");   // its own copy: FABX moves the culprit's file to the quarantine
+            var root = TempFiles.NewPath("Exodus");
+            var decoy = Path.Combine(root, @"exodus.wallet\seed.seco");
+            var config = WriteConfig(new DecoySpec { Path = decoy, Root = root, Content = "binary", Label = "cartera de prueba" });
+            var state = TempFiles.NewDir("state");
+            var group = NewFirewallGroup();
+            Seed(state);
+            using var service = StartServiceExe(ConsoleArgs(config, state, group));
+            var lines = ReadLines(service);
+            Process? thief = null;
+            try
+            {
+                var seen = new System.Collections.Generic.List<string>();
+                Assert.True(WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(30), seen), string.Join(" | ", seen));
+                thief = StartWithOutput(stealer, $"--config \"{config}\" --test-file \"{TempFiles.NewPath("vigilado.txt")}\" --wait-ms 60000", out _);
+                Assert.True(SpinWait.SpinUntil(() => IsSuspended(thief), 20000), "FABX did not freeze the fake stealer");
+
+                // A second program of the same user wakes it (NtResumeProcess): FABX must notice at once and close it.
+                using (var waker = Fabx.Core.Tests.TestHelper.Start("resume", thief.Id.ToString()))
+                    Assert.True(waker.WaitForExit(10000));
+                var woken = DateTime.UtcNow;
+                Assert.True(thief.WaitForExit(2000), "the woken thief was not closed within 2 s");
+                Assert.True(DateTime.UtcNow - woken < TimeSpan.FromSeconds(2.5));
+                Assert.Equal(1, thief.ExitCode);   // ended by FABX, not by itself
+
+                service.StandardInput.WriteLine();
+                Assert.True(service.WaitForExit(5000));
+                var history = File.ReadAllText(Path.Combine(state, "history.jsonl"));
+                Assert.Contains("Otro programa intentó descongelar a FABX.FakeStealer.exe", history);
+                Assert.Empty(new StateStore(state).Load().Pending);
+                Assert.False(File.Exists(stealer), "its file should be in the quarantine");
+            }
+            finally
+            {
+                if (!service.HasExited)
+                {
+                    service.StandardInput.WriteLine();
+                    if (!service.WaitForExit(5000)) service.Kill();
+                }
+                ResumeEverythingFrozen(state, _output.WriteLine);
+                if (thief is { HasExited: false }) thief.Kill();
                 new WindowsFirewallQuarantine(group).RemoveAll();
             }
         }

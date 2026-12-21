@@ -14,7 +14,7 @@ using Xunit;
 
 namespace Fabx.Core.Tests
 {
-    public class FabxEngineTests
+    public partial class FabxEngineTests
     {
         [Fact] // Review Focus 4
         public void Burst_of_decoy_opens_freezes_and_alerts_once()
@@ -42,7 +42,8 @@ namespace Fabx.Core.Tests
                 Thread.Sleep(100);
                 for (var i = 0; i < 20; i++) engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, $@"C:\cebo{i}", "cebo"), who: null);
                 Assert.Single(fake.Frozen);
-                Assert.Single(fake.Alerts);
+                Assert.Single(fake.Alerts, a => a.Verdict == Verdict.Freeze);
+                Assert.Single(fake.Quarantined);   // cut off from the internet once, too
             }
             finally { p.Kill(); }
         }
@@ -120,7 +121,7 @@ namespace Fabx.Core.Tests
             {
                 Thread.Sleep(200);
                 var actions = new DefaultEngineActions(new History(TempFiles.NewDir("h")));
-                Assert.False(actions.Freeze(new[] { 4, child.Id }));   // System: always refused
+                Assert.False(actions.Freeze(new[] { new ProcessKey(4, DateTime.UtcNow), Key(child) }));   // System: always refused
                 Assert.False(IsSuspended(child));
             }
             finally { ProcessFreezer.Resume(child.Id); child.Kill(); }
@@ -135,9 +136,9 @@ namespace Fabx.Core.Tests
             {
                 Thread.Sleep(200);
                 var actions = new RecordingActions(new DefaultEngineActions(new History(TempFiles.NewDir("h"))));
-                Assert.False(actions.Freeze(new[] { other.Id }));
+                Assert.False(actions.Freeze(new[] { Key(other) }));
                 Assert.False(IsSuspended(other));
-                Assert.True(actions.Freeze(new[] { helper.Id }));
+                Assert.True(actions.Freeze(new[] { Key(helper) }));
                 Assert.True(IsSuspended(helper));
             }
             finally
@@ -193,125 +194,6 @@ namespace Fabx.Core.Tests
             Assert.NotNull(guarded.Match(Path.Combine(folder, "000099.ldb")));   // created after start
             Assert.Null(guarded.Match(Path.Combine(folder, "LOG")));
             Assert.Contains(folder, guarded.Folders, StringComparer.OrdinalIgnoreCase);
-        }
-
-        [Fact]
-        public void Quarantine_is_remembered_and_its_script_host_child_is_frozen()
-        {
-            var (engine, fake) = NewEngine();
-            using var parent = TestHelper.Start("wait");
-            try
-            {
-                var who = StandardUser(parent.Id)!;   // unsigned, in a temp folder → no internet
-                Seed(engine, who);   // an old state: this program was left without internet
-                Assert.Contains(who.Sha256, engine.CurrentState.QuarantinedNetwork);
-
-                var shell = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Windows\System32\cmd.exe", "EE",
-                    new SignatureInfo(SignatureState.Valid, "Microsoft Windows"), DateTime.UtcNow);
-                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
-                Assert.Contains(fake.Frozen, pids => pids.Contains(shell.Pid));
-                Assert.Equal(FreezeKind.QuarantinedChild, Assert.Single(engine.CurrentState.Pending, x => x.Pid == shell.Pid).Kind);
-            }
-            finally { parent.Kill(); }
-        }
-
-        private static ProcessIdentity Shell(Process parent, int offset) =>
-            new(parent.Id + 100_000 + offset, parent.Id, @"C:\Windows\System32\cmd.exe", "EE", new SignatureInfo(SignatureState.Valid, "Microsoft Windows"), DateTime.UtcNow);
-
-        [Fact] // I1: the alert must name the program without internet that started the shell
-        public void Status_of_a_shell_of_a_quarantined_program_names_that_program()
-        {
-            var (engine, _) = NewEngine();
-            using var parent = TestHelper.Start("wait");
-            try
-            {
-                var who = StandardUser(parent.Id)!;
-                Seed(engine, who);
-                var shell = Shell(parent, 0);
-                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
-
-                var group = Assert.Single(engine.Status(null).Frozen);
-                Assert.Equal(FreezeKind.QuarantinedChild, group.Kind);
-                Assert.Equal(FabxEngine.QuarantinedGroupKey(who), group.Group);
-                Assert.Null(group.Launcher);   // no invented launcher
-                Assert.Equal(shell.Pid, group.Culprit.Pid);
-                var parentView = Assert.IsType<MemberView>(group.Parent);
-                Assert.Equal(parent.Id, parentView.Pid);
-                Assert.Equal(who.ImagePath, parentView.ImagePath, ignoreCase: true);
-                Assert.Equal(who.Sha256, parentView.Sha256);
-                Assert.Equal(who.StartTimeUtc, parentView.StartTimeUtc);
-                Assert.Equal(nameof(SignatureState.Unsigned), parentView.SignatureState);
-                // Saved with the member (and read back).
-                var saved = Assert.Single(engine.CurrentState.Pending, p => p.Pid == shell.Pid);
-                Assert.Equal((parent.Id, who.Sha256), (saved.ParentPid, saved.ParentSha256));
-            }
-            finally { parent.Kill(); }
-        }
-
-        [Fact] // I1: 30 "cmd /c" are one alert, not 30 windows
-        public void Two_shells_of_one_quarantined_program_are_one_group_and_both_are_members()
-        {
-            var (engine, fake) = NewEngine();
-            using var parent = TestHelper.Start("wait");
-            try
-            {
-                Seed(engine, StandardUser(parent.Id)!);
-                var first = Shell(parent, 0);
-                var second = Shell(parent, 1);
-                engine.Handle(new ProcessStarted(first.Pid, DateTime.UtcNow, parent.Id), first);
-                engine.Handle(new ProcessStarted(second.Pid, DateTime.UtcNow, parent.Id), second);
-
-                var group = Assert.Single(engine.Status(null).Frozen);
-                Assert.Equal(new[] { first.Pid, second.Pid }, group.Members.Select(m => m.Pid).OrderBy(x => x));
-                Assert.Equal(MemberRole.Culprit, engine.CurrentState.Pending.Single(p => p.Pid == first.Pid).Role);
-                Assert.Equal(MemberRole.Child, engine.CurrentState.Pending.Single(p => p.Pid == second.Pid).Role);
-                Assert.Contains(fake.Frozen, pids => pids.Contains(second.Pid));
-                Assert.Equal(parent.Id, engine.CurrentState.Pending.Single(p => p.Pid == second.Pid).ParentPid);
-            }
-            finally { parent.Kill(); }
-        }
-
-        [Fact] // I1: "Cerrar" ends the frozen shells and the program without internet; it moves no file
-        public void Close_of_shells_of_a_quarantined_program_kills_the_program_too()
-        {
-            var (engine, fake) = NewEngine();
-            using var parent = TestHelper.Start("wait");
-            try
-            {
-                var who = StandardUser(parent.Id)!;
-                Seed(engine, who);
-                var first = Shell(parent, 0);
-                var second = Shell(parent, 1);
-                engine.Handle(new ProcessStarted(first.Pid, DateTime.UtcNow, parent.Id), first);
-                engine.Handle(new ProcessStarted(second.Pid, DateTime.UtcNow, parent.Id), second);
-
-                Assert.Equal(GroupOutcome.Done, engine.Close(FabxEngine.QuarantinedGroupKey(who)));
-                Assert.Contains(fake.Killed, k => k.Pid == parent.Id && k.Start == who.StartTimeUtc);
-                // (The shells' PIDs here are made up, so they count as already ended: only the real parent is killed.)
-                Assert.DoesNotContain(fake.Calls, c => c.StartsWith("quarantinefile"));
-                Assert.Empty(engine.Status(null).Frozen);
-            }
-            finally { parent.Kill(); }
-        }
-
-        [Fact] // I1: never kill a PID that is no longer the program that was shown
-        public void Close_does_not_kill_a_parent_whose_pid_is_another_process_now()
-        {
-            var (engine, fake) = NewEngine();
-            using var parent = TestHelper.Start("wait");
-            try
-            {
-                Seed(engine, StandardUser(parent.Id)!);
-                var shell = Shell(parent, 0);
-                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
-                var member = engine.CurrentState.Pending.Single(p => p.Pid == shell.Pid);
-                member.ParentStartUtc = member.ParentStartUtc.AddHours(-3);   // as if the PID had been reused
-
-                engine.Close(member.GroupKey);
-                Assert.DoesNotContain(fake.Killed, k => k.Pid == parent.Id);
-                Assert.Contains(fake.Alerts, a => a.Reason.Contains("ya había terminado"));
-            }
-            finally { parent.Kill(); }
         }
 
         [Fact] // Plan 3 and 4 state files have no parent fields
@@ -373,24 +255,6 @@ namespace Fabx.Core.Tests
             for (var i = 0; i < 6000; i++) h.Append(SampleAlert(new string('x', 200)));
             Assert.False(File.Exists(Path.Combine(dir, "history.1.jsonl")));
             Assert.Equal(5_000_000, History.DefaultMaxFileBytes);
-        }
-
-        [Fact] // review (minor): once the user gives the parent internet, its shells are no longer frozen
-        public void Script_host_of_a_quarantined_parent_that_was_approved_later_is_not_frozen()
-        {
-            var (engine, fake) = NewEngine();
-            using var parent = TestHelper.Start("wait");
-            try
-            {
-                var who = StandardUser(parent.Id)!;
-                Seed(engine, who);
-                engine.CurrentState.Approvals.Add(Approvals.For(ApprovalKind.Network, who, null));
-                var shell = new ProcessIdentity(parent.Id + 100_000, parent.Id, @"C:\Windows\System32\cmd.exe", "EE",
-                    new SignatureInfo(SignatureState.Valid, "Microsoft Windows"), DateTime.UtcNow);
-                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
-                Assert.DoesNotContain(fake.Frozen, pids => pids.Contains(shell.Pid));   // the parent was only frozen while its rule was created
-            }
-            finally { parent.Kill(); }
         }
 
         [Fact]
@@ -856,7 +720,7 @@ namespace Fabx.Core.Tests
             try
             {
                 Thread.Sleep(100);
-                Assert.True(ProcessFreezer.Suspend(p.Id));
+                Assert.True(Suspension.Suspend(p));
                 var who = StandardUser(p.Id)!;
                 engine.CurrentState.Pending.Add(new PendingFreeze { Pid = p.Id, StartTimeUtc = who.StartTimeUtc, ImagePath = who.ImagePath, Reason = "antes" });
                 engine.RecoverPending();
@@ -1547,26 +1411,6 @@ namespace Fabx.Core.Tests
             Assert.Contains(path, fake.Blocked);
             Assert.Empty(engine.CurrentState.PendingUnblocks);
             Assert.Contains(engine.CurrentState.NetworkNotices, n => n.Id == ShaB);
-        }
-
-        [Fact] // N1: a shell joining a group that lost its culprit becomes the culprit
-        public void A_shell_joining_a_group_without_a_culprit_becomes_its_culprit()
-        {
-            var (engine, _) = NewEngine();
-            using var parent = TestHelper.Start("wait");
-            try
-            {
-                var who = StandardUser(parent.Id)!;
-                Seed(engine, who);
-                var key = FabxEngine.QuarantinedGroupKey(who);
-                engine.CurrentState.Pending.Add(new PendingFreeze { Pid = 987_540, StartTimeUtc = DateTime.UtcNow, ImagePath = @"C:\Windows\System32\cmd.exe", Group = key, Kind = FreezeKind.QuarantinedChild, Role = MemberRole.Child });
-                var shell = Shell(parent, 5);
-                engine.Handle(new ProcessStarted(shell.Pid, DateTime.UtcNow, parent.Id), shell);
-                Assert.Equal(MemberRole.Culprit, engine.CurrentState.Pending.Single(p => p.Pid == shell.Pid).Role);
-                Assert.Equal(shell.Pid, Assert.Single(engine.Status(null).Frozen).Culprit.Pid);
-                Assert.False(engine.Status(null).Frozen.Single().SubjectMissing);
-            }
-            finally { parent.Kill(); }
         }
 
         [Fact] // N4
@@ -2321,7 +2165,7 @@ namespace Fabx.Core.Tests
                 engine.Handle(new DecoyOpened(p.Id, DateTime.UtcNow, @"C:\cebo", "cebo"), StandardUser(p.Id));
                 Assert.Equal(p.Id, fake.Frozen.Single().Single());
                 Assert.Equal(FreezeKind.Decoy, Assert.Single(engine.CurrentState.Pending).Kind);
-                Assert.Empty(fake.Quarantined);   // frozen, not cut off from the internet
+                Assert.Equal(p.Id, Assert.Single(fake.Quarantined).Pid);   // frozen and, being caught, cut off from the internet
             }
             finally { p.Kill(); }
         }
@@ -2577,6 +2421,8 @@ namespace Fabx.Core.Tests
         /// The live process as an ordinary (not elevated) program, whatever the test runs as. On a GitHub runner every process is
         /// elevated, and an elevated unsigned program is the AdminRun case, not the ordinary case these tests mean.
         /// </summary>
+        internal static ProcessKey Key(Process p) => new(p.Id, p.StartTime.ToUniversalTime());
+
         internal static ProcessIdentity? StandardUser(int pid, DateTime? notStartedAfterUtc = null) =>
             ProcessIdentity.Capture(pid, notStartedAfterUtc) is { } captured ? captured with { IsElevated = false } : null;
 
@@ -2600,7 +2446,7 @@ namespace Fabx.Core.Tests
 
         private static bool IsSuspended(Process p) => Suspension.IsFrozen(p);
 
-        private static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false,
+        internal static (FabxEngine Engine, FakeActions Fake) NewEngine(string? configError = null, bool corruptState = false,
             FabxConfig? config = null, UserProfile? profile = null, int? onlyDescendantsOf = null, string? stateDir = null)
         {
             config ??= FabxConfig.SafeDefault();
@@ -2629,14 +2475,33 @@ namespace Fabx.Core.Tests
         /// <summary>"freeze &lt;pids&gt;", "resume &lt;pid&gt;", "quarantine &lt;pid&gt;", in order.</summary>
         public List<string> Calls { get; } = new();
 
-        public bool Freeze(IReadOnlyList<int> pids) { lock (Frozen) { Frozen.Add(pids.ToList()); Calls.Add("freeze " + string.Join(" ", pids)); } return true; }
+        public bool Freeze(IReadOnlyList<ProcessKey> processes)
+        {
+            var pids = processes.Select(k => k.Pid).ToList();
+            lock (Frozen) { Frozen.Add(pids); FrozenKeys.AddRange(processes); Calls.Add("freeze " + string.Join(" ", pids)); }
+            return true;
+        }
+        /// <summary>Every process asked to be frozen, with the start time the engine passed.</summary>
+        public List<ProcessKey> FrozenKeys { get; } = new();
         public bool Resume(int pid) { lock (Frozen) { Resumed.Add(pid); Calls.Add("resume " + pid); } return true; }
         /// <summary>What the next thaws and kills report (false: the process could not be thawed or ended).</summary>
         public bool ResumeFullyResult { get; set; } = true;
         public bool KillResult { get; set; } = true;
-        public bool ResumeFully(int pid, DateTime startUtc) { lock (Frozen) Calls.Add("resumefully " + pid); return ResumeFullyResult; }
+        /// <summary>Runs inside <see cref="ResumeFully"/>, before it answers (the watchdog's timer firing while FABX thaws a member).</summary>
+        public Action<int>? OnResumeFully { get; set; }
+        public bool ResumeFully(int pid, DateTime startUtc) { lock (Frozen) Calls.Add("resumefully " + pid); OnResumeFully?.Invoke(pid); return ResumeFullyResult; }
         public bool Kill(int pid, DateTime startUtc) { lock (Frozen) { Calls.Add("kill " + pid); Killed.Add((pid, startUtc)); } return KillResult; }
         public List<(int Pid, DateTime Start)> Killed { get; } = new();
+        /// <summary>Processes the watchdog should find woken (somebody resumed them).</summary>
+        public HashSet<int> NotFrozen { get; } = new();
+        public int IsFrozenCalls;
+        /// <summary>Runs inside <see cref="IsFrozen"/>, outside any lock of the fake.</summary>
+        public Action<int>? IsFrozenHook { get; set; }
+        public bool IsFrozen(int pid, DateTime startUtc)
+        {
+            IsFrozenHook?.Invoke(pid);
+            lock (Frozen) { IsFrozenCalls++; return !NotFrozen.Contains(pid); }
+        }
         /// <summary>The paths with a firewall rule: added by the quarantines that worked, removed by <see cref="Unblock"/>.</summary>
         public List<string> Blocked { get; } = new();
         public List<string> Unblocked { get; } = new();
@@ -2665,6 +2530,11 @@ namespace Fabx.Core.Tests
         public NetworkQuarantineResult QuarantineResult { get; set; } = NetworkQuarantineResult.Blocked;
         /// <summary>Runs inside the quarantine call, before its rule exists (a decision made in the meantime).</summary>
         public Action<ProcessIdentity>? OnQuarantine { get; set; }
+        public int CutConnections(int pid)
+        {
+            lock (Frozen) Calls.Add("cutconnections " + pid);
+            return 0;
+        }
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {
             OnQuarantine?.Invoke(who);
@@ -2702,13 +2572,15 @@ namespace Fabx.Core.Tests
         public List<IReadOnlyList<int>> Frozen { get; } = new();
         public List<EngineAlert> Alerts { get; } = new();
 
-        public bool Freeze(IReadOnlyList<int> pids)
+        public bool Freeze(IReadOnlyList<ProcessKey> processes)
         {
-            lock (Frozen) Frozen.Add(pids.ToList());
+            lock (Frozen) Frozen.Add(processes.Select(k => k.Pid).ToList());
             // Someone else's culprit is refused like a protected process: the engine then reports it unfrozen.
-            if (pids.Count == 0 || !IsTestHelper(pids[0])) return false;
-            return _inner.Freeze(pids.Where(IsTestHelper).ToList());
+            if (processes.Count == 0 || !IsTestHelper(processes[0].Pid)) return false;
+            return _inner.Freeze(processes.Where(k => IsTestHelper(k.Pid)).ToList());
         }
+
+        public bool IsFrozen(int pid, DateTime startUtc) => _inner.IsFrozen(pid, startUtc);
 
         private static bool IsTestHelper(int pid) =>
             string.Equals(ProcessIdentity.ImagePathOf(pid), Path.GetFullPath(TestHelper.Path), StringComparison.OrdinalIgnoreCase);
@@ -2719,6 +2591,7 @@ namespace Fabx.Core.Tests
         public bool Unblock(string imagePath) => _inner.Unblock(imagePath);
         public IReadOnlyList<string>? BlockedPaths() => _inner.BlockedPaths();
         public FileQuarantineOutcome QuarantineFile(string path, string sha256) => _inner.QuarantineFile(path, sha256);
+        public int CutConnections(int pid) => _inner.CutConnections(pid);
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => _inner.QuarantineNetwork(who);
         public void Alert(EngineAlert alert) { lock (Alerts) Alerts.Add(alert); _inner.Alert(alert); }
         public SelfCheckResult SelfCheck(IReadOnlyCollection<string> runningQuarantined) => _inner.SelfCheck(runningQuarantined);
@@ -2879,6 +2752,7 @@ namespace Fabx.Core.Tests
         {
             var store = new StateStore(directory ?? TempFiles.NewDir("s"));
             var state = store.Load();
+            state.DecoyGeneration = FabxState.CurrentDecoyGeneration;   // these decoys are not from an older FABX: they must not be renewed at start
             state.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
             store.Save(state);
             return store;
@@ -2889,6 +2763,7 @@ namespace Fabx.Core.Tests
         {
             var store = new StateStore(TempFiles.NewDir("s"));
             var state = store.Load();
+            state.DecoyGeneration = FabxState.CurrentDecoyGeneration;
             seed?.Invoke(state);
             store.Save(state);
             fake = new RecordingActions(new DefaultEngineActions(new History(TempFiles.NewDir("h"))));

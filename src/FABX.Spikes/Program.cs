@@ -102,7 +102,7 @@ namespace Fabx.Spikes
                     if (events.TryTake(out var e, 2000, ct))
                     {
                         breakToEvent.Add((e.ReceivedUtc - breakAt).TotalMilliseconds);
-                        if (ProcessFreezer.Suspend(e.Pid))
+                        if (ProcessFreezer.Suspend(e.Pid, Fabx.Core.Identity.ProcessIdentity.StartTimeOf(e.Pid) ?? default))
                         {
                             frozenPid = e.Pid;
                             frozenAt = DateTime.UtcNow;

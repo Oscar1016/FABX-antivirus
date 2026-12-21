@@ -14,8 +14,8 @@ namespace Fabx.Core.Tests
             {
                 Thread.Sleep(300);
                 Assert.False(Suspension.IsFrozen(p));
-                Assert.True(ProcessFreezer.Suspend(p.Id));
-                Assert.True(ProcessFreezer.Suspend(p.Id));   // suspensions nest
+                Assert.True(Suspension.Suspend(p));
+                Assert.True(Suspension.Suspend(p));   // suspensions nest
                 Assert.True(Suspension.IsFrozen(p));
                 ProcessFreezer.Resume(p.Id);
                 Assert.True(Suspension.IsFrozen(p));

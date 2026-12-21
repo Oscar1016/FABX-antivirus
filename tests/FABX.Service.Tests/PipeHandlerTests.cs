@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Fabx.Core.Config;
 using Fabx.Core.Engine;
+using Fabx.Core.Freezing;
 using Fabx.Core.Identity;
 using Fabx.Core.Ipc;
 using Fabx.Core.Network;
@@ -26,11 +27,13 @@ namespace Fabx.Service.Tests
         private sealed class Stub : IEngineActions
         {
             public readonly List<string> Calls = new();
-            public bool Freeze(IReadOnlyList<int> pids) { Calls.Add("freeze"); return true; }
+            public bool Freeze(IReadOnlyList<ProcessKey> processes) { Calls.Add("freeze"); return true; }
+            public bool IsFrozen(int pid, DateTime startUtc) => true;
             public bool Resume(int pid) { Calls.Add("resume " + pid); return true; }
             public bool ResumeFully(int pid, DateTime startUtc) { Calls.Add("resumefully " + pid); return true; }
             public bool Kill(int pid, DateTime startUtc) { Calls.Add("kill " + pid); return true; }
             public FileQuarantineOutcome QuarantineFile(string path, string sha256) => new(QuarantineFileResult.Failed);
+            public int CutConnections(int pid) => 0;
             public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who) => NetworkQuarantineResult.Blocked;
             /// <summary>The paths that have a rule: removed by <see cref="Unblock"/> unless <see cref="UnblockWorks"/> is false.</summary>
             public readonly List<string> Blocked = new();

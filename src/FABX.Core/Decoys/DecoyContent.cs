@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Fabx.Core.Config;
@@ -24,12 +26,15 @@ namespace Fabx.Core.Decoys
         private const int PageSize = 4096;
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
-        public static byte[] Create(DecoySpec spec)
+        public static byte[] Create(DecoySpec spec) => Create(spec, DateTime.UtcNow);
+
+        /// <param name="nowUtc">The "now" the {unix} and {date} placeholders look back from.</param>
+        public static byte[] Create(DecoySpec spec, DateTime nowUtc)
         {
             switch (spec.Content)
             {
                 case Sqlite: return EmptySqliteDatabase();
-                case Text: return Utf8NoBom.GetBytes(FillTemplate(spec.Text ?? ""));
+                case Text: return Utf8NoBom.GetBytes(FillTemplate(PickTemplate(spec), nowUtc));
                 default: return RandomBytes(spec.Size is >= MinSize and <= MaxSize ? spec.Size : DefaultSize);
             }
         }
@@ -61,18 +66,59 @@ namespace Fabx.Core.Decoys
             return (int)((BitConverter.ToUInt32(bytes, 0) % 1000000u) + 1u);
         }
 
-        private static string FillTemplate(string template)
+        private const string UnixToken = "{unix}";
+        private const string DateToken = "{date}";
+        private const string DigitToken = "{n}";
+        private const int LookBackDays = 730;
+
+        /// <summary>One of the spec's texts (<see cref="DecoySpec.Text"/> and <see cref="DecoySpec.Texts"/>), at random: no fixed string betrays the decoys.</summary>
+        private static string PickTemplate(DecoySpec spec)
+        {
+            var candidates = new System.Collections.Generic.List<string>();
+            if (!string.IsNullOrEmpty(spec.Text)) candidates.Add(spec.Text);
+            candidates.AddRange(spec.Texts.Where(t => !string.IsNullOrEmpty(t)));
+            return candidates.Count == 0 ? "" : candidates[RandomBelow(candidates.Count)];
+        }
+
+        private static string FillTemplate(string template, DateTime nowUtc)
         {
             var text = new StringBuilder(template.Length + 32);
             var at = 0;
-            while (true)
+            while (at < template.Length)
             {
-                var hit = template.IndexOf(RandToken, at, StringComparison.Ordinal);
-                if (hit < 0) break;
-                text.Append(template, at, hit - at).Append(RandomAlphanumerics(RandLength));
-                at = hit + RandToken.Length;
+                var open = template.IndexOf('{', at);
+                if (open < 0) break;
+                text.Append(template, at, open - at);
+                at = open;
+                if (StartsWith(template, at, RandToken)) { text.Append(RandomAlphanumerics(RandLength)); at += RandToken.Length; }
+                else if (StartsWith(template, at, UnixToken)) { text.Append(RandomUnixTime(nowUtc).ToString(CultureInfo.InvariantCulture)); at += UnixToken.Length; }
+                else if (StartsWith(template, at, DateToken)) { text.Append(RandomMoment(nowUtc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)); at += DateToken.Length; }
+                else if (StartsWith(template, at, DigitToken)) { text.Append((char)('1' + RandomBelow(9))); at += DigitToken.Length; }
+                else { text.Append('{'); at++; }   // JSON braces and the like
             }
             return text.Append(template, at, template.Length - at).ToString();
+        }
+
+        private static bool StartsWith(string text, int at, string token) => string.CompareOrdinal(text, at, token, 0, token.Length) == 0;
+
+        // A random moment between two years ago and now.
+        private static DateTime RandomMoment(DateTime nowUtc) => nowUtc.AddSeconds(-RandomBelow(LookBackDays * 86400));
+
+        private static long RandomUnixTime(DateTime nowUtc) => (long)(RandomMoment(nowUtc).ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+
+        /// <summary>A uniformly random number from 0 to <paramref name="limit"/> - 1 (no modulo bias).</summary>
+        internal static int RandomBelow(int limit)
+        {
+            if (limit <= 1) return 0;
+            var bytes = new byte[4];
+            var ceiling = uint.MaxValue - (uint.MaxValue % (uint)limit);
+            using var rng = RandomNumberGenerator.Create();
+            while (true)
+            {
+                rng.GetBytes(bytes);
+                var value = BitConverter.ToUInt32(bytes, 0);
+                if (value < ceiling) return (int)(value % (uint)limit);
+            }
         }
 
         private static string RandomAlphanumerics(int count)

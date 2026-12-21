@@ -22,6 +22,7 @@ namespace Fabx.TestHelper
                 case "tick" when args.Length == 2: return Tick(args[1]);
                 case "open" when args.Length == 3: return Open(args[1], args[2]);
                 case "wait": Thread.Sleep(Timeout.Infinite); return 0;
+                case "resume" when args.Length == 2: return Resume(args[1]);
                 case "connect" when args.Length == 4: return Connect(args[1], args[2], args[3]);
                 case "hold" when args.Length == 3: return Hold(args[1], args[2]);
                 case "pipe" when args.Length >= 3: return Pipe(args);
@@ -70,6 +71,14 @@ namespace Fabx.TestHelper
                 Console.Error.WriteLine(e.GetType().Name + ": " + e.Message);
                 return 2;
             }
+        }
+
+        // resume <pid>: wakes a frozen process with NtResumeProcess, as any program of the same user can (a thief's "watchdog" does it).
+        // Exit 0 if it was resumed, 1 if not, 3 on a usage error. Tests only ever give it a process they froze themselves.
+        private static int Resume(string pid)
+        {
+            if (!int.TryParse(pid, NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return UsageError("resume needs a PID");
+            return Fabx.Core.Freezing.ProcessFreezer.Resume(id) ? 0 : 1;
         }
 
         // Appends an increasing counter to the file every 10 ms, forever.
@@ -176,7 +185,7 @@ namespace Fabx.TestHelper
 
         private static int Usage()
         {
-            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | pipe <serverExe> <op> [id] [--folder] [--expected <path>] | single-instance");
+            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | resume <pid> | pipe <serverExe> <op> [id] [--folder] [--expected <path>] | single-instance");
             return 1;
         }
     }

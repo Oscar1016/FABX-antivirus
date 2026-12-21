@@ -117,7 +117,7 @@ namespace Fabx.Spikes
                         if (!queue.TryTake(out var hit, 10)) continue;
                         if (hit.Pid == self) continue; // our own guard handle
                         breakToEvent.Add((hit.Received - breakAt).TotalMilliseconds);
-                        if (ProcessFreezer.Suspend(hit.Pid)) { frozenPid = hit.Pid; frozenAt = DateTime.UtcNow; Interlocked.Increment(ref frozenDuringHold); }
+                        if (ProcessFreezer.Suspend(hit.Pid, Fabx.Core.Identity.ProcessIdentity.StartTimeOf(hit.Pid) ?? default)) { frozenPid = hit.Pid; frozenAt = DateTime.UtcNow; Interlocked.Increment(ref frozenDuringHold); }
                         break;
                     }
                     return Task.CompletedTask;

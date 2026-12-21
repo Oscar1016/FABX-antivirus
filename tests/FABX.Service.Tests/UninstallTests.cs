@@ -99,7 +99,7 @@ namespace Fabx.Service.Tests
         private static Process FrozenHelper()
         {
             var p = Helper.Start("wait");
-            Assert.True(ProcessFreezer.Suspend(p.Id));
+            Assert.True(Suspension.Suspend(p));
             return p;
         }
 

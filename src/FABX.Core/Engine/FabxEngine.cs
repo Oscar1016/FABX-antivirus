@@ -83,6 +83,10 @@ namespace Fabx.Core.Engine
         private readonly Dictionary<(int Pid, DateTime Start), int> _acted = new();
         private readonly Dictionary<(int Pid, DateTime Start), ProcessIdentity> _identities = new();
         private readonly HashSet<(int Pid, DateTime Start)> _frozen = new();
+        // Under _gate. Pending members the watchdog must not judge: FABX is thawing them (or tried to and failed), or it already dealt with them.
+        private readonly HashSet<(int Pid, DateTime Start)> _unwatched = new();
+        // Lock order: _netGate, then _gate. Never taken while holding _gate. Serializes making and removing a program's firewall rule.
+        private readonly object _netGate = new();
         private readonly BlockingCollection<QueuedEvent> _fileQueue = new();
         private readonly BlockingCollection<QueuedEvent> _processQueue = new();
         private readonly CancellationTokenSource _stop = new();
@@ -143,22 +147,31 @@ namespace Fabx.Core.Engine
         /// </summary>
         internal void RecoverPending()
         {
+            List<PendingFreeze> gone;
+            List<string> unblock;
             lock (_gate)
             {
-                var removed = _state.Pending.RemoveAll(p =>
-                    ProcessIdentity.StartTimeOf(p.Pid) is not { } live || (live - p.StartTimeUtc).Duration() > SameStartTolerance);
+                gone = _state.Pending.Where(p =>
+                    ProcessIdentity.StartTimeOf(p.Pid) is not { } live || (live - p.StartTimeUtc).Duration() > SameStartTolerance).ToList();
+                _state.Pending.RemoveAll(p => gone.Contains(p));
                 foreach (var p in _state.Pending)
                 {
                     _frozen.Add((p.Pid, p.StartTimeUtc));
                     _acted[(p.Pid, p.StartTimeUtc)] = FreezeRank;
                 }
-                if (removed > 0)
+                unblock = ReleasablePathsLocked(gone);
+                if (gone.Count > 0)
                 {
                     Save();
                     Bump();
                 }
+                EnsureWatchdogLocked();
             }
+            ReleaseNetwork(unblock);
         }
+
+        /// <summary>Firewall rule of a group that ended and whose removal failed: the self-check retries it (see <see cref="FabxState.PendingUnblocks"/>).</summary>
+        internal const string FreezeApprovalId = "freeze";
 
         /// <summary>The "approval" id of a firewall rule that the migration could not remove yet: the self-check retries it.</summary>
         internal const string MigrationApprovalId = "migration";
@@ -182,11 +195,15 @@ namespace Fabx.Core.Engine
                 hadQuarantinedHashes = _state.QuarantinedNetwork.Count > 0;
             }
 
+            // The rules of programs a pending group left without internet belong to that group: they are not stray.
+            HashSet<string> held;
+            lock (_gate) held = PendingBlockedPathsLocked();
+
             // 1. The notices: rules off first, then the notices go whatever came of it (a rule that stays is retried by the self-check).
             var lifted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var notice in notices)
                 foreach (var path in PathsOf(notice))
-                    if (lifted.Add(path)) SafeUnblock(path);
+                    if (lifted.Add(path) && !held.Contains(path)) SafeUnblock(path);
             var stillBlocked = BlockedPathsNow();
             bool Cleared(string path) => stillBlocked != null && !stillBlocked.Contains(path, StringComparer.OrdinalIgnoreCase);
             foreach (var notice in notices)
@@ -205,27 +222,37 @@ namespace Fabx.Core.Engine
             var resumed = new List<PendingFreeze>();
             foreach (var member in adminRun)
             {
-                lock (_gate) _frozen.Remove((member.Pid, member.StartTimeUtc));
+                // FABX thaws it itself: the watchdog must not take that for somebody else waking it.
+                lock (_gate)
+                {
+                    _frozen.Remove((member.Pid, member.StartTimeUtc));
+                    _unwatched.Add((member.Pid, member.StartTimeUtc));
+                }
                 if (!IsSameProcess(member) || SafeResumeFully(member)) resumed.Add(member);
                 else lock (_gate) _frozen.Add((member.Pid, member.StartTimeUtc));
             }
+            List<string> releasedPaths;
             lock (_gate)
             {
                 foreach (var member in resumed)
                 {
                     _state.Pending.Remove(member);
+                    _unwatched.Remove((member.Pid, member.StartTimeUtc));
                     if (_state.Pending.Any(o => o.Pid == member.Pid && o.StartTimeUtc == member.StartTimeUtc)) continue;
                     _acted.Remove((member.Pid, member.StartTimeUtc));
                 }
+                releasedPaths = ReleasablePathsLocked(resumed);
             }
+            ReleaseNetwork(releasedPaths);
             foreach (var member in resumed.Where(m => m.Role == MemberRole.Culprit || resumed.All(o => o.GroupKey != m.GroupKey)))
                 SafeAlert(new EngineAlert(Verdict.LogOnly, $"ya no se congelan los programas sin firma que se ejecutan como administrador: reanudado {member.ImagePath}", IdentityOf(member), null, DateTime.UtcNow));
 
             // 3. A rule of FABX's group that no notice explains (the notices are gone now): off as well. Only the configured group is ever read.
             var strays = 0;
+            lock (_gate) held = PendingBlockedPathsLocked();
             if (BlockedPathsNow() is { } blocked)
                 foreach (var path in blocked.Distinct(StringComparer.OrdinalIgnoreCase))
-                    if (SafeUnblock(path)) strays++;
+                    if (!held.Contains(path) && SafeUnblock(path)) strays++;
             if (strays > 0)
                 SafeAlert(new EngineAlert(Verdict.LogOnly, $"quitadas {strays} reglas del firewall de FABX que ya no corresponden a ningún aviso", null, null, DateTime.UtcNow));
 
@@ -252,7 +279,8 @@ namespace Fabx.Core.Engine
 
             RecoverPending();
             MigrateRemovedRules();
-            PrepareDecoys();
+            lock (_gate) EnsureWatchdogLocked();
+            RenewAndPrepareDecoys();
             _guarded = ResolveGuarded(_config, _options.Profiles, _decoys.Keys);
             BumpIfCountsChanged();
 
@@ -439,7 +467,12 @@ namespace Fabx.Core.Engine
                     UpdateRealGuards();
                 }
 
-                try { ApplySelfCheck(_actions.SelfCheck(Array.Empty<string>())); }
+                try
+                {
+                    HashSet<string> keep;
+                    lock (_gate) keep = PendingBlockedPathsLocked();
+                    ApplySelfCheck(_actions.SelfCheck(keep));
+                }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
                 try { RetryPendingUnblocks(); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
@@ -559,9 +592,11 @@ namespace Fabx.Core.Engine
                 if (live is not null && e is ProcessStarted && live.StartTimeUtc <= e.TimeUtc) RetireForRealApp(live.ImagePath);
                 if (live is not null && live.StartTimeUtc <= e.TimeUtc)
                 {
+                    // Starting a program has no consequence (0.3.0): an ordinary start is never hashed nor checked for a signature.
+                    if (e is ProcessStarted started && !StartMatters(live, started.ParentPid)) return;
                     lock (_gate)
                         if (_acted.TryGetValue((live.Pid, live.StartTimeUtc), out var done) && done >= FreezeRank) return;
-                    if (ShouldHoldWhileIdentifying(e, live)) preFrozen = SafeFreeze(new[] { live.Pid });
+                    if (ShouldHoldWhileIdentifying(e, live)) preFrozen = SafeFreeze(live.Pid, live.StartTimeUtc);
                     identity = Identify(live, e.TimeUtc);
                     if (identity is null && preFrozen) { SafeResume(live.Pid); preFrozen = false; }
                     snapshot = live;
@@ -589,19 +624,19 @@ namespace Fabx.Core.Engine
                     Parent = browserStart.Parent ?? IdentifyParent(identity),
                 };
             if (isStart) NoteImpostor(identity);
-            var parentQuarantined = isStart && (isBrowser || ProcessRules.IsScriptHost(_config, identity)) && IsParentQuarantined(identity);
             var parentFrozen = isStart && IsParentFrozen(identity);
-            // The program without internet that started it: the alert names it, and its other shells join the same group.
-            var quarantinedParent = parentQuarantined ? IdentifyParent(identity) : null;
 
-            var (retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentQuarantined, parentFrozen, quarantinedParent);
+            var toBlock = new List<ProcessIdentity>();
+            var (retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentFrozen, toBlock);
+            // A thief that is caught also loses its internet at once (a firewall call, so never under the lock).
+            if (toBlock.Count > 0) CutNetwork(toBlock);
             // The owner itself is reading its file: it is open now, so its files are no longer held.
             if (disarm is not null) _realGuards?.Disarm(disarm);
             if (retire is not null) RetireDecoyAt(retire);
         }
 
         /// <returns>A decoy path to retire and real files to let go of, once the lock is released.</returns>
-        private (string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentQuarantined, bool parentFrozen, ProcessIdentity? quarantinedParent)
+        private (string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentFrozen, List<ProcessIdentity> toBlock)
         {
             lock (_gate)
             {
@@ -613,7 +648,7 @@ namespace Fabx.Core.Engine
                     return (null, null);
                 }
 
-                var decision = _decisions.Decide(e, identity, _state, DateTime.UtcNow, parentQuarantined);
+                var decision = _decisions.Decide(e, identity, _state, DateTime.UtcNow);
                 PendingFreeze? joined = null;
                 if (parentFrozen && !IsNeverFreeze(identity))
                 {
@@ -642,7 +677,7 @@ namespace Fabx.Core.Engine
                 _acted[key] = rank;
                 if (rank == FreezeRank)
                 {
-                    Freeze(e, decision, identity, preFrozen, joined, quarantinedParent);
+                    Freeze(e, decision, identity, preFrozen, toBlock, joined);
                     return (retire, disarm);
                 }
                 if (preFrozen) SafeResume(identity.Pid);
@@ -701,6 +736,32 @@ namespace Fabx.Core.Engine
 
         internal static GuardedFiles ResolveGuarded(FabxConfig config, IReadOnlyList<UserProfile> profiles, IEnumerable<string> decoyPaths) =>
             GuardedFiles.Resolve(config, profiles, decoyPaths);
+
+        /// <summary>The decoys of an older FABX are renewed (see <see cref="RenewDecoys"/>), then the missing ones are planted.</summary>
+        internal void RenewAndPrepareDecoys()
+        {
+            RenewDecoys();
+            PrepareDecoys();
+        }
+
+        /// <summary>
+        /// A state from before <see cref="FabxState.CurrentDecoyGeneration"/> holds decoys made from the first fixed templates, dated on
+        /// installation day: every intact decoy FABX created is retired (<see cref="DecoyPlanter.RetireAll"/> deletes only what still has
+        /// the recorded hash, and FABX's own empty folders), and <see cref="PrepareDecoys"/> then plants them again. What could not be retired
+        /// (in use) stays, the generation stays too, and the next start tries again. Only at start, before the watchers.
+        /// </summary>
+        internal void RenewDecoys()
+        {
+            int retired;
+            lock (_gate)
+            {
+                if (_state.DecoyGeneration >= FabxState.CurrentDecoyGeneration) return;
+                retired = DecoyPlanter.RetireAll(_state).Removed.Count;
+                if (_state.Inventory.Count == 0) _state.DecoyGeneration = FabxState.CurrentDecoyGeneration;
+                Save();
+            }
+            if (retired > 0) SafeAlert(new EngineAlert(Verdict.LogOnly, $"cebos renovados: {retired}", null, null, DateTime.UtcNow));
+        }
 
         /// <summary>
         /// Creates the missing decoys (golden rule, <see cref="DecoyPlanter"/>), saves the inventory and starts
@@ -895,8 +956,10 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>Removes the members that were dealt with and lets the group be decided again.</summary>
-        private void FinishGroup(string group, IReadOnlyCollection<PendingFreeze> done)
+        /// <param name="keepRules">The program's file is still there after a group closed because somebody woke it: its firewall rule stays (nothing is unblocked).</param>
+        private void FinishGroup(string group, IReadOnlyCollection<PendingFreeze> done, bool keepRules = false)
         {
+            List<string> unblock;
             lock (_gate)
             {
                 foreach (var p in done) _state.Pending.Remove(p);
@@ -906,11 +969,14 @@ namespace Fabx.Core.Engine
                     if (_state.Pending.Any(o => o.Pid == p.Pid && o.StartTimeUtc == p.StartTimeUtc)) continue;
                     _frozen.Remove((p.Pid, p.StartTimeUtc));
                     _acted.Remove((p.Pid, p.StartTimeUtc));
+                    _unwatched.Remove((p.Pid, p.StartTimeUtc));
                 }
+                unblock = keepRules ? new List<string>() : ReleasablePathsLocked(done);
                 _deciding.Remove(group);
                 Save();
                 Bump();
             }
+            ReleaseNetwork(unblock);
         }
 
         private static string NameOf(PendingFreeze p) => Path.GetFileName(p.ImagePath) is { Length: > 0 } name ? name : $"proceso {p.Pid}";
@@ -984,7 +1050,8 @@ namespace Fabx.Core.Engine
                     else if (!IsSameProcess(p)) done.Add(p);   // it ended meanwhile
                     else
                     {
-                        lock (_gate) _frozen.Add((p.Pid, p.StartTimeUtc));
+                        // Some of its threads may run by now: it is not the watchdog's to judge any more.
+                        lock (_gate) { _frozen.Add((p.Pid, p.StartTimeUtc)); _unwatched.Add((p.Pid, p.StartTimeUtc)); }
                         failed++;
                     }
                 }
@@ -1022,35 +1089,7 @@ namespace Fabx.Core.Engine
             try
             {
                 var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit) ?? members[0];
-                var choice = ChooseFileChecked(_config, members);   // outside the lock: reads the file's owner
-                var file = choice.File;
-                var ended = new HashSet<PendingFreeze>();
-                var alreadyGone = false;
-                foreach (var p in members)
-                {
-                    if (!IsSameProcess(p)) { done.Add(p); ended.Add(p); alreadyGone |= p == file; }
-                    else if (SafeKill(p) || !IsSameProcess(p)) { done.Add(p); ended.Add(p); }
-                }
-                string outcome;
-                if (file is null) outcome = "el archivo no se movió: " + choice.WhyNot;
-                else if (!ended.Contains(file)) outcome = "el archivo no se movió: no se pudo cerrar el programa";
-                else
-                {
-                    var moved = SafeQuarantineFile(file.ImagePath, file.Sha256);
-                    outcome = moved.Result switch
-                    {
-                        QuarantineFileResult.Moved => "movido a la cuarentena" + (alreadyGone ? " (el programa ya había terminado)" : ""),
-                        QuarantineFileResult.NotUserWritable => "el archivo no se movió: no está en una carpeta del usuario",
-                        QuarantineFileResult.Changed => "el archivo no se movió: ya no es el que se vio (cambió)",
-                        QuarantineFileResult.NotARegularFile => "el archivo no se movió: no es un archivo normal (enlace o carpeta)",
-                        QuarantineFileResult.Protected => "el archivo no se movió: protegido por los administradores",
-                        QuarantineFileResult.Missing => "el archivo no se movió: ya no existe",
-                        _ => "el archivo no se movió: no se pudo (sin acceso, en uso o cuarentena no disponible)",
-                    };
-                    if (moved.Result == QuarantineFileResult.Moved)
-                        lock (_gate)
-                            _state.QuarantinedFiles.Add(new QuarantinedFile { OriginalPath = file.ImagePath, Sha256 = file.Sha256, StoredAs = moved.StoredAs ?? "", TimeUtc = DateTime.UtcNow });
-                }
+                var (outcome, _) = EndAndQuarantine(members, done);
                 var left = members.Count - done.Count;
                 outcome += CloseQuarantinedParent(members);
                 SafeAlert(new EngineAlert(Verdict.LogOnly,
@@ -1059,6 +1098,49 @@ namespace Fabx.Core.Engine
             }
             finally { FinishGroup(group, done); }
             return GroupOutcome.Done;
+        }
+
+        /// <summary>
+        /// Ends every member that is still the same process (the culprit first) and moves the file <see cref="ChooseFile"/> chose to the
+        /// quarantine. Shared by "Cerrar" and by the watchdog. <paramref name="done"/> gets the members that are gone now.
+        /// </summary>
+        /// <returns>What happened to the file, for the history, and whether it was moved.</returns>
+        private (string Outcome, bool Moved) EndAndQuarantine(List<PendingFreeze> members, List<PendingFreeze> done)
+        {
+            var choice = ChooseFileChecked(_config, members);   // outside the lock: reads the file's owner
+            var file = choice.File;
+            var ended = new HashSet<PendingFreeze>();
+            var alreadyGone = false;
+            foreach (var p in members)
+            {
+                if (!IsSameProcess(p)) { done.Add(p); ended.Add(p); alreadyGone |= p == file; }
+                else if (SafeKill(p) || !IsSameProcess(p)) { done.Add(p); ended.Add(p); }
+            }
+            string outcome;
+            var movedFile = false;
+            if (file is null) outcome = "el archivo no se movió: " + choice.WhyNot;
+            else if (!ended.Contains(file)) outcome = "el archivo no se movió: no se pudo cerrar el programa";
+            else
+            {
+                var moved = SafeQuarantineFile(file.ImagePath, file.Sha256);
+                outcome = moved.Result switch
+                {
+                    QuarantineFileResult.Moved => "movido a la cuarentena" + (alreadyGone ? " (el programa ya había terminado)" : ""),
+                    QuarantineFileResult.NotUserWritable => "el archivo no se movió: no está en una carpeta del usuario",
+                    QuarantineFileResult.Changed => "el archivo no se movió: ya no es el que se vio (cambió)",
+                    QuarantineFileResult.NotARegularFile => "el archivo no se movió: no es un archivo normal (enlace o carpeta)",
+                    QuarantineFileResult.Protected => "el archivo no se movió: protegido por los administradores",
+                    QuarantineFileResult.Missing => "el archivo no se movió: ya no existe",
+                    _ => "el archivo no se movió: no se pudo (sin acceso, en uso o cuarentena no disponible)",
+                };
+                if (moved.Result == QuarantineFileResult.Moved)
+                {
+                    movedFile = true;
+                    lock (_gate)
+                        _state.QuarantinedFiles.Add(new QuarantinedFile { OriginalPath = file.ImagePath, Sha256 = file.Sha256, StoredAs = moved.StoredAs ?? "", TimeUtc = DateTime.UtcNow });
+                }
+            }
+            return (outcome, movedFile);
         }
 
         /// <summary>
@@ -1263,7 +1345,9 @@ namespace Fabx.Core.Engine
                 bool attempt;
                 lock (_gate)
                 {
-                    attempt = (item.ApprovalId == MigrationApprovalId || _state.Approvals.Any(a => a.Id == item.ApprovalId)) && !BelongsToUnapprovedProgram(item.Path);
+                    // A group that is still frozen needs its rule: when that group ends it asks for the removal again.
+                    if (PendingBlockedPathsLocked().Contains(item.Path)) { _state.PendingUnblocks.Remove(item); continue; }
+                    attempt = (item.ApprovalId is MigrationApprovalId or FreezeApprovalId || _state.Approvals.Any(a => a.Id == item.ApprovalId)) && !BelongsToUnapprovedProgram(item.Path);
                     if (!attempt) { _state.PendingUnblocks.Remove(item); dropped.Add(item); }   // kept blocked
                 }
                 if (!attempt) continue;
@@ -1407,6 +1491,7 @@ namespace Fabx.Core.Engine
                     candidates = _state.Pending.GroupBy(p => p.GroupKey).Select(g => ChooseFile(_config, g.OrderBy(p => p.Role).ToList()).File?.ImagePath)
                         .Where(p => p != null).Select(p => p!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 var adminOwned = new HashSet<string>(candidates.Where(OwnerCheck), StringComparer.OrdinalIgnoreCase);
+                List<string> unblock;
                 lock (_gate)
                 {
                     var removed = 0;
@@ -1427,10 +1512,13 @@ namespace Fabx.Core.Engine
                         if (_state.Pending.Any(o => o.Pid == p.Pid && o.StartTimeUtc == p.StartTimeUtc)) continue;
                         _frozen.Remove((p.Pid, p.StartTimeUtc));
                         _acted.Remove((p.Pid, p.StartTimeUtc));
+                        _unwatched.Remove((p.Pid, p.StartTimeUtc));
                     }
+                    unblock = ReleasablePathsLocked(dropped);
                     if (removed > 0) Save();
                 }
                 Bump();
+                ReleaseNetwork(unblock);
             }
             var name = Path.GetFileName(identity.ImagePath);
             var others = elsewhere > 0 ? $"; quedan {elsewhere} en otras sesiones" : "";
@@ -1469,6 +1557,228 @@ namespace Fabx.Core.Engine
                 finally { process.Dispose(); }
             }
             return found;
+        }
+
+        // ---- a caught thief loses its internet while its group is frozen -------------------
+
+        private bool CanCutNetwork(ProcessIdentity who) => who.ImagePath.Length > 0 && who.Pid > 4 && !IsNeverFreezeImage(who.ImagePath);
+
+        /// <summary>
+        /// A firewall rule is per program path: for a program the whole PC shares it would cut every copy (all of Chrome when a browser
+        /// was driven, all of PowerShell when a script was the thief). Only the thief's own program, in a folder the user can write to,
+        /// gets a rule; any other loses the connections of its frozen process only.
+        /// </summary>
+        private bool BlocksByPath(ProcessIdentity who) =>
+            PathRules.IsUserWritable(who.ImagePath) && !ProcessRules.IsBrowser(_config, who) && !ProcessRules.IsScriptHost(_config, who);
+
+        private void SafeCutConnections(ProcessIdentity who)
+        {
+            int cut;
+            try { cut = _actions.CutConnections(who.Pid); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return; }
+            if (cut > 0) SafeAlert(new EngineAlert(Verdict.LogOnly, $"cortadas {cut} conexiones de {ExeNameOf(who.ImagePath)}", who, null, DateTime.UtcNow));
+        }
+
+        private NetworkQuarantineResult SafeQuarantineNetwork(ProcessIdentity who)
+        {
+            try { return _actions.QuarantineNetwork(who); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return NetworkQuarantineResult.Failed; }
+        }
+
+        /// <summary>Under <c>_gate</c>: the program paths whose firewall rule a pending member asked for.</summary>
+        private HashSet<string> PendingBlockedPathsLocked() =>
+            new(_state.Pending.Where(p => p.NetworkBlocked && p.ImagePath.Length > 0).Select(p => p.ImagePath), StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Under <c>_gate</c>: the rules of the removed members that no member still pending needs (a path two groups share goes when both end).</summary>
+        private List<string> ReleasablePathsLocked(IEnumerable<PendingFreeze> removed)
+        {
+            var held = PendingBlockedPathsLocked();
+            return removed.Where(m => m.NetworkBlocked && m.ImagePath.Length > 0).Select(m => m.ImagePath)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Where(path => !held.Contains(path)).ToList();
+        }
+
+        /// <summary>
+        /// Cuts the internet of the culprit (and the launcher) of a group that was just frozen: a firewall rule for its image plus
+        /// its open connections. This is not precaution: somebody can wake a frozen thief, and one that opened a socket before touching
+        /// the secret could still send. Never under <c>_gate</c> (it calls the firewall).
+        /// </summary>
+        private void CutNetwork(IReadOnlyList<ProcessIdentity> targets)
+        {
+            foreach (var who in targets)
+            {
+                if (!BlocksByPath(who))
+                {
+                    SafeCutConnections(who);
+                    continue;
+                }
+                var name = ExeNameOf(who.ImagePath);
+                NetworkQuarantineResult result;
+                string? stale = null;
+                lock (_netGate)
+                {
+                    result = SafeQuarantineNetwork(who);
+                    if (result is NetworkQuarantineResult.Blocked or NetworkQuarantineResult.NotEnforcing)
+                    {
+                        lock (_gate)
+                        {
+                            var members = _state.Pending.Where(m => m.Pid == who.Pid && m.StartTimeUtc == who.StartTimeUtc && m.Role != MemberRole.Child).ToList();
+                            foreach (var m in members) m.NetworkBlocked = true;
+                            if (members.Count > 0) Save();
+                            // The group was decided while the rule was being made: nobody will remove it later.
+                            else if (!PendingBlockedPathsLocked().Contains(who.ImagePath)) stale = who.ImagePath;
+                        }
+                        if (stale is not null) SafeUnblock(stale);
+                    }
+                }
+                switch (result)
+                {
+                    case NetworkQuarantineResult.Blocked:
+                        if (stale is null) SafeAlert(new EngineAlert(Verdict.LogOnly, $"{name}: sin internet mientras siga congelado", who, null, DateTime.UtcNow));
+                        break;
+                    case NetworkQuarantineResult.NotEnforcing:
+                        if (stale is null)
+                            SafeAlert(new EngineAlert(Verdict.LogOnly, $"{name}: sin internet mientras siga congelado, pero el firewall de Windows está apagado o lo controla otro programa: la regla no se aplica", who, null, DateTime.UtcNow));
+                        break;
+                    case NetworkQuarantineResult.Failed:
+                        SafeAlert(new EngineAlert(Verdict.LogOnly, $"no se pudo dejar sin internet a {name}", who, null, DateTime.UtcNow));
+                        break;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gives the internet back to programs whose group ended (never under <c>_gate</c>). A rule that cannot be removed now goes to
+        /// <see cref="FabxState.PendingUnblocks"/>, and the self-check retries it.
+        /// </summary>
+        private void ReleaseNetwork(IReadOnlyCollection<string> paths)
+        {
+            if (paths.Count == 0) return;
+            List<string> left;
+            lock (_netGate)
+            {
+                // Taken again under the net lock: a group that froze the same program meanwhile needs its rule.
+                lock (_gate)
+                {
+                    var held = PendingBlockedPathsLocked();
+                    paths = paths.Where(p => !held.Contains(p)).ToList();
+                }
+                foreach (var path in paths) SafeUnblock(path);
+                var stillBlocked = BlockedPathsNow();
+                // Unknown is not empty: when the firewall cannot be asked, nothing is called removed.
+                left = paths.Where(p => stillBlocked is null || stillBlocked.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+            }
+            if (paths.Count == 0) return;
+            lock (_gate)
+            {
+                foreach (var path in left)
+                    if (!_state.PendingUnblocks.Any(u => SamePath(u.Path, path))) _state.PendingUnblocks.Add(new PendingUnblock { ApprovalId = FreezeApprovalId, Path = path });
+                if (left.Count > 0) Save();
+            }
+            foreach (var path in paths)
+                SafeAlert(new EngineAlert(Verdict.LogOnly,
+                    left.Contains(path, StringComparer.OrdinalIgnoreCase)
+                        ? $"{ExeNameOf(path)}: no se pudo quitar su regla del firewall; se reintentará en la próxima comprobación"
+                        : $"{ExeNameOf(path)}: vuelve a tener internet (su grupo ya no está congelado)",
+                    null, null, DateTime.UtcNow));
+        }
+
+        // ---- nobody can wake a frozen thief ------------------------------------------------
+
+        private static readonly TimeSpan WatchdogInterval = TimeSpan.FromMilliseconds(250);
+        private readonly object _watchdogGate = new();
+        private Timer? _watchdogTimer;
+
+        /// <summary>Tests only: run the watchdog's timer although <see cref="Start"/> was not called.</summary>
+        internal bool WatchdogWithoutStart { get; set; }
+
+        internal bool WatchdogRunning { get { lock (_gate) return _watchdogTimer is not null; } }
+
+        /// <summary>Under <c>_gate</c>: starts the watchdog's timer when there is something to watch (and stops being needed once empty: see <see cref="WatchdogTick"/>).</summary>
+        private void EnsureWatchdogLocked()
+        {
+            if (_watchdogTimer is not null || _disposed || !(_started || WatchdogWithoutStart) || _state.Pending.Count == 0) return;
+            _watchdogTimer = new Timer(_ => WatchdogTick(), null, WatchdogInterval, WatchdogInterval);
+        }
+
+        /// <summary>
+        /// Every 250 ms while something is frozen: checks that each pending member is still frozen. NtSuspendProcess can be undone by any
+        /// program of the same user (NtResumeProcess); a member that FABX did not thaw and that runs again was woken by somebody, which is
+        /// proof of malice: the group is ended at once (<see cref="CloseWoken"/>). Members FABX is deciding on or thawing itself, and processes
+        /// that are gone, are not judged. Never calls the actions under <c>_gate</c>.
+        /// </summary>
+        internal void WatchdogTick()
+        {
+            if (!Monitor.TryEnter(_watchdogGate)) return;
+            try
+            {
+                List<PendingFreeze> members;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    if (_state.Pending.Count == 0)
+                    {
+                        _watchdogTimer?.Dispose();
+                        _watchdogTimer = null;
+                        return;
+                    }
+                    members = _state.Pending.Where(p => !_deciding.Contains(p.GroupKey) && !_unwatched.Contains((p.Pid, p.StartTimeUtc))).ToList();
+                }
+                var seen = new HashSet<(int, DateTime)>();
+                var woken = new List<PendingFreeze>();
+                foreach (var m in members)
+                {
+                    if (!seen.Add((m.Pid, m.StartTimeUtc)) || woken.Any(w => w.GroupKey == m.GroupKey)) continue;
+                    if (!IsSameProcess(m) || SafeIsFrozen(m)) continue;
+                    // A thread that was being created while the process was suspended reads as running for an instant: look once more.
+                    Thread.Sleep(25);
+                    if (!IsSameProcess(m) || SafeIsFrozen(m)) continue;
+                    lock (_gate)
+                        if (_deciding.Contains(m.GroupKey) || _unwatched.Contains((m.Pid, m.StartTimeUtc)) || !_state.Pending.Contains(m)) continue;
+                    woken.Add(m);
+                }
+                foreach (var m in woken) CloseWoken(m);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { OnWatcherError(e); }
+            finally { Monitor.Exit(_watchdogGate); }
+        }
+
+        private bool SafeIsFrozen(PendingFreeze p)
+        {
+            try { return _actions.IsFrozen(p.Pid, p.StartTimeUtc); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return true; }   // nothing proves it was woken
+        }
+
+        /// <summary>
+        /// Somebody thawed a frozen member: its whole group is ended at once, as "Cerrar y poner en cuarentena" would (the culprit's file goes
+        /// to the quarantine when that button would move it), and the tray is told. The program's internet rule goes with its file; if the
+        /// file stayed, the rule stays too.
+        /// </summary>
+        private void CloseWoken(PendingFreeze woken)
+        {
+            var members = ClaimGroup(woken.GroupKey);
+            if (members is null) return;   // decided meanwhile
+            var done = new List<PendingFreeze>();
+            var moved = false;
+            try
+            {
+                var culprit = members.FirstOrDefault(p => p.Role == MemberRole.Culprit) ?? members[0];
+                string outcome;
+                (outcome, moved) = EndAndQuarantine(members, done);
+                var left = members.Count - done.Count;
+                var name = NameOf(woken);
+                SafeAlert(new EngineAlert(Verdict.AlertOnly,
+                    $"Otro programa intentó descongelar a {name}: lo he cerrado" + (moved ? " y he puesto su archivo en cuarentena" : ""),
+                    IdentityOf(woken), culprit.Resource, DateTime.UtcNow));
+                SafeAlert(new EngineAlert(Verdict.LogOnly,
+                    $"{name} fue descongelado por otro programa: grupo de {NameOf(culprit)} cerrado ({done.Count} de {members.Count} procesos): {outcome}"
+                    + (moved ? "" : "; su regla de internet se mantiene")
+                    + (left > 0 ? $"; {left} no se pudieron cerrar" : ""),
+                    IdentityOf(culprit), culprit.Resource, DateTime.UtcNow));
+                // What could not be ended is not judged again every 250 ms.
+                lock (_gate)
+                    foreach (var p in members.Except(done)) _unwatched.Add((p.Pid, p.StartTimeUtc));
+            }
+            finally { FinishGroup(woken.GroupKey, done, keepRules: !moved); }
         }
 
         // ---- approvals and the status snapshot -------------------------------------
@@ -1725,8 +2035,11 @@ namespace Fabx.Core.Engine
             _stop.Cancel();
             lock (_changed) Monitor.PulseAll(_changed);   // whoever waits for a change stops waiting
             Timer? timer;
-            lock (_gate) timer = _selfCheckTimer;
+            Timer? watchdog;
+            lock (_gate) { timer = _selfCheckTimer; watchdog = _watchdogTimer; _watchdogTimer = null; }
             timer?.Dispose();
+            watchdog?.Dispose();
+            lock (_watchdogGate) { }   // a tick running now finishes before the watchers go
             lock (_selfCheckGate) { }   // a self-check running now finishes before the watchers go
             List<OplockGuard> guards;
             RealFileGuards? realGuards;
@@ -1828,6 +2141,7 @@ namespace Fabx.Core.Engine
 
         private ProcessIdentity? Identify(ProcessSnapshot live, DateTime eventTimeUtc)
         {
+            Interlocked.Increment(ref _identifyCount);
             lock (_gate)
                 if (_identities.TryGetValue((live.Pid, live.StartTimeUtc), out var known)) return known;
             var identity = ProcessIdentity.Capture(live.Pid, notStartedAfterUtc: eventTimeUtc);
@@ -1838,6 +2152,7 @@ namespace Fabx.Core.Engine
 
         private ProcessIdentity IdentifyFromImage(ProcessSnapshot snapshot)
         {
+            Interlocked.Increment(ref _identifyCount);
             lock (_gate)
                 if (_identities.TryGetValue((snapshot.Pid, snapshot.StartTimeUtc), out var known)) return known;
             var identity = ProcessIdentity.FromImage(snapshot);
@@ -1861,21 +2176,7 @@ namespace Fabx.Core.Engine
                 foreach (var key in _identities.Keys.Where(k => k.Pid == pid).ToList()) _identities.Remove(key);
                 foreach (var key in _acted.Keys.Where(k => k.Pid == pid).ToList()) _acted.Remove(key);
                 _frozen.RemoveWhere(k => k.Pid == pid);
-            }
-        }
-
-        private bool IsParentQuarantined(ProcessIdentity who)
-        {
-            var parent = ProcessIdentity.Peek(who.ParentPid);
-            if (parent is null || parent.StartTimeUtc > who.StartTimeUtc) return false;   // gone, or the PID was reused
-            var identity = Identify(parent, who.StartTimeUtc);
-            if (identity is null) return false;
-            lock (_gate)
-            {
-                // Given internet since: its shells are no longer suspect.
-                if (Approvals.IsApproved(_state, ApprovalKind.Network, identity, null)) return false;
-                // Only data now (an old state file): nothing marks a program "without internet" any more, and a start lifts them (MigrateRemovedRules).
-                return (identity.Sha256.Length > 0 && _state.QuarantinedNetwork.Contains(identity.Sha256, StringComparer.OrdinalIgnoreCase));
+                _unwatched.RemoveWhere(k => k.Pid == pid);
             }
         }
 
@@ -1893,12 +2194,34 @@ namespace Fabx.Core.Engine
             return _state.Pending.LastOrDefault(p => p.Pid == pid && (p.StartTimeUtc - start).Duration() <= SameStartTolerance);
         }
 
-        private bool IsParentFrozen(ProcessIdentity who)
+        private bool IsParentFrozen(ProcessIdentity who) => IsParentFrozen(who.ParentPid, who.StartTimeUtc);
+
+        private bool IsParentFrozen(int parentPid, DateTime childStartUtc)
         {
-            var parent = ProcessIdentity.Peek(who.ParentPid);
-            if (parent is null || parent.StartTimeUtc > who.StartTimeUtc) return false;
+            var parent = ProcessIdentity.Peek(parentPid);
+            if (parent is null || parent.StartTimeUtc > childStartUtc) return false;
             lock (_gate) return _frozen.Contains((parent.Pid, parent.StartTimeUtc));
         }
+
+        /// <summary>
+        /// Whether a process start needs to be identified at all, decided from what is cheap to read (image path, parent): the program
+        /// is a configured browser (by exe name), has the exe name of a guarded file's owner (the impostor check), or its parent is frozen.
+        /// Every other start is none of FABX's business.
+        /// </summary>
+        private bool StartMatters(ProcessSnapshot live, int parentPid)
+        {
+            var exe = ExeNameOf(live.ImagePath);
+            if (exe.Length > 0)
+            {
+                if (_config.Browsers.Any(b => string.Equals(b, exe, StringComparison.OrdinalIgnoreCase))) return true;
+                if (OwnerSpecs(exe).Count > 0) return true;
+            }
+            return IsParentFrozen(parentPid, live.StartTimeUtc);
+        }
+
+        /// <summary>Tests only: how many times the engine has asked for a process to be identified (hashed and its signature checked, or found in its cache).</summary>
+        internal int IdentifyCount => Volatile.Read(ref _identifyCount);
+        private int _identifyCount;
 
         // A NeverFreeze name in a folder only administrators can write to is not frozen, even before its
         // signature is checked: freezing a Windows service host for the time a check takes is not harmless.
@@ -1946,12 +2269,11 @@ namespace Fabx.Core.Engine
         // ---- actions (called under _gate unless said otherwise) ---------------------------
 
         /// <param name="joined">The pending of the frozen parent: the process joins its group instead of starting one.</param>
-        /// <param name="quarantinedParent">The program without internet that started a shell or browser (a QuarantinedChild decision): recorded on the member, and every shell of the same parent joins one group.</param>
-        private void Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen, PendingFreeze? joined = null, ProcessIdentity? quarantinedParent = null)
+        private void Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen, List<ProcessIdentity> toBlock, PendingFreeze? joined = null)
         {
             var now = DateTime.UtcNow;
             var key = (who.Pid, who.StartTimeUtc);
-            var culpritFrozen = preFrozen || _frozen.Contains(key) || SafeFreeze(new[] { who.Pid });
+            var culpritFrozen = preFrozen || _frozen.Contains(key) || SafeFreeze(who.Pid, who.StartTimeUtc);
             if (!culpritFrozen)
             {
                 // Refused (explorer, a critical process) or gone: its children are left alone too.
@@ -1961,27 +2283,18 @@ namespace Fabx.Core.Engine
             _frozen.Add(key);
             FreezeGroup group;
             MemberRole role;
-            ProcessIdentity? parentOfShell = null;
             if (joined is not null)
             {
                 group = new FreezeGroup(joined.GroupKey, joined.Kind, joined.Resource, joined.ResourceLabel);
                 role = MemberRole.Child;
-            }
-            else if (decision.QuarantinedChild && decision.Verdict == Verdict.Freeze && quarantinedParent is not null)
-            {
-                // Every shell of one quarantined program is one group: 30 "cmd /c" are one alert, not 30 windows.
-                var groupKey = QuarantinedGroupKey(quarantinedParent);
-                group = new FreezeGroup(groupKey, FreezeKind.QuarantinedChild, null, null);
-                // The first shell is the culprit; a later one only when the group has none left (its first shell is gone).
-                role = _state.Pending.Any(p => p.GroupKey == groupKey && p.Role == MemberRole.Culprit) ? MemberRole.Child : MemberRole.Culprit;
-                parentOfShell = quarantinedParent;
             }
             else
             {
                 group = new FreezeGroup($"{who.Pid}-{who.StartTimeUtc.Ticks}", KindOf(e, decision), ResourceOf(e), LabelOf(e));
                 role = MemberRole.Culprit;
             }
-            AddPending(who.Pid, who.StartTimeUtc, who.ImagePath, decision.Reason, now, group, role, who, parentOfShell);
+            AddPending(who.Pid, who.StartTimeUtc, who.ImagePath, decision.Reason, now, group, role, who);
+            if (role == MemberRole.Culprit && CanCutNetwork(who)) toBlock.Add(who);
 
             if (!Tree.TryGetParent(who.Pid, out _)) Tree.Started(who.Pid, who.ParentPid, who.StartTimeUtc);
             FreezeDescendants(who.Pid, $"hijo del proceso {who.Pid}: {decision.Reason}", now, group);
@@ -1990,10 +2303,13 @@ namespace Fabx.Core.Engine
             if (decision.IncludeParent && e is ProcessStarted { Parent: { } parent } && CanFreezeParent(parent))
             {
                 var parentKey = (parent.Pid, parent.StartTimeUtc);
-                if (_frozen.Contains(parentKey) || SafeFreeze(new[] { parent.Pid }))
+                if (_frozen.Contains(parentKey) || SafeFreeze(parent.Pid, parent.StartTimeUtc))
                 {
                     if (_frozen.Add(parentKey))
+                    {
                         AddPending(parent.Pid, parent.StartTimeUtc, parent.ImagePath, $"lanzó el proceso {who.Pid}: {decision.Reason}", now, group, MemberRole.Launcher, parent);
+                        if (CanCutNetwork(parent)) toBlock.Add(parent);
+                    }
                     _acted[parentKey] = FreezeRank;
                     if (!Tree.TryGetParent(parent.Pid, out _)) Tree.Started(parent.Pid, parent.ParentPid, parent.StartTimeUtc);
                     FreezeDescendants(parent.Pid, $"hijo del proceso {parent.Pid}: {decision.Reason}", now, group);
@@ -2004,9 +2320,6 @@ namespace Fabx.Core.Engine
             SafeAlert(new EngineAlert(decision.Verdict, decision.Reason, who, ResourceOf(e), now));
         }
 
-        /// <summary>The group of every shell or browser a program without internet started: its pid and start time, so a reused PID is another group.</summary>
-        internal static string QuarantinedGroupKey(ProcessIdentity parent) => $"q-{parent.Pid}-{parent.StartTimeUtc.Ticks}";
-
         // Every descendant the tree saw start, except Windows processes that are never frozen.
         private void FreezeDescendants(int rootPid, string reason, DateTime now, FreezeGroup group)
         {
@@ -2016,7 +2329,7 @@ namespace Fabx.Core.Engine
                 if (!Tree.TryGetStart(pid, out var treeStart) || ProcessIdentity.Peek(pid) is not { } child) continue;
                 if ((child.StartTimeUtc - treeStart).Duration() > SameStartTolerance) continue;
                 if (IsNeverFreezeImage(child.ImagePath) || _frozen.Contains((pid, child.StartTimeUtc))) continue;
-                if (!SafeFreeze(new[] { pid })) continue;
+                if (!SafeFreeze(pid, child.StartTimeUtc)) continue;
                 _frozen.Add((pid, child.StartTimeUtc));
                 _acted[(pid, child.StartTimeUtc)] = FreezeRank;
                 AddPending(pid, child.StartTimeUtc, child.ImagePath, reason, now, group, MemberRole.Child, null);
@@ -2055,9 +2368,7 @@ namespace Fabx.Core.Engine
         }
 
         /// <param name="identity">Who it is, when already identified; else what the engine remembers of it (no hashing under the lock).</param>
-        /// <param name="quarantinedParent">For a QuarantinedChild member: the program without internet that started it.</param>
-        private void AddPending(int pid, DateTime start, string imagePath, string reason, DateTime now, FreezeGroup group, MemberRole role, ProcessIdentity? identity,
-            ProcessIdentity? quarantinedParent = null)
+        private void AddPending(int pid, DateTime start, string imagePath, string reason, DateTime now, FreezeGroup group, MemberRole role, ProcessIdentity? identity)
         {
             if (identity is null) _identities.TryGetValue((pid, start), out identity);
             _state.Pending.Add(new PendingFreeze
@@ -2067,18 +2378,12 @@ namespace Fabx.Core.Engine
                 Sha256 = identity?.Sha256 ?? "", Signer = identity?.Signature.Signer,
                 SignatureState = identity?.Signature.State.ToString() ?? "",
                 SessionId = Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)pid, out var session) ? (int)session : -1,
-                ParentPid = quarantinedParent?.Pid ?? 0,
-                ParentStartUtc = quarantinedParent?.StartTimeUtc ?? default,
-                ParentImagePath = quarantinedParent?.ImagePath ?? "",
-                ParentSha256 = quarantinedParent?.Sha256 ?? "",
-                ParentSigner = quarantinedParent?.Signature.Signer,
-                ParentSignatureState = quarantinedParent?.Signature.State.ToString() ?? "",
             });
+            EnsureWatchdogLocked();
         }
 
         private static FreezeKind KindOf(SecurityEvent e, Decision decision) =>
             decision.IncludeParent ? FreezeKind.BrowserDebug
-            : decision.QuarantinedChild ? FreezeKind.QuarantinedChild
             : e is DecoyOpened ? FreezeKind.Decoy
             : e is GuardedFileOpened ? FreezeKind.GuardedFile
             : FreezeKind.Other;
@@ -2090,9 +2395,9 @@ namespace Fabx.Core.Engine
             _ => null,
         };
 
-        private bool SafeFreeze(IReadOnlyList<int> pids)
+        private bool SafeFreeze(int pid, DateTime startUtc)
         {
-            try { return _actions.Freeze(pids); }
+            try { return _actions.Freeze(new[] { new Fabx.Core.Freezing.ProcessKey(pid, startUtc) }); }
             catch (Exception e) when (e is not OutOfMemoryException) { return false; }
         }
 

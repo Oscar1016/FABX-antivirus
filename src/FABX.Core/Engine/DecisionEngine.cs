@@ -46,7 +46,7 @@ namespace Fabx.Core.Engine
 
         private static string SignerOf(ProcessIdentity who) => string.IsNullOrEmpty(who.Signature.Signer) ? ProcessRules.ExeName(who) : who.Signature.Signer!;
 
-        public Decision Decide(SecurityEvent e, ProcessIdentity who, FabxState state, DateTime nowUtc, bool parentQuarantined)
+        public Decision Decide(SecurityEvent e, ProcessIdentity who, FabxState state, DateTime nowUtc)
         {
             if (who.Pid == _ownPid) return new Decision(Verdict.Ignore, "FABX");
 
@@ -82,14 +82,14 @@ namespace Fabx.Core.Engine
                     return new Decision(Verdict.AlertOnly, $"un programa firmado ({SignerOf(who)}) leyó {g.Spec.Label}; no se congela", SignedProgram: true);
 
                 case ProcessStarted start:
-                    return DecideStart(start, who, state, parentQuarantined);
+                    return DecideStart(start, who, state);
 
                 default:
                     return new Decision(Verdict.Ignore, "evento desconocido");
             }
         }
 
-        private Decision DecideStart(ProcessStarted start, ProcessIdentity who, FabxState state, bool parentQuarantined)
+        private Decision DecideStart(ProcessStarted start, ProcessIdentity who, FabxState state)
         {
             // Alive but without a readable path: Windows' minimal processes (Registry, MemCompression...).
             if (string.IsNullOrEmpty(who.ImagePath)) return new Decision(Verdict.LogOnly, "proceso sin ruta legible");
@@ -101,15 +101,11 @@ namespace Fabx.Core.Engine
                 const string reason = "navegador lanzado con depuración remota u oculto (técnica para robar cookies)";
                 if (start.Parent is not null && Approvals.IsApproved(state, ApprovalKind.Resource, start.Parent, BrowserDebuggingResource))
                     return new Decision(Verdict.LogOnly, reason + " (aprobado)");
-                // Launched by a program without internet, by one that is not validly signed or one that runs scripts, or by nobody we can name.
-                if (parentQuarantined || start.Parent is null || IsSuspect(start.Parent))
+                // Launched by one that is not validly signed or one that runs scripts, or by nobody we can name.
+                if (start.Parent is null || IsSuspect(start.Parent))
                     return new Decision(Verdict.Freeze, reason, IncludeParent: true);
                 return new Decision(Verdict.AlertOnly, reason + " (lo lanzó un programa firmado: no se congela)", SignedProgram: true);
             }
-            if (parentQuarantined && ProcessRules.IsScriptHost(_config, who))
-                return new Decision(Verdict.Freeze, "un programa sin internet lanzó un intérprete de comandos", QuarantinedChild: true);
-            if (parentQuarantined && isBrowser)
-                return new Decision(Verdict.Freeze, "un programa sin internet abrió el navegador", QuarantinedChild: true);
             if (who.Signature.State == SignatureState.Valid) return new Decision(Verdict.Ignore, "programa firmado");
             if (who.IsElevated)
                 return new Decision(Verdict.LogOnly, "programa sin firma como administrador (lo permitiste en el aviso de Windows)");

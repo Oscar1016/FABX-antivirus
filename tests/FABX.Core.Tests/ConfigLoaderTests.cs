@@ -21,6 +21,16 @@ namespace Fabx.Core.Tests
             Assert.Contains("powershell.exe", r.Config.ScriptHosts);
         }
 
+        [Fact]
+        public void A_decoy_may_list_alternative_texts_and_empty_ones_are_dropped()
+        {
+            var f = TempFiles.NewFile("fabx.json", @"{""decoys"":[{""path"":""C:\\x\\a.txt"",""content"":""text"",""texts"":[""uno {rand}"","""",null,""dos""]},{""path"":""C:\\x\\b.txt""}]}");
+            var r = ConfigLoader.Load(f);
+            Assert.True(r.Error is null, r.Error);
+            Assert.Equal(new[] { "uno {rand}", "dos" }, r.Config.Decoys[0].Texts);
+            Assert.Empty(r.Config.Decoys[1].Texts);   // absent: an empty list, not null
+        }
+
         [Fact] // Review Focus 1
         public void Missing_file_gives_safe_default_and_error()
         {

@@ -27,6 +27,60 @@ namespace Fabx.Core.Tests
             Assert.All(state.Inventory, i => Assert.Equal(Now, i.CreatedUtc));
         }
 
+        // A decoy made on installation day is the first thing a thief learns to skip: every one looks like it has been there for months.
+        private static void AssertOld(DateTime time, string what)
+        {
+            Assert.True(time >= Now.AddDays(-900) && time <= Now.AddDays(-60), $"{what}: {time:o}");
+        }
+
+        [Fact]
+        public void A_planted_decoy_and_the_folders_made_for_it_carry_old_times()
+        {
+            var p = Profile("José Núñez");
+            var state = new FabxState();
+            var file = DecoyPlanter.Plant(TestDecoys.Config(Exodus), new[] { p }, state, Now).Created.Single();
+            var info = new FileInfo(file);
+            AssertOld(info.CreationTimeUtc, "creation");
+            AssertOld(info.LastWriteTimeUtc, "last write");
+            AssertOld(info.LastAccessTimeUtc, "last access");
+            Assert.Equal(info.CreationTimeUtc, info.LastWriteTimeUtc);
+            Assert.Equal(info.CreationTimeUtc, info.LastAccessTimeUtc);
+            foreach (var folder in state.Inventory.Where(i => i.Kind == CreatedKind.Folder).Select(i => new DirectoryInfo(i.Path)))
+            {
+                AssertOld(folder.CreationTimeUtc, folder.Name + " creation");
+                AssertOld(folder.LastWriteTimeUtc, folder.Name + " last write");
+                Assert.True(folder.CreationTimeUtc < info.CreationTimeUtc, "a folder is a little older than the file in it: " + folder.Name);
+            }
+        }
+
+        [Fact] // the hash and the remembered size + write time still say "intact" with the new times
+        public void A_decoy_with_old_times_is_intact_right_after_planting()
+        {
+            var p = Profile("ana");
+            var state = new FabxState();
+            var cfg = TestDecoys.Config(Exodus, Electrum);
+            var created = DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Created;
+            Assert.Equal(2, created.Count);
+            Assert.All(created, path => Assert.True(DecoyPlanter.IsIntactDecoy(state, path), path));
+            var (decoys, realFiles) = Fabx.Core.Engine.FabxEngine.ResolveDecoys(cfg, new[] { p }, state);
+            Assert.Equal(2, decoys.Count);
+            Assert.Empty(realFiles);
+        }
+
+        [Fact]
+        public void Every_decoy_gets_its_own_moment_and_a_hidden_one_stays_hidden()
+        {
+            var p = Profile("ana");
+            var state = new FabxState();
+            var created = DecoyPlanter.Plant(TestDecoys.Config(Exodus, Electrum, DesktopText), new[] { p }, state, Now).Created;
+            Assert.Equal(3, created.Count);
+            Assert.Equal(3, created.Select(f => new FileInfo(f).CreationTimeUtc).Distinct().Count());
+            var hidden = created.Single(f => f.EndsWith("contraseñas.txt"));
+            var attributes = File.GetAttributes(hidden);
+            Assert.True((attributes & FileAttributes.Hidden) != 0 && (attributes & FileAttributes.System) != 0);
+            AssertOld(new FileInfo(hidden).LastWriteTimeUtc, "hidden decoy");
+        }
+
         [Fact] // review C1: FABX's own oplock on a decoy must not make the self-check wait on itself
         public void Checking_a_decoy_held_by_fabx_never_breaks_fabx_own_oplock()
         {

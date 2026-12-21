@@ -40,6 +40,7 @@ namespace Fabx.Core.Config
                 d.Label ??= "";
                 d.Root ??= "";
                 d.Text ??= "";
+                d.Texts.RemoveAll(string.IsNullOrEmpty);
                 d.RealAppMarkers.RemoveAll(string.IsNullOrWhiteSpace);
                 d.Owners.RemoveAll(o => o is null || string.IsNullOrWhiteSpace(o.ExeName) || string.IsNullOrWhiteSpace(o.Signer));
                 if (d.Content is not (DecoyContent.Sqlite or DecoyContent.Text or DecoyContent.Binary)) d.Content = DecoySpec.DefaultContent;

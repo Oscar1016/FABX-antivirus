@@ -33,8 +33,17 @@ namespace Fabx.Core.Engine
     /// <summary>What the engine does to the outside world. Tests replace it; implementations must not throw.</summary>
     public interface IEngineActions
     {
-        /// <summary>Freezes the processes; true when the first one (the culprit) was frozen. If it was not, nothing else is frozen.</summary>
-        bool Freeze(IReadOnlyList<int> pids);
+        /// <summary>
+        /// Freezes the processes, each only if it is still the process that started at its start time; true when the first one (the culprit)
+        /// was frozen. If it was not, nothing else is frozen.
+        /// </summary>
+        bool Freeze(IReadOnlyList<ProcessKey> processes);
+
+        /// <summary>
+        /// Whether a process FABX froze is still frozen. False only when it is the same live process (start time) and something woke it
+        /// (a thread runs): any other program of the same user can undo a suspension. True for a process that is gone or cannot be told.
+        /// </summary>
+        bool IsFrozen(int pid, DateTime startUtc);
 
         /// <summary>Thaws a process frozen while it was being identified, when the decision says it may go on.</summary>
         bool Resume(int pid);
@@ -47,6 +56,9 @@ namespace Fabx.Core.Engine
 
         /// <summary>Moves a program file (the SHA-256 noted when it was seen) to the file quarantine.</summary>
         FileQuarantineOutcome QuarantineFile(string path, string sha256);
+
+        /// <summary>Cuts the open TCP connections of one process (IPv4) and says how many; no rule, so other copies of the program keep their internet.</summary>
+        int CutConnections(int pid);
 
         /// <summary>Takes the program off the internet and says whether it worked; the engine words the alert from that.</summary>
         NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who);
@@ -82,14 +94,16 @@ namespace Fabx.Core.Engine
             _quarantineDirectory = quarantineDirectory;
         }
 
-        public bool Freeze(IReadOnlyList<int> pids)
+        public bool Freeze(IReadOnlyList<ProcessKey> processes)
         {
             // If the culprit itself is refused (explorer, a critical process) its children are left alone:
             // freezing everything the user launched from the desktop would be worse than the threat.
-            if (pids.Count == 0 || !ProcessFreezer.Suspend(pids[0])) return false;
-            foreach (var pid in pids.Skip(1)) ProcessFreezer.Suspend(pid);
+            if (processes.Count == 0 || !ProcessFreezer.Suspend(processes[0].Pid, processes[0].StartUtc)) return false;
+            foreach (var process in processes.Skip(1)) ProcessFreezer.Suspend(process.Pid, process.StartUtc);
             return true;
         }
+
+        public bool IsFrozen(int pid, DateTime startUtc) => ProcessFreezer.IsFrozen(pid, startUtc);
 
         public bool Resume(int pid) => ProcessFreezer.Resume(pid);
 
@@ -103,6 +117,8 @@ namespace Fabx.Core.Engine
         public bool Unblock(string imagePath) => _network is not null && _network.Unblock(imagePath);
 
         public IReadOnlyList<string>? BlockedPaths() => _network is null ? Array.Empty<string>() : _network.BlockedPaths();
+
+        public int CutConnections(int pid) => TcpConnections.CutIPv4(pid);
 
         public NetworkQuarantineResult QuarantineNetwork(ProcessIdentity who)
         {

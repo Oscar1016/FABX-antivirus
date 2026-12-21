@@ -72,10 +72,68 @@ namespace Fabx.Service.Tests
                 Assert.DoesNotContain("*", d.Path);
                 Assert.Contains(d.Content, new[] { "sqlite", "text", "binary" });
                 Assert.False(string.IsNullOrEmpty(d.Label), d.Path);
-                if (d.Content == "text") Assert.False(string.IsNullOrEmpty(d.Text), d.Path);
+                if (d.Content == "text") Assert.False(string.IsNullOrEmpty(d.Text) && d.Texts.Count == 0, d.Path);
                 if (!d.Path.StartsWith("{Desktop}", StringComparison.OrdinalIgnoreCase))
                     Assert.StartsWith(d.Root + "\\", d.Path, StringComparison.OrdinalIgnoreCase);
             }
+        }
+
+        private static Fabx.Core.Config.DecoySpec Decoy(string pathEnd) =>
+            ConfigLoader.Load(ShippedConfigPath()).Config.Decoys.Single(d => d.Path.EndsWith(pathEnd, StringComparison.OrdinalIgnoreCase));
+
+        private static System.Collections.Generic.List<string> Templates(Fabx.Core.Config.DecoySpec spec) =>
+            new[] { spec.Text }.Concat(spec.Texts).Where(t => !string.IsNullOrEmpty(t)).ToList();
+
+        [Fact] // the code is public: a fixed string in a decoy tells a thief to skip it
+        public void The_desktop_passwords_file_has_many_personal_looking_variants_made_of_random_secrets()
+        {
+            var templates = Templates(Decoy(@"\contraseñas.txt"));
+            Assert.True(templates.Count >= 5, "at least five alternatives");
+            Assert.DoesNotContain(templates, t => t.Contains("MIS CONTRASEÑAS (no borrar)"));
+            Assert.Equal(templates.Count, templates.Select(t => t.Split('\n')[0]).Distinct().Count());   // different openings
+            Assert.All(templates, t => Assert.True(t.Split(new[] { "{rand}" }, StringSplitOptions.None).Length - 1 >= 4, t));   // every secret comes from {rand}
+            Assert.Contains(templates, t => t.Contains("{date}"));
+            Assert.All(templates, t => Assert.DoesNotMatch(@"\d{6,}", t));   // no real-looking numbers written in the template
+        }
+
+        [Fact]
+        public void FileZilla_has_three_variants_with_different_versions()
+        {
+            var templates = Templates(Decoy(@"recentservers.xml"));
+            Assert.True(templates.Count >= 3);
+            var versions = templates.Select(t => System.Text.RegularExpressions.Regex.Match(t, "FileZilla3 version=\"([0-9.]+)\"").Groups[1].Value).ToList();
+            Assert.All(versions, v => Assert.NotEmpty(v));
+            Assert.Equal(versions.Count, versions.Distinct().Count());
+            Assert.DoesNotContain("3.69.6", string.Concat(templates));
+        }
+
+        [Fact]
+        public void Steam_dates_its_account_at_random_and_Chromium_Local_State_varies_but_keeps_its_shape()
+        {
+            var steam = Templates(Decoy(@"loginusers.vdf")).Single();
+            Assert.Contains("{unix}", steam);
+            Assert.DoesNotContain("1733500000", steam);
+            var states = Templates(Decoy(@"User Data\Local State"));
+            Assert.True(states.Count >= 3);
+            Assert.Equal(states.Count, states.Distinct().Count());
+            Assert.All(states, t =>
+            {
+                Assert.StartsWith("{\"os_crypt\":{\"encrypted_key\":\"RFBBUEk", t);
+                Assert.Contains("\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"", t);
+            });
+            Assert.True(states.Select(t => System.Text.RegularExpressions.Regex.Match(t, "name\":\"([^\"]*)").Groups[1].Value).Distinct().Count() >= 3);
+        }
+
+        [Fact] // whichever template is picked, the file written has no placeholder left
+        public void Every_shipped_text_decoy_fills_all_its_placeholders()
+        {
+            var cfg = ConfigLoader.Load(ShippedConfigPath()).Config;
+            foreach (var spec in cfg.Decoys.Where(d => d.Content == "text"))
+                for (var i = 0; i < 60; i++)
+                {
+                    var text = System.Text.Encoding.UTF8.GetString(Fabx.Core.Decoys.DecoyContent.Create(spec));
+                    Assert.DoesNotMatch(@"\{(rand|unix|date|n)\}", text);
+                }
         }
 
         [Fact] // every decoy is expanded and planted the same way as at a real start

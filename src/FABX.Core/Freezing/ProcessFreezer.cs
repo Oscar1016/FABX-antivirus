@@ -24,12 +24,14 @@ namespace Fabx.Core.Freezing
         /// <summary>
         /// Last line of defence, whatever the caller decided: Idle, System, FABX itself, processes Windows
         /// marks as critical (freezing one hangs the PC) and the real desktop shell are never frozen.
+        /// Only the process that started at <paramref name="startUtc"/> (within a second), checked on the very handle that
+        /// suspends it: a reused PID is never touched (false), like <see cref="Kill"/> and <see cref="ResumeFully"/>.
         /// </summary>
-        public static bool Suspend(int pid)
+        public static bool Suspend(int pid, DateTime startUtc)
         {
             if (pid <= 4 || pid == CurrentPid) return false;
             using var handle = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-            if (handle.IsInvalid) return false;
+            if (handle.IsInvalid || !StartedAt(handle, startUtc)) return false;
             if (IsProtectedFromFreezing(handle)) return false;
             return NtSuspendProcess(handle) >= 0;
         }
@@ -61,6 +63,19 @@ namespace Fabx.Core.Freezing
                 if (counts.All(c => c == 0)) return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Whether a process FABX froze is still frozen: false only when it is the process that started at <paramref name="startUtc"/>,
+        /// still running, and one of its threads runs (someone resumed it, or started a thread in it). A process that is gone, another
+        /// one with that PID, or one whose threads cannot be read counts as frozen: nothing proves it was woken.
+        /// </summary>
+        public static bool IsFrozen(int pid, DateTime startUtc)
+        {
+            if (pid <= 4 || pid == CurrentPid) return true;
+            using var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (handle.IsInvalid || !StartedAt(handle, startUtc) || HasExited(handle)) return true;
+            return SuspendCounts(pid) is not { } counts || !counts.Contains(0);
         }
 
         /// <summary>Whether every thread of the process is suspended (a thread whose count cannot be read does not count).</summary>

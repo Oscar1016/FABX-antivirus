@@ -16,6 +16,7 @@ namespace Fabx.Core.Config
 
         private List<string>? _realAppMarkers;
         private List<OwnerSpec>? _owners;
+        private List<string>? _texts;
 
         [DataMember(Name = "path")] public string Path { get; set; } = "";
         [DataMember(Name = "label")] public string Label { get; set; } = "";
@@ -28,8 +29,13 @@ namespace Fabx.Core.Config
         [DataMember(Name = "owners")] public List<OwnerSpec> Owners { get => _owners ??= new List<OwnerSpec>(); set => _owners = value; }
         /// <summary>"sqlite", "text" or "binary".</summary>
         [DataMember(Name = "content")] public string Content { get; set; } = DefaultContent;
-        /// <summary>Template for "text": every {rand} becomes 12 random letters or digits.</summary>
+        /// <summary>
+        /// Template for "text". Placeholders: every {rand} becomes 12 random letters or digits, {unix} a random Unix time from the last two years,
+        /// {date} a random date (yyyy-MM-dd) from the last two years, {n} a random digit 1-9.
+        /// </summary>
         [DataMember(Name = "text")] public string Text { get; set; } = "";
+        /// <summary>Alternatives to <see cref="Text"/> (instead of it or besides it): each decoy planted uses one of them, chosen at random, so no fixed string betrays the decoys.</summary>
+        [DataMember(Name = "texts")] public List<string> Texts { get => _texts ??= new List<string>(); set => _texts = value; }
         /// <summary>Bytes of a "binary" decoy.</summary>
         [DataMember(Name = "size")] public int Size { get; set; } = DefaultSize;
 

@@ -88,6 +88,9 @@ namespace Fabx.Core.State
         [DataMember(Name = "parentSigner")] public string? ParentSigner { get; set; }
         [DataMember(Name = "parentSignatureState")] public string ParentSignatureState { get; set; } = "";
 
+        /// <summary>FABX cut this member's program off the internet (a firewall rule for <see cref="ImagePath"/>) when it froze it: the rule goes when the group ends.</summary>
+        [DataMember(Name = "networkBlocked")] public bool NetworkBlocked { get; set; }
+
         /// <summary>Whether this member records the program without internet that started it.</summary>
         public bool HasParent => ParentPid > 0 && ParentImagePath.Length > 0;
 
@@ -192,7 +195,13 @@ namespace Fabx.Core.State
         private List<NetworkNotice>? _networkNotices;
         private List<PendingUnblock>? _pendingUnblocks;
 
+        /// <summary>The decoy templates this state's decoys were made from are generation <see cref="CurrentDecoyGeneration"/> (a state without the field is generation 1: the first fixed templates, dated on installation day).</summary>
+        public const int CurrentDecoyGeneration = 2;
+        private int _decoyGeneration;
+
         [DataMember(Name = "installedUtc")] public DateTime InstalledUtc { get; set; }
+        /// <summary>Which generation of decoys FABX planted; missing in older state files, which means 1.</summary>
+        [DataMember(Name = "decoyGeneration")] public int DecoyGeneration { get => _decoyGeneration < 1 ? 1 : _decoyGeneration; set => _decoyGeneration = value; }
         /// <summary>Data only, kept so older state files load: nothing reads it (there is no learning period and freezing is always on).</summary>
         [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }
         [DataMember(Name = "approvals")] public List<Approval> Approvals { get => _approvals ??= new List<Approval>(); set => _approvals = value; }

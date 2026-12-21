@@ -21,7 +21,11 @@
 
     { "path": "{LocalAppData}\\Chromium\\User Data\\Local State", "label": "clave de cifrado de Chromium", "hidden": false,
       "root": "{LocalAppData}\\Chromium", "realAppMarkers": [ "{LocalAppData}\\Chromium\\Application" ], "content": "text",
-      "text": "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEk{rand}{rand}{rand}{rand}{rand}{rand}\"},\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Persona 1\"}}}}" },
+      "texts": [
+        "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEk{rand}{rand}{rand}{rand}{rand}{rand}\"},\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Persona 1\"}}}}",
+        "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEk{rand}{rand}{rand}{rand}{rand}{rand}{rand}\"},\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Tú\"}}}}",
+        "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEk{rand}{rand}{rand}{rand}{rand}{rand}{rand}{rand}\"},\"profile\":{\"info_cache\":{\"Default\":{\"name\":\"Person 1\"}}}}"
+      ] },
 
     { "path": "{AppData}\\Telegram Desktop\\tdata\\key_datas", "label": "sesión de Telegram", "hidden": false,
       "root": "{AppData}\\Telegram Desktop", "content": "binary", "size": 1024,
@@ -29,16 +33,27 @@
 
     { "path": "{ProgramFilesX86}\\Steam\\config\\loginusers.vdf", "label": "cuentas de Steam", "hidden": false,
       "root": "{ProgramFilesX86}\\Steam", "content": "text",
-      "text": "\"users\"\r\n{\r\n\t\"7656119{rand}\"\r\n\t{\r\n\t\t\"AccountName\"\t\t\"{rand}\"\r\n\t\t\"PersonaName\"\t\t\"{rand}\"\r\n\t\t\"RememberPassword\"\t\t\"1\"\r\n\t\t\"MostRecent\"\t\t\"1\"\r\n\t\t\"Timestamp\"\t\t\"1733500000\"\r\n\t}\r\n}\r\n",
+      "text": "\"users\"\r\n{\r\n\t\"7656119{rand}\"\r\n\t{\r\n\t\t\"AccountName\"\t\t\"{rand}\"\r\n\t\t\"PersonaName\"\t\t\"{rand}\"\r\n\t\t\"RememberPassword\"\t\t\"1\"\r\n\t\t\"MostRecent\"\t\t\"1\"\r\n\t\t\"Timestamp\"\t\t\"{unix}\"\r\n\t}\r\n}\r\n",
       "owners": [ { "signer": "Valve Corp.", "exeName": "steam.exe" } ] },
 
     { "path": "{AppData}\\FileZilla\\recentservers.xml", "label": "servidores de FileZilla", "hidden": false,
       "root": "{AppData}\\FileZilla", "realAppMarkers": [ "{ProgramFiles}\\FileZilla FTP Client" ], "content": "text",
-      "text": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<FileZilla3 version=\"3.69.6\" platform=\"windows\">\r\n\t<RecentServers>\r\n\t\t<Server>\r\n\t\t\t<Host>ftp.{rand}.com</Host>\r\n\t\t\t<Port>21</Port>\r\n\t\t\t<Protocol>0</Protocol>\r\n\t\t\t<Type>0</Type>\r\n\t\t\t<User>{rand}</User>\r\n\t\t\t<Pass encoding=\"base64\">{rand}{rand}</Pass>\r\n\t\t\t<Logontype>1</Logontype>\r\n\t\t</Server>\r\n\t</RecentServers>\r\n</FileZilla3>\r\n",
+      "texts": [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<FileZilla3 version=\"3.66.5\" platform=\"windows\">\r\n\t<RecentServers>\r\n\t\t<Server>\r\n\t\t\t<Host>ftp.{rand}.com</Host>\r\n\t\t\t<Port>21</Port>\r\n\t\t\t<Protocol>0</Protocol>\r\n\t\t\t<Type>0</Type>\r\n\t\t\t<User>{rand}</User>\r\n\t\t\t<Pass encoding=\"base64\">{rand}{rand}</Pass>\r\n\t\t\t<Logontype>1</Logontype>\r\n\t\t</Server>\r\n\t</RecentServers>\r\n</FileZilla3>\r\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<FileZilla3 version=\"3.67.1\" platform=\"windows\">\r\n\t<RecentServers>\r\n\t\t<Server>\r\n\t\t\t<Host>{rand}.net</Host>\r\n\t\t\t<Port>22</Port>\r\n\t\t\t<Protocol>1</Protocol>\r\n\t\t\t<Type>0</Type>\r\n\t\t\t<User>{rand}</User>\r\n\t\t\t<Pass encoding=\"base64\">{rand}{rand}</Pass>\r\n\t\t\t<Logontype>1</Logontype>\r\n\t\t</Server>\r\n\t</RecentServers>\r\n</FileZilla3>\r\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\r\n<FileZilla3 version=\"3.68.1\" platform=\"windows\">\r\n\t<RecentServers>\r\n\t\t<Server>\r\n\t\t\t<Host>www.{rand}.es</Host>\r\n\t\t\t<Port>21</Port>\r\n\t\t\t<Protocol>0</Protocol>\r\n\t\t\t<Type>0</Type>\r\n\t\t\t<User>admin_{rand}</User>\r\n\t\t\t<Pass encoding=\"base64\">{rand}{rand}</Pass>\r\n\t\t\t<Logontype>1</Logontype>\r\n\t\t</Server>\r\n\t</RecentServers>\r\n</FileZilla3>\r\n"
+      ],
       "owners": [ { "signer": "Tim Kosse", "exeName": "filezilla.exe" } ] },
 
     { "path": "{Desktop}\\contraseñas.txt", "label": "contraseñas.txt del escritorio", "hidden": true, "content": "text",
-      "text": "MIS CONTRASEÑAS (no borrar)\r\n\r\nGmail: {rand}@gmail.com / {rand}\r\nBanco: usuario {rand} / clave {rand}\r\nFacebook: {rand} / {rand}\r\nInstagram: {rand} / {rand}\r\nSteam: {rand} / {rand}\r\nWifi casa: {rand}\r\n" }
+      "texts": [
+        "contraseñas\r\n\r\nGmail  {rand}@gmail.com  {rand}\r\nOutlook  {rand}@outlook.es  {rand}\r\nInstagram  {rand}  {rand}\r\nNetflix  {rand}\r\nwifi del piso: {rand}\r\n",
+        "CLAVES - actualizado {date}\r\n\r\ndiscord: {rand}@gmail.com / {rand}\r\nroblox: {rand} / {rand}\r\nsteam: {rand} / {rand}\r\ntiktok: {rand} / {rand}\r\n",
+        "{rand}@hotmail.com\r\n{rand}\r\n\r\nbanco (app): usuario {rand} clave {rand}\r\nPIN movil: {n}{n}{n}{n}\r\nwifi: {rand}\r\n",
+        "pass wifi {rand}\r\n\r\nMovistar - {rand}\r\nGmail principal: {rand}@gmail.com contraseña {rand}\r\nGmail (el otro): {rand}@gmail.com contraseña {rand}\r\nFacebook ya no lo uso pero la clave era {rand}\r\n",
+        "Cuentas {date}\r\n----------\r\nInstagram: {rand}\r\nclave: {rand}\r\n\r\nTikTok: {rand}\r\nclave: {rand}\r\n\r\nRoblox: {rand}\r\nclave: {rand}\r\n",
+        "NO PERDER ESTO!!\r\n\r\nSteam usuario {rand} / contraseña {rand}\r\nDiscord {rand}@gmail.com / {rand}\r\nOutlook {rand}@outlook.com / {rand}\r\nBanco online: {rand} / {rand}\r\nrouter 192.168.1.1 admin / {rand}\r\n"
+      ] }
   ],
 
   "guardedFiles": [

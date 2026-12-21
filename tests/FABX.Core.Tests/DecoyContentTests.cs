@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Text;
 using Fabx.Core.Config;
@@ -53,6 +54,55 @@ namespace Fabx.Core.Tests
         {
             var spec = new DecoySpec { Content = "binary", Size = 64 };
             Assert.NotEqual(DecoyContent.Create(spec), DecoyContent.Create(spec));
+        }
+
+        private static string Make(DecoySpec spec, DateTime? now = null) => Encoding.UTF8.GetString(DecoyContent.Create(spec, now ?? DateTime.UtcNow));
+
+        [Fact]
+        public void A_decoy_picks_one_of_its_alternative_texts_and_every_one_comes_up()
+        {
+            var spec = new DecoySpec { Content = "text", Texts = { "alfa {rand}", "beta {rand}", "gamma {rand}", "delta {rand}", "épsilon {rand}" } };
+            var seen = Enumerable.Range(0, 400).Select(_ => Make(spec).Split(' ')[0]).Distinct().OrderBy(x => x).ToList();
+            Assert.Equal(new[] { "alfa", "beta", "delta", "gamma", "épsilon" }.OrderBy(x => x), seen);
+        }
+
+        [Fact]
+        public void The_text_and_the_alternatives_are_all_candidates()
+        {
+            var spec = new DecoySpec { Content = "text", Text = "uno", Texts = { "dos", "tres" } };
+            var seen = Enumerable.Range(0, 300).Select(_ => Make(spec)).Distinct().OrderBy(x => x).ToList();
+            Assert.Equal(new[] { "dos", "tres", "uno" }, seen);
+        }
+
+        [Fact]
+        public void A_text_decoy_without_any_text_is_empty_not_a_crash()
+        {
+            Assert.Equal("", Make(new DecoySpec { Content = "text" }));
+        }
+
+        [Fact]
+        public void Unix_date_and_n_placeholders_are_random_values_from_the_last_two_years()
+        {
+            var now = new DateTime(2026, 12, 20, 10, 0, 0, DateTimeKind.Utc);
+            var spec = new DecoySpec { Content = "text", Text = "{unix}|{date}|{n}|{rand}|{unix}" };
+            var unixValues = new System.Collections.Generic.HashSet<long>();
+            var digits = new System.Collections.Generic.HashSet<int>();
+            for (var i = 0; i < 300; i++)
+            {
+                var parts = Make(spec, now).Split('|');
+                Assert.DoesNotContain("{", string.Join("", parts));
+                var from = new DateTimeOffset(now.AddDays(-730)).ToUnixTimeSeconds();
+                var to = new DateTimeOffset(now).ToUnixTimeSeconds();
+                foreach (var unix in new[] { long.Parse(parts[0]), long.Parse(parts[4]) })
+                    Assert.InRange(unix, from, to);
+                unixValues.Add(long.Parse(parts[0]));
+                var date = DateTime.ParseExact(parts[1], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                Assert.InRange(date, now.AddDays(-731).Date, now.Date);
+                digits.Add(int.Parse(parts[2]));
+                Assert.Equal(12, parts[3].Length);
+            }
+            Assert.True(unixValues.Count > 250);   // random, not a constant
+            Assert.Equal(Enumerable.Range(1, 9), digits.OrderBy(x => x));
         }
 
         private static int BigEndian(byte[] b, int at) => (b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3];

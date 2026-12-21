@@ -23,6 +23,9 @@ namespace Fabx.Core.Tests
             return threads.Count > 0 && threads.All(id => SuspendCount(id) > 0);
         }
 
+        /// <summary>Freezes a live test process the way the engine does (with its start time).</summary>
+        public static bool Suspend(Process p) => Fabx.Core.Freezing.ProcessFreezer.Suspend(p.Id, p.StartTime.ToUniversalTime());
+
         /// <summary>Whether any thread of the process is suspended.</summary>
         public static bool HasSuspendedThread(Process p)
         {

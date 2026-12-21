@@ -165,6 +165,7 @@ namespace Fabx.Service.Tests
         {
             var store = new StateStore(stateDir);
             var s = store.Load();
+            s.DecoyGeneration = FabxState.CurrentDecoyGeneration;   // not an older FABX's decoys: the first start must not renew them
             foreach (var decoy in decoysCreated)
                 s.Inventory.Add(new CreatedItem { Path = decoy, Sha256 = ProcessIdentity.Sha256Of(decoy), CreatedUtc = DateTime.UtcNow });
             store.Save(s);

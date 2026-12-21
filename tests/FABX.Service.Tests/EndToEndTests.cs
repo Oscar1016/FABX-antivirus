@@ -77,7 +77,7 @@ namespace Fabx.Service.Tests
             {
                 var seen = new System.Collections.Generic.List<string>();
                 Assert.True(WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(30), seen), string.Join(" | ", seen));
-                thief = StartWithOutput(stealer, $"--config \"{config}\" --test-file \"{TempFiles.NewPath("vigilado.txt")}\" --wait-ms 60000", out _);
+                thief = StartWithOutput(stealer, $"--config \"{config}\" --test-file \"{TempFiles.NewPath("vigilado.txt")}\" --wait-ms 500", out _);   // it acts after this wait: a long one is never caught in time
                 Assert.True(SpinWait.SpinUntil(() => IsSuspended(thief), 20000), "FABX did not freeze the fake stealer");
 
                 // A second program of the same user wakes it (NtResumeProcess): FABX must notice at once and close it.

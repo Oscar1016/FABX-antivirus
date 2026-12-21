@@ -26,7 +26,8 @@ namespace Fabx.Core.Tests
 
             var result = TempFiles.NewPath();
             using var p = TestHelper.Start("open", f, result);
-            Assert.True(p.WaitForExit(5000));
+            // Generous: a freshly built helper may be scanned by the antivirus on its first start. The hold itself is checked below.
+            Assert.True(p.WaitForExit(15000));
             var (_, after) = ReadOpenTimes(result);
             var brk = await breakAt.Task;
             Assert.True(after - brk >= TimeSpan.FromMilliseconds(450), $"open finished only {(after - brk).TotalMilliseconds} ms after the break");

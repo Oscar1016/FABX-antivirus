@@ -1,0 +1,41 @@
+# Modelo de amenazas de FABX
+
+Qué protege FABX, de quién, cómo, y **qué no cubre**. El diseño detallado está en [diseno.md](diseno.md); este documento es el resumen honesto para quien quiera saber hasta dónde llega.
+
+## Qué protege
+
+- **Contraseñas, cookies y sesiones** de los navegadores (Chrome, Edge, Brave, Opera, Vivaldi, Firefox), y las sesiones de Discord, Roblox, Telegram y Steam.
+- **Carteras de cripto** (Exodus, Electrum, Atomic y otras de la configuración).
+- Frente a **ladrones de información** (*infostealers*) que se ejecutan con los permisos del usuario, sin ser administradores.
+
+## Cómo lo hace
+
+1. **Cebos:** archivos falsos donde buscan los ladrones. Quien los abre y no es la aplicación real queda al descubierto.
+2. **Guardia de archivos reales:** vigila quién abre los archivos secretos de cada aplicación; mientras la aplicación está cerrada, los retiene con un *oplock* para que nadie lea antes de que FABX decida.
+3. **Navegadores manejados:** un navegador abierto con depuración remota u oculto (la técnica para sacar cookies) por un programa sospechoso.
+4. **La respuesta**, desde el primer día: un programa **sospechoso** (sin firma válida, o un intérprete como PowerShell, cmd o Python) que hace cualquiera de lo anterior **se congela** antes de leer, **pierde internet** y salta un aviso delante de todo. Si es su propio programa en una carpeta del usuario, una regla del firewall le quita internet mientras siga congelado; si es un programa que comparte todo el PC (un navegador manejado, PowerShell), se cortan solo las conexiones de ese proceso, para no dejar sin internet a todas sus copias. Un programa firmado que no es un intérprete solo provoca un aviso.
+5. **Nadie despierta a un congelado:** si otro programa lo descongela (lo que solo haría un ladrón preparado), FABX lo cierra y pone su archivo en cuarentena.
+6. **Soltar a un congelado pide el aviso de Windows (UAC)** y una ventana de confirmación que ningún programa puede pulsar. Bloquear o cerrar no lo pide.
+
+## Qué no cubre
+
+- **Malware con permisos de administrador.** Puede parar el servicio, borrar sus reglas o desinstalarlo. Sin un controlador de kernel firmado no hay autoprotección posible. Esto incluye a un programa al que el usuario le acepta el aviso de UAC: en ese momento le da el control del PC.
+- **Un ladrón firmado con un certificado robado** que no use un intérprete: solo provoca un aviso, no se congela.
+- **Lo que no son contraseñas, cookies, sesiones ni carteras:** un programa que solo saca capturas de pantalla, documentos, el portapapeles o lo que se teclea no toca nada vigilado y FABX no lo para.
+- **Una aplicación abierta suelta sus archivos.** Mientras Chrome (o Discord…) está en marcha, sus archivos no se retienen, porque la propia aplicación los usa. Si un ladrón los lee entonces, FABX lo ve por ETW y lo congela al momento, pero puede haber leído algo antes. Como pierde internet al congelarse, no puede enviarlo.
+- **Una ventana de milisegundos.** ETW avisa con un pequeño retraso (unas decenas de milisegundos). Los cebos y los archivos retenidos no se pueden leer durante ese tiempo; lo demás, sí.
+- **Si FABX no está en marcha, no protege.** La ventana de FABX lo dice ("FABX no está en marcha") y el icono se pone gris.
+- **Malware del mismo usuario que se meta en la bandeja** (`FABX.Tray.exe`): podría leer el estado y el historial (rutas de programas) y tomar las decisiones que bloquean (cerrar un programa congelado, quitar una aprobación), pero no las que dejan pasar algo: esas las confirma el ayudante elevado con su propia ventana y el aviso de UAC.
+- **El historial se ve desde la bandeja de cualquier usuario del PC** (riesgo aceptado, §5.1 del diseño).
+- **El riesgo de `COR_PROFILER`** con el ayudante de aprobaciones, documentado en el §5.1 del diseño.
+- **Los cebos se pueden llegar a reconocer.** El código es público. FABX elige al azar entre varias versiones de cada cebo y les pone fechas antiguas creíbles, pero un ladrón hecho a propósito contra FABX podría intentar distinguirlos. Los archivos reales siguen vigilados igual.
+
+## La cadena de suministro
+
+- **El instalador no está firmado todavía**, y Windows avisa con SmartScreen. Antes de abrirlo, comprueba su huella (`SHA256SUMS.txt`) y el certificado de origen de GitHub: `gh attestation verify <archivo> --repo Oscar1016/FABX-antivirus`. Así sabes que lo compiló GitHub a partir de este código.
+- **FABX no se conecta a internet** ni se actualiza solo: nada puede llegarle por la red.
+- Solo usa dependencias oficiales de Microsoft.
+
+## Cómo informar de un fallo de seguridad
+
+Ver [SECURITY.md](../SECURITY.md).

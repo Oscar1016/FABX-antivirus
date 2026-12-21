@@ -21,6 +21,7 @@ namespace Fabx.TestHelper
             {
                 case "tick" when args.Length == 2: return Tick(args[1]);
                 case "open" when args.Length == 3: return Open(args[1], args[2]);
+                case "open-wait" when args.Length == 2: return OpenAndWait(args[1]);
                 case "wait": Thread.Sleep(Timeout.Infinite); return 0;
                 case "resume" when args.Length == 2: return Resume(args[1]);
                 case "connect" when args.Length == 4: return Connect(args[1], args[2], args[3]);
@@ -94,6 +95,15 @@ namespace Fabx.TestHelper
         }
 
         // Writes the UTC ticks before opening `path` and after the open succeeded, then reads one byte.
+        /// <summary>Opens the file, reads a byte and stays alive: a thief that goes on working after it touched the secret.</summary>
+        private static int OpenAndWait(string path)
+        {
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                stream.ReadByte();
+            Thread.Sleep(Timeout.Infinite);
+            return 0;
+        }
+
         private static int Open(string path, string resultFile)
         {
             var before = DateTime.UtcNow.Ticks;

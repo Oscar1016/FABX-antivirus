@@ -82,7 +82,7 @@ namespace Fabx.Service.Tests
                 // FABX planted it (read from its inventory: this test host touching the decoy would be a decoy open).
                 Assert.Contains(new StateStore(state).Load().Inventory, i => string.Equals(i.Path, decoy, StringComparison.OrdinalIgnoreCase));
                 thief = Process.Start(new ProcessStartInfo(thiefExe, $"open-wait \"{decoy}\"") { UseShellExecute = false, CreateNoWindow = true })!;
-                Assert.True(SpinWait.SpinUntil(() => IsSuspended(thief), 20000), "FABX did not freeze the thief
+                Assert.True(SpinWait.SpinUntil(() => IsSuspended(thief), 20000), "FABX did not freeze the thief");
 
                 // A second program of the same user wakes it (NtResumeProcess): FABX must notice at once and close it.
                 using (var waker = Fabx.Core.Tests.TestHelper.Start("resume", thief.Id.ToString()))

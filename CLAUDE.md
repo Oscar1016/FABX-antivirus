@@ -1,6 +1,6 @@
 # FABX — instrucciones para Claude
 
-FABX (Fake Antivirus Blocker by Xia): bloqueador de ladrones de información para Windows 11 con cebos, guardia de archivos reales y cuarentena de internet.
+FABX (Fake Antivirus Blocker by Xia): bloqueador de ladrones de información para Windows 11 con cebos y guardia de archivos reales. Solo actúa ante un robo; nunca bloquea por precaución.
 
 - Proyectos: `installer/` (el instalador `.msi` con WiX 5: `FABX.Installer.wixproj` y las acciones `FABX.Installer.Actions`), `src/FABX.Core` (motor, canal `Ipc/`), `src/FABX.Service` (servicio y modo consola), `src/FABX.Ui` (textos es/en, tema, vistas y ventanas WinForms), `src/FABX.Tray` (icono de bandeja, sin privilegios), `src/FABX.Approve` (ayudante con `requireAdministrator` que confirma las aprobaciones), `src/FABX.FakeStealer`, y los tests en `tests/` (`FABX.Core.Tests`, `FABX.Service.Tests`, `FABX.Ui.Tests`).
 - Diseño aprobado: `docs/diseno.md` (es la autoridad). Planes: `docs/superpowers/plans/`.
@@ -15,7 +15,7 @@ $env:FABX_OUT = "$env:LOCALAPPDATA\Temp\fabx"
 dotnet build -c Release
 dotnet test tests/FABX.Core.Tests --arch x64 --filter "Category!=RequiresAdmin"
 dotnet test tests/FABX.Service.Tests --arch x64 --filter "Category!=RequiresAdmin"
-dotnet test tests/FABX.Ui.Tests --arch x64 --filter "Category!=RequiresAdmin"
+dotnet test tests/FABX.Ui.Tests --arch x64 --filter "Category!=RequiresAdmin"   # abre ventanas: en GitHub, no en el PC del usuario
 dotnet test tests/FABX.Installer.Tests --arch x64
 ```
 
@@ -56,7 +56,7 @@ Para quitar los cebos: `FABX.Service.exe --retire-decoys [--state <carpeta>]`, c
 - `FABX.Tray.exe` (uno por sesión, sin privilegios) y `FABX.Approve.exe` (elevado) hablan con el servicio por el canal `\\.\pipe\FABX`. El servicio solo atiende a los `FABX.Tray.exe` y `FABX.Approve.exe` de la carpeta de su propio ejecutable, y solo si en esa carpeta escriben únicamente SYSTEM, Administradores y TrustedInstaller. Una carpeta de salida de compilación no lo cumple: por eso los tests usan `--trusted-clients <carpeta>`.
 - `--trusted-clients <carpeta>`: **solo para tests**. En modo consola, con un grupo `FABX-Test-*` (si no, se niega), la carpeta indicada hace de carpeta de confianza. Nunca la apuntes a una carpeta tuya.
 - **Nunca arranques `FABX.Approve.exe` fuera de un test:** sale el aviso de Windows (UAC) y, si se acepta, una ventana de confirmación; solo el usuario presente decide.
-- Galería de ventanas, para mirarlas con ojos: `FABX_SHOTS=<carpeta> dotnet test tests/FABX.Ui.Tests --arch x64 --filter Gallery` pinta cada ventana en un PNG con datos inventados. Sin la variable no hace nada.
+- Galería de ventanas, para mirarlas con ojos: `FABX_SHOTS=<carpeta> dotnet test tests/FABX.Ui.Tests --arch x64 --filter Gallery` pinta cada ventana en un PNG con datos inventados. Sin la variable no hace nada. En el PC del usuario no: usa las imágenes que deja el CI (ver más abajo).
 
 ## Ladrón falso
 
@@ -71,6 +71,9 @@ Nunca lee un cebo ni un archivo real, y nunca envía nada. Aun así, **no lo apu
 
 - `.github/workflows/build.yml` (GitHub Actions, `windows-2025`): compila, pasa las pruebas sin administrador, las de administrador (`RequiresAdmin`, de una en una) y el ciclo real de instalar, actualizar y desinstalar el `.msi` (`FABX_DISPOSABLE_MACHINE=1`), y empaqueta los dos `.msi`, el zip del ladrón falso y `SHA256SUMS.txt`. Con una etiqueta `v*` crea una Release en borrador.
 - La instalación real (`Category=Installs`) **se ejecuta solo allí, nunca en el PC del usuario** (el runner es una máquina desechable). Las pruebas de administrador también corren allí; en el PC del usuario solo con su permiso, como arriba.
+- **Las pruebas que abren ventanas (`tests/FABX.Ui.Tests` y la galería) no se ejecutan en el PC del usuario:** se abren en su pantalla. Se compilan aquí y se pasan en GitHub: el trabajo `coverage` las ejecuta y deja las imágenes de todas las ventanas en el artefacto `fabx-gallery` (`gh run download <id> -n fabx-gallery`).
+- **Pruebas con datos al azar** (`Fuzz*Tests`): semillas fijas. `FABX_FUZZ_SEEDS=n` pasa las semillas de 1 a n, para buscar fallos nuevos.
+- El trabajo `coverage` mide cuánto código pasan las pruebas sin administrador y lo escribe en el resumen del run (`.github/scripts/coverage-summary.ps1`). Es informativo: si falla, no para nada. Cada Release lleva además la lista de componentes (`FABX-<versión>-sbom.spdx.json`).
 - Ver un run: `gh run list --branch <rama>`; si falla, `gh run view <id> --log-failed`. Si falla una prueba, la carpeta de logs se sube como artefacto `fabx-test-logs`.
 - `.github/workflows/codeql.yml`: análisis estático de seguridad (CodeQL) del C# y de los propios workflows, sin compilar, en cada push a `main`, en cada pull request y los lunes. Los resultados salen en la pestaña Security del repositorio (`gh api repos/Oscar1016/FABX-antivirus/code-scanning/alerts`).
 - `.github/dependabot.yml`: Dependabot propone cada lunes, como pull requests, las nuevas versiones de las acciones y de los paquetes NuGet (agrupadas). WiX se queda en la 5: las versiones mayores de `WixToolset.*` se ignoran (la 6 y la 7 cobran una cuota). **Nunca fusiones un pull request de Dependabot sin el permiso del usuario**, aunque el CI esté en verde.

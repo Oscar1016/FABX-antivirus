@@ -1,6 +1,6 @@
 # FABX — Fake Antivirus Blocker by Xia
 
-> **Versión 0.4.0:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.4.0:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
+> **Versión 0.5.0:** descárgala en [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). No está firmada: lee antes [Instalar](#instalar). · **Version 0.5.0:** download it from [Releases](https://github.com/Oscar1016/FABX-antivirus/releases/latest). It is not code-signed: read [Install](#install) first.
 
 **ES** — FABX es un bloqueador gratuito y de código abierto contra los programas que roban contraseñas, cookies, sesiones de Roblox y Discord y carteras de cripto en Windows 11. Pone cebos falsos donde buscan estos ladrones, vigila tus archivos reales y congela al instante al programa que intente robarlos, antes de que lea nada. No se mete en lo que instalas ni en lo que ejecutas: solo actúa cuando algo toca tus secretos. No sustituye a Windows Defender: úsalo junto a él.
 
@@ -8,62 +8,36 @@
 
 ![La ventana de FABX / The FABX window](docs/img/ventana.png)
 
-## Estado / Status
+## Qué hace / What it does
 
-**ES** — Hecho:
-- pruebas de viabilidad: ETW + oplocks congelan al ladrón antes de que lea un byte del cebo (30/30);
-- el motor como servicio de Windows: reglas de decisión, estado, historial y modo consola;
-- las tres capas de verdad:
-  - cebos que FABX planta solo donde no está la aplicación real, y que retira cuando aparece;
-  - sin internet con el firewall de Windows para los programas nuevos sin firmar (hasta la 0.2.0; retirado en la 0.3.0);
-  - navegadores lanzados para robar cookies, congelados junto con quien los lanzó;
-  - archivos reales retenidos mientras su aplicación está cerrada;
-  - autocomprobación cada 5 minutos;
-- la bandeja y las aprobaciones (Plan 4):
-  - icono de bandeja con avisos al momento, ventanas con los botones del diseño e historial;
-  - lo que bloquea (cerrar, mantener bloqueado) se hace con un clic; lo que deja pasar ("Es mío", "Confío", "Permitir internet") pide el aviso de Windows (UAC) y una ventana de confirmación que ningún programa puede pulsar;
-  - cerrar un programa y poner su archivo en cuarentena, aprobaciones que se pueden quitar, y propuesta de activar el congelado al acabar el aprendizaje;
-  - textos en español e inglés, tema claro y oscuro;
-- un ladrón falso inofensivo para probarlo;
-- el instalador y la integración continua (Plan 5):
-  - un `.msi` por idioma (español e inglés): servicio con reinicio automático, bandeja al iniciar sesión y desinstalación que deja Windows como estaba;
-  - GitHub compila, prueba (también lo que necesita administrador) y prueba instalar, actualizar y desinstalar de verdad en una máquina desechable;
-- la ventana principal (0.2.0): doble clic en el icono (una X verde) y ves si estás protegido, las tres capas y la actividad reciente;
-- solo actúa ante un robo (0.3.0): congela desde el primer día a los programas sin firma (o intérpretes como PowerShell) que tocan tus secretos o manejan tu navegador; los firmados solo avisan. Ya no congela instaladores ni deja sin internet a nada por precaución, y el aviso sale siempre delante;
-- más difícil de burlar (0.4.0): el ladrón pillado pierde internet al congelarse, si otro programa lo despierta se cierra y va a la cuarentena, los cebos varían y parecen antiguos, y FABX gasta menos CPU. Qué cubre y qué no: [docs/amenazas.md](docs/amenazas.md).
+**ES**
+- **Cebos:** planta contraseñas, sesiones y carteras falsas donde buscan los ladrones, solo donde no tienes la aplicación de verdad. Quien los abre queda al descubierto.
+- **Tus archivos de verdad:** vigila quién abre las contraseñas, cookies y sesiones de tus navegadores, Discord, Roblox, Telegram, Steam y tus carteras. Mientras la aplicación está cerrada, nadie los lee sin que FABX lo decida antes. Da igual con qué truco escriba la ruta el ladrón.
+- **Tu navegador:** congela a quien lo abre a escondidas para sacarle las cookies, y al navegador que abrió.
+- **Al ladrón pillado** lo congela antes de que lea, le quita internet y te pregunta. Si otro programa intenta despertarlo, lo cierra y pone su archivo en cuarentena.
+- **Bloquear es un clic; dejar pasar, no:** "Es mío" y "Confío" piden el aviso de Windows (UAC) y una ventana que ningún programa puede pulsar.
+- **Un programa firmado** que toca lo mismo solo provoca un aviso: así no se rompen los navegadores que importan contraseñas ni las copias de seguridad.
+- **No se conecta a internet**, no escanea en segundo plano y no toca Windows Defender.
 
-Versión actual: 0.4.0.
+Qué cubre y qué no, sin adornos: [modelo de amenazas](docs/amenazas.md). Cómo funciona por dentro: [diseño](docs/diseno.md). Novedades de cada versión: [Releases](https://github.com/Oscar1016/FABX-antivirus/releases).
 
-**EN** — Done:
-- feasibility tests: ETW + oplocks freeze the stealer before it reads a byte of the decoy (30/30);
-- the engine as a Windows service: decision rules, state, history and console mode;
-- the three layers for real:
-  - decoys FABX plants only where the real app is missing, and retires when it appears;
-  - no internet through the Windows Firewall for new unsigned programs (until 0.2.0; removed in 0.3.0);
-  - browsers launched to steal cookies, frozen together with whatever launched them;
-  - real files held while their app is closed;
-  - a self-check every 5 minutes;
-- the tray and approvals (Plan 4):
-  - a tray icon with instant alerts, windows with the buttons from the design, and a history;
-  - what blocks (close, keep blocked) takes one click; what lets something through ("It is mine", "I trust it", "Allow internet") asks for the Windows prompt (UAC) and a confirmation window no program can click;
-  - closing a program and quarantining its file, approvals that can be removed, and a proposal to turn freezing on when learning ends;
-  - texts in Spanish and English, light and dark theme;
-- a harmless fake stealer to test it;
-- the installer and continuous integration (Plan 5):
-  - one `.msi` per language (Spanish and English): a service that restarts itself, the tray at sign-in, and an uninstall that leaves Windows as it was;
-  - GitHub builds, tests (admin-only tests too) and really installs, upgrades and uninstalls FABX on a throw-away machine;
-- the main window (0.2.0): double-click the icon (a green X) to see whether you are protected, the three layers and recent activity;
-- it only acts on theft (0.3.0): from day one it freezes unsigned programs (or interpreters such as PowerShell) that touch your secrets or drive your browser; signed ones only warn. It no longer freezes installers or cuts anything off the internet as a precaution, and its alert always comes to the front;
-- harder to fool (0.4.0): a caught stealer loses its internet when frozen, if another program wakes it up it is closed and quarantined, decoys vary and look old, and FABX uses less CPU. What it covers and what it does not: [docs/amenazas.md](docs/amenazas.md) (in Spanish).
+**EN**
+- **Decoys:** it plants fake passwords, sessions and wallets where stealers look, only where you do not have the real app. Whatever opens them gives itself away.
+- **Your real files:** it watches who opens the passwords, cookies and sessions of your browsers, Discord, Roblox, Telegram, Steam and your wallets. While the app is closed, nobody reads them before FABX has decided, whatever trick the stealer uses to spell the path.
+- **Your browser:** it freezes whatever opens it behind your back to take its cookies, and the browser it opened.
+- **A caught stealer** is frozen before it reads, loses its internet, and FABX asks you. If another program tries to wake it up, FABX closes it and quarantines its file.
+- **Blocking takes one click; letting something through does not:** "It is mine" and "I trust it" ask for the Windows prompt (UAC) and a window no program can click.
+- **A signed program** that touches the same things only gets you a warning, so browsers importing passwords and backup tools keep working.
+- **It never connects to the internet**, does not scan in the background and does not touch Windows Defender.
 
-Current version: 0.4.0.
+What it covers and what it does not, plainly: [threat model](docs/amenazas.md) (in Spanish). How it works inside: [design](docs/diseno.md) (in Spanish). What is new in each version: [Releases](https://github.com/Oscar1016/FABX-antivirus/releases).
 
 ## Instalar
 
 **ES**
 - **Necesitas:** Windows 11 22H2 o posterior y .NET Framework 4.8.1 (viene con Windows 11 22H2). Si Smart App Control está **activado**, Windows bloquearía FABX (no está firmado): el instalador lo dice y no instala. FABX no te pide que lo apagues.
-- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.4.0-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
-- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.4.0-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
+- **Descarga** de la página Releases el `.msi` de tu idioma (`FABX-0.5.0-x64-es.msi` o `-en.msi`) y `SHA256SUMS.txt`.
+- **Comprueba el archivo.** En PowerShell: `Get-FileHash .\FABX-0.5.0-x64-es.msi -Algorithm SHA256`. El resultado tiene que ser igual al de `SHA256SUMS.txt`. Si no lo es, no lo abras.
 - **Doble clic** en el `.msi`. Windows dirá "Windows protegió su PC" porque FABX no está firmado. Solo si el hash coincide: **Más información** y **Ejecutar de todas formas**.
 - **Acepta el aviso de Windows (UAC).** Se instala en `C:\Program Files\FABX` (la carpeta no se puede cambiar).
 - **Después:**
@@ -76,8 +50,8 @@ Current version: 0.4.0.
 ## Probar con el ladrón falso
 
 **ES**
-- Descarga `FABX-FakeStealer-0.4.0.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas).
-- Ejecuta `FABX.FakeStealer.exe`. Hace lo que haría un ladrón, pero sin hacer daño, y te cuenta en español qué pasó en cada capa:
+- Descarga `FABX-FakeStealer-0.5.0.zip` y descomprímelo en una carpeta tuya (por ejemplo, Descargas).
+- Ejecuta `FABX.FakeStealer.exe`. Hace lo que haría un ladrón, pero sin hacer daño, y te cuenta qué pasó en cada capa:
   - intenta conectar con `192.0.2.1`, una dirección de documentación que no lleva a ningún sitio;
   - lee su propio archivo de prueba (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);
   - abre, sin leerlo, un cebo.
@@ -104,10 +78,12 @@ Current version: 0.4.0.
 
 ## Cuánto consume
 
-**ES** — Medido en la máquina de GitHub (2 núcleos), con FABX instalado, durante tres minutos en reposo:
-- servicio: 0,41 s, 0,95 s y 0,42 s de CPU en cada minuto, mientras arrancaban 15, 47 y 10 programas (FABX revisa cada programa que arranca); el minuto central fue el 0,35 % de esa máquina;
-- memoria: 35 MB el servicio + 25 MB la bandeja = 61 MB.
-El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y ve cada archivo que se abre (sin leerlo). En otras medidas, con solo 4 programas por minuto, el servicio usó entre 0,47 y 0,66 s por minuto. En un PC de 8 núcleos eso es alrededor del 0,1 %. No hay escaneos en segundo plano.
+**ES** — Medido en la máquina de GitHub (4 núcleos), con FABX instalado, durante tres minutos en reposo:
+- servicio: 0,19 s, 0,36 s y 0,59 s de CPU en cada minuto, mientras arrancaban 4, 55 y 9 programas: en el minuto que más, el 0,25 % de esa máquina;
+- memoria: 35 MB el servicio + 26 MB la bandeja = 61 MB;
+- con carga: abriendo 130.000 archivos por segundo, FABX vio las 200 aperturas vigiladas de 200, con 14 ms de retraso normal y 79 ms el peor.
+
+El coste depende de lo que hace el PC: FABX ve el nombre de cada archivo que se abre (sin leerlo) y solo examina a fondo a quien toca algo vigilado. No hay escaneos en segundo plano.
 
 ---
 
@@ -116,8 +92,8 @@ El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y v
 ## Install
 
 - **You need:** Windows 11 22H2 or later and .NET Framework 4.8.1 (it comes with Windows 11 22H2). If Smart App Control is **on**, Windows would block FABX (it is not signed): the installer says so and does not install. FABX never asks you to turn it off.
-- **Download** from the Releases page the `.msi` for your language (`FABX-0.4.0-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
-- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.4.0-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
+- **Download** from the Releases page the `.msi` for your language (`FABX-0.5.0-x64-en.msi` or `-es.msi`) and `SHA256SUMS.txt`.
+- **Check the file.** In PowerShell: `Get-FileHash .\FABX-0.5.0-x64-en.msi -Algorithm SHA256`. The result must equal the one in `SHA256SUMS.txt`. If it does not, do not open the file.
 - **Double-click** the `.msi`. Windows will say "Windows protected your PC" because FABX is not signed. Only if the hash matches: **More info**, then **Run anyway**. (On a Spanish Windows the text is "Windows protegió su PC", "Más información", "Ejecutar de todas formas".)
 - **Accept the Windows prompt (UAC).** It installs into `C:\Program Files\FABX` (the folder cannot be changed).
 - **Afterwards:**
@@ -129,8 +105,8 @@ El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y v
 
 ## Try it with the fake stealer
 
-- Download `FABX-FakeStealer-0.4.0.zip` and unzip it into a folder of yours (for example Downloads).
-- Run `FABX.FakeStealer.exe`. It does what a stealer would, harmlessly, and tells you (in Spanish) what happened in each layer:
+- Download `FABX-FakeStealer-0.5.0.zip` and unzip it into a folder of yours (for example Downloads).
+- Run `FABX.FakeStealer.exe`. It does what a stealer would, harmlessly, and tells you, in the language of your Windows, what happened in each layer:
   - it tries to connect to `192.0.2.1`, an address reserved for documentation that goes nowhere;
   - it reads its own test file (`%LocalAppData%\FABX-Prueba\archivo-vigilado.txt`);
   - it opens a decoy without reading it.
@@ -156,9 +132,11 @@ El coste depende de lo que hace el PC: FABX revisa cada programa que arranca y v
 
 ## Resource use
 
-Measured on GitHub's machine (2 cores), with FABX installed, over three idle minutes:
-- service: 0.41 s, 0.95 s and 0.42 s of CPU in each minute, while 15, 47 and 10 programs started (FABX checks every program that starts); the middle minute was 0.35 % of that machine;
-- memory: 35 MB the service + 25 MB the tray = 61 MB.
-The cost depends on what the PC is doing: FABX checks every program that starts and sees every file that is opened (without reading it). In other runs, with only 4 programs a minute, the service used 0.47 to 0.66 s a minute. On an 8-core PC that is about 0.1 %. There are no background scans.
+Measured on GitHub's machine (4 cores), with FABX installed, over three idle minutes:
+- service: 0.19 s, 0.36 s and 0.59 s of CPU in each minute, while 4, 55 and 9 programs started: in the busiest minute, 0.25 % of that machine;
+- memory: 35 MB the service + 26 MB the tray = 61 MB;
+- under load: with 130,000 files opened per second, FABX saw all 200 of the 200 watched opens, with a usual delay of 14 ms and 79 ms at worst.
+
+The cost depends on what the PC is doing: FABX sees the name of every file that is opened (without reading it) and only looks closely at whoever touches something guarded. There are no background scans.
 
 Licencia / License: MIT.

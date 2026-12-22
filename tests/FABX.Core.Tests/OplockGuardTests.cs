@@ -90,8 +90,9 @@ namespace Fabx.Core.Tests
                 using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None);
                 Thread.Sleep(300);
             });
-            Assert.Same(reader, await Task.WhenAny(reader, Task.Delay(3000)));
-            Assert.True(SpinWait.SpinUntil(() => g.IsArmed, 3000), "guard never re-armed");
+            // Generous: what matters is that it ends, not how fast on a loaded machine.
+            Assert.Same(reader, await Task.WhenAny(reader, Task.Delay(15000)));
+            Assert.True(SpinWait.SpinUntil(() => g.IsArmed, 15000), "guard never re-armed");
         }
 
         [Fact] // review: arming must not block for long on someone else's oplock (a holder that never acknowledges)

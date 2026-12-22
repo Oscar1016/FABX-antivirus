@@ -137,6 +137,9 @@ namespace Fabx.Ui
         }
 
         private readonly Dictionary<ListView, int[]> _widths = new();
+        // The widest text of each column. Measured when the rows are set, not from the list's own items: while Windows is still putting
+        // them in the list (it is being created), asking for one gives null, and the list already changes size then.
+        private readonly Dictionary<ListView, int[]> _textWidths = new();
 
         /// <summary>The header is drawn by hand so the dark theme reaches it; column widths follow <see cref="FitColumns"/>.</summary>
         private ListView NewList(int[] widths, params string[] names)
@@ -180,8 +183,7 @@ namespace Fabx.Ui
                 else
                 {
                     w = TextRenderer.MeasureText(list.Columns[i].Text, BoldFont).Width;
-                    foreach (ListViewItem item in list.Items)
-                        w = Math.Max(w, TextRenderer.MeasureText(item.SubItems[i].Text, Font).Width);
+                    if (_textWidths.TryGetValue(list, out var texts)) w = Math.Max(w, texts[i]);
                     w += padding;
                 }
                 list.Columns[i].Width = w;
@@ -247,11 +249,19 @@ namespace Fabx.Ui
 
         private void Fill(ListView list, IEnumerable<(string[] Cells, string? ToolTip)> rows)
         {
+            var widths = _widths[list];
+            var texts = new int[widths.Length];
             list.BeginUpdate();
             try
             {
                 list.Items.Clear();
-                foreach (var row in rows) list.Items.Add(new ListViewItem(row.Cells) { ToolTipText = row.ToolTip ?? "" });
+                foreach (var row in rows)
+                {
+                    for (var i = 0; i < widths.Length; i++)
+                        if (widths[i] == 0) texts[i] = Math.Max(texts[i], TextRenderer.MeasureText(row.Cells[i], Font).Width);
+                    list.Items.Add(new ListViewItem(row.Cells) { ToolTipText = row.ToolTip ?? "" });
+                }
+                _textWidths[list] = texts;
             }
             finally { list.EndUpdate(); }
             FitColumns(list);

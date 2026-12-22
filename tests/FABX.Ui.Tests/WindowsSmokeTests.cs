@@ -350,6 +350,27 @@ namespace Fabx.Ui.Tests
             return form;
         }
 
+        [Theory, MemberData(nameof(Cultures))] // while Windows puts the rows in, the list changes size and has no rows to give yet
+        public void HistoryWindow_can_be_filled_before_it_is_shown(string culture) => Sta(culture, t =>
+        {
+            var form = new HistoryWindow(t);
+            form.SetData(
+                Enumerable.Range(0, 300).Select(i => new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "motivo " + i, ImagePath = @"C:\a.exe" }),
+                Enumerable.Range(0, 100).Select(i => new ApprovalView { Id = "a" + i, Kind = ApprovalKind.Resource, ExeName = "a" + i + ".exe", Signer = "Acme" }));
+            ShowOffScreen(form);
+            foreach (var list in form.Descendants<ListView>())
+            {
+                form.Descendants<RadioButton>().Single(r => r.Text == list.AccessibleName).Checked = true;
+                form.Size += new Size(40, 40);
+                Application.DoEvents();
+                var date = list.Columns[list.Columns.Count == 4 ? 0 : 2];
+                var row = list.Items[0].SubItems[date.Index];
+                Assert.True(date.Width >= TextRenderer.MeasureText(row.Text, form.Font).Width, "the date is cut");
+            }
+            form.Close();
+            form.Dispose();
+        });
+
         [Theory, MemberData(nameof(Cultures))]
         public void HistoryWindow_opens_with_data_and_with_none(string culture) => Sta(culture, t =>
         {

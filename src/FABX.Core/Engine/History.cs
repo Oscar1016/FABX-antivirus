@@ -171,7 +171,8 @@ namespace Fabx.Core.Engine
     [DataContract]
     public sealed class HistoryEntry
     {
-        [DataMember(Name = "timeUtc", Order = 0)] public DateTime TimeUtc { get => _TimeUtc; set => _TimeUtc = UtcTime.Of(value); } private DateTime _TimeUtc = UtcTime.Min;
+        [DataMember(Name = "timeUtc", Order = 0)] public DateTime TimeUtc { get => _TimeUtc; set => _TimeUtc = UtcTime.Of(value); }
+        private DateTime _TimeUtc = UtcTime.Min;
         [DataMember(Name = "verdict", Order = 1)] public string Verdict { get; set; } = "";
         [DataMember(Name = "reason", Order = 2)] public string Reason { get; set; } = "";
         [DataMember(Name = "pid", Order = 3, EmitDefaultValue = false)] public int? Pid { get; set; }

@@ -52,7 +52,9 @@ namespace Fabx.Installer.Tests
             };
             var data = new CleanupData
             {
-                InstallFolder = @"C:\Program Files\FABX\", UiLevel = 5, Language = "en",
+                InstallFolder = @"C:\Program Files\FABX\",
+                UiLevel = 5,
+                Language = "en",
                 Texts = new UninstallTexts { LeftOver = "left: @DETAILS@", LeftKept = "kept: @DETAILS@", LeftDamaged = "damaged: @DETAILS@" },
             };
             UninstallCleanupRunner.Run(data, env);

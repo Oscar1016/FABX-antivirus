@@ -1610,7 +1610,14 @@ namespace Fabx.Core.Engine
                 foreach (var a in approvals)
                     status.Approvals.Add(new ApprovalView
                     {
-                        Id = a.Id ?? "", Kind = a.Kind, Signer = a.Signer, ExeName = a.ExeName, Sha256 = a.Sha256, Folder = a.Folder, Resource = a.Resource, CreatedUtc = a.CreatedUtc,
+                        Id = a.Id ?? "",
+                        Kind = a.Kind,
+                        Signer = a.Signer,
+                        ExeName = a.ExeName,
+                        Sha256 = a.Sha256,
+                        Folder = a.Folder,
+                        Resource = a.Resource,
+                        CreatedUtc = a.CreatedUtc,
                     });
             }
             // Path work and disk access outside the lock.
@@ -1625,14 +1632,28 @@ namespace Fabx.Core.Engine
 
         private static MemberView ViewOf(PendingFreeze p) => new()
         {
-            Pid = p.Pid, StartTimeUtc = p.StartTimeUtc, ImagePath = p.ImagePath, Sha256 = p.Sha256, Signer = p.Signer, SignatureState = p.SignatureState, Role = p.Role, Reason = p.Reason, Code = p.Code, Args = p.Args,
+            Pid = p.Pid,
+            StartTimeUtc = p.StartTimeUtc,
+            ImagePath = p.ImagePath,
+            Sha256 = p.Sha256,
+            Signer = p.Signer,
+            SignatureState = p.SignatureState,
+            Role = p.Role,
+            Reason = p.Reason,
+            Code = p.Code,
+            Args = p.Args,
         };
 
         /// <summary>The program without internet that started a QuarantinedChild member, as the tray shows it.</summary>
         private static MemberView ParentViewOf(PendingFreeze p) => new()
         {
-            Pid = p.ParentPid, StartTimeUtc = p.ParentStartUtc, ImagePath = p.ParentImagePath, Sha256 = p.ParentSha256, Signer = p.ParentSigner,
-            SignatureState = p.ParentSignatureState, Role = MemberRole.Launcher,
+            Pid = p.ParentPid,
+            StartTimeUtc = p.ParentStartUtc,
+            ImagePath = p.ParentImagePath,
+            Sha256 = p.ParentSha256,
+            Signer = p.ParentSigner,
+            SignatureState = p.ParentSignatureState,
+            Role = MemberRole.Launcher,
         };
 
         private bool SafeResumeFully(PendingFreeze p)
@@ -2013,9 +2034,20 @@ namespace Fabx.Core.Engine
             if (identity is null) _identities.TryGetValue((pid, start), out identity);
             _state.Pending.Add(new PendingFreeze
             {
-                Pid = pid, StartTimeUtc = start, ImagePath = imagePath, Reason = reason.Es, Code = reason.Code, Args = reason.Args, FrozenUtc = now,
-                Group = group.Id, Kind = group.Kind, Role = role, Resource = group.Resource, ResourceLabel = group.Label,
-                Sha256 = identity?.Sha256 ?? "", Signer = identity?.Signature.Signer,
+                Pid = pid,
+                StartTimeUtc = start,
+                ImagePath = imagePath,
+                Reason = reason.Es,
+                Code = reason.Code,
+                Args = reason.Args,
+                FrozenUtc = now,
+                Group = group.Id,
+                Kind = group.Kind,
+                Role = role,
+                Resource = group.Resource,
+                ResourceLabel = group.Label,
+                Sha256 = identity?.Sha256 ?? "",
+                Signer = identity?.Signature.Signer,
                 SignatureState = identity?.Signature.State,
                 SessionId = Fabx.Core.Native.NativeMethods.ProcessIdToSessionId((uint)pid, out var session) ? (int)session : -1,
             });

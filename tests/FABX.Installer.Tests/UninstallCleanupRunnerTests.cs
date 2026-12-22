@@ -47,8 +47,14 @@ namespace Fabx.Installer.Tests
             UiLevel = ui,
             Texts = new UninstallTexts
             {
-                QuestionOne = "one @NAMES@", QuestionMany = "many @COUNT@ @NAMES@", More = "+@MORE@",
-                QuarantineOne = "q1", QuarantineMany = "q@FILES@", LeftOver = "left: @DETAILS@", LeftKept = "kept: @DETAILS@", LeftDamaged = "damaged: @DETAILS@",
+                QuestionOne = "one @NAMES@",
+                QuestionMany = "many @COUNT@ @NAMES@",
+                More = "+@MORE@",
+                QuarantineOne = "q1",
+                QuarantineMany = "q@FILES@",
+                LeftOver = "left: @DETAILS@",
+                LeftKept = "kept: @DETAILS@",
+                LeftDamaged = "damaged: @DETAILS@",
             },
         };
 

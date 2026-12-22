@@ -112,8 +112,10 @@ namespace Fabx.Core.Tests
             {
                 var who = StandardUser(browser.Id)! with
                 {
-                    ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe", ParentPid = parent.Id,
-                    Signature = new SignatureInfo(SignatureState.Valid, "Google LLC"), IsElevated = false,
+                    ImagePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                    ParentPid = parent.Id,
+                    Signature = new SignatureInfo(SignatureState.Valid, "Google LLC"),
+                    IsElevated = false,
                 };
                 engine.Handle(new ProcessStarted(browser.Id, DateTime.UtcNow, parent.Id), who);
                 // The launcher (its own program, in a user folder) gets a rule; Chrome does not, or every Chrome on the PC would lose

@@ -20,7 +20,8 @@ namespace Fabx.Core.Engine
         // The next four fields are only kept for the wire (an older tray reads them): there is no learning period and freezing is always on, so
         // the engine reports Learning=false, ProposeFreezing=false, FreezingEnabled=true and LearningEndsUtc=UtcTime.Min.
         [DataMember(Name = "learning")] public bool Learning { get; set; }
-        [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get => _LearningEndsUtc; set => _LearningEndsUtc = UtcTime.Of(value); } private DateTime _LearningEndsUtc = UtcTime.Min;
+        [DataMember(Name = "learningEndsUtc")] public DateTime LearningEndsUtc { get => _LearningEndsUtc; set => _LearningEndsUtc = UtcTime.Of(value); }
+        private DateTime _LearningEndsUtc = UtcTime.Min;
         [DataMember(Name = "freezingEnabled")] public bool FreezingEnabled { get; set; }
         [DataMember(Name = "proposeFreezing")] public bool ProposeFreezing { get; set; }
         /// <summary>How many intact decoys FABX treats as decoys now (an older service leaves it 0).</summary>
@@ -41,7 +42,8 @@ namespace Fabx.Core.Engine
     public sealed class MemberView
     {
         [DataMember(Name = "pid")] public int Pid { get; set; }
-        [DataMember(Name = "startTimeUtc")] public DateTime StartTimeUtc { get => _StartTimeUtc; set => _StartTimeUtc = UtcTime.Of(value); } private DateTime _StartTimeUtc = UtcTime.Min;
+        [DataMember(Name = "startTimeUtc")] public DateTime StartTimeUtc { get => _StartTimeUtc; set => _StartTimeUtc = UtcTime.Of(value); }
+        private DateTime _StartTimeUtc = UtcTime.Min;
         [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
         [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
         [DataMember(Name = "signer")] public string? Signer { get; set; }
@@ -75,7 +77,8 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "code", EmitDefaultValue = false)] public string? Code { get; set; }
         [DataMember(Name = "args", EmitDefaultValue = false)] public string[]? Args { get; set; }
         [DataMember(Name = "resourceLabel", EmitDefaultValue = false)] public string? ResourceLabel { get; set; }
-        [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get => _FrozenUtc; set => _FrozenUtc = UtcTime.Of(value); } private DateTime _FrozenUtc = UtcTime.Min;
+        [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get => _FrozenUtc; set => _FrozenUtc = UtcTime.Of(value); }
+        private DateTime _FrozenUtc = UtcTime.Min;
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
         /// <summary>Whether "Cerrar" will move a program file to the quarantine (the same rule <see cref="FabxEngine.Close"/> follows).</summary>
         [DataMember(Name = "quarantinesFile")] public bool QuarantinesFile { get; set; }
@@ -93,7 +96,8 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "sha256", EmitDefaultValue = false)] public string? Sha256 { get; set; }
         [DataMember(Name = "folder", EmitDefaultValue = false)] public string? Folder { get; set; }
         [DataMember(Name = "resource", EmitDefaultValue = false)] public string? Resource { get; set; }
-        [DataMember(Name = "createdUtc")] public DateTime CreatedUtc { get => _CreatedUtc; set => _CreatedUtc = UtcTime.Of(value); } private DateTime _CreatedUtc = UtcTime.Min;
+        [DataMember(Name = "createdUtc")] public DateTime CreatedUtc { get => _CreatedUtc; set => _CreatedUtc = UtcTime.Of(value); }
+        private DateTime _CreatedUtc = UtcTime.Min;
     }
 
     /// <summary>An alert that only warned (nothing frozen). <see cref="Seq"/> grows by one per alert, so the tray tells which ones are new.</summary>
@@ -101,7 +105,8 @@ namespace Fabx.Core.Engine
     public sealed class AlertView
     {
         [DataMember(Name = "seq")] public long Seq { get; set; }
-        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get => _TimeUtc; set => _TimeUtc = UtcTime.Of(value); } private DateTime _TimeUtc = UtcTime.Min;
+        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get => _TimeUtc; set => _TimeUtc = UtcTime.Of(value); }
+        private DateTime _TimeUtc = UtcTime.Min;
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
         [DataMember(Name = "code", EmitDefaultValue = false)] public string? Code { get; set; }
         [DataMember(Name = "args", EmitDefaultValue = false)] public string[]? Args { get; set; }

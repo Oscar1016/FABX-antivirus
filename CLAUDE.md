@@ -85,4 +85,5 @@ Nunca lee un cebo ni un archivo real, y nunca envía nada. Aun así, **no lo apu
 - Prohibido: ofuscar, empaquetar, inyectar en otros procesos, lanzar PowerShell, claves `Run`, tocar Defender, descargar o ejecutar código.
 - **Nunca tocar datos reales del usuario**: tests y mediciones usan carpetas temporales propias. Cualquier cambio de sistema (auditoría) se restaura exactamente.
 - Código e identificadores en inglés; documentación en español (README en español e inglés).
+- Formato uniforme: `dotnet format whitespace FABX.sln` antes de subir; el CI falla si algo no lo cumple.
 - Commits pequeños por tarea. No subir a GitHub sin que el usuario lo haya pedido.

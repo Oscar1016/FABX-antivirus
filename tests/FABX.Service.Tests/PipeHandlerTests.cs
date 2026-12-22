@@ -58,8 +58,16 @@ namespace Fabx.Service.Tests
 
         private static PendingFreeze Pending(int pid, string group, int session) => new()
         {
-            Pid = pid, StartTimeUtc = Start.AddSeconds(pid), ImagePath = @"C:\Users\x\AppData\Local\Temp\p" + pid + ".exe", Reason = "abrió un cebo",
-            FrozenUtc = Start.AddMinutes(pid), Group = group, Kind = FreezeKind.Decoy, Role = MemberRole.Culprit, Sha256 = new string('a', 63) + pid % 10, SessionId = session,
+            Pid = pid,
+            StartTimeUtc = Start.AddSeconds(pid),
+            ImagePath = @"C:\Users\x\AppData\Local\Temp\p" + pid + ".exe",
+            Reason = "abrió un cebo",
+            FrozenUtc = Start.AddMinutes(pid),
+            Group = group,
+            Kind = FreezeKind.Decoy,
+            Role = MemberRole.Culprit,
+            Sha256 = new string('a', 63) + pid % 10,
+            SessionId = session,
         };
 
         /// <summary>A state with a group in each of two sessions and one approval, written before the engine reads it.</summary>

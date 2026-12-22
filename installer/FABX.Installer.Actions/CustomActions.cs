@@ -55,9 +55,14 @@ namespace Fabx.Installer.Actions
             {
                 var texts = new UninstallTexts
                 {
-                    QuestionOne = session["FabxTextQuestionOne"], QuestionMany = session["FabxTextQuestionMany"], More = session["FabxTextMore"],
-                    QuarantineOne = session["FabxTextQuarantineOne"], QuarantineMany = session["FabxTextQuarantineMany"], LeftOver = session["FabxTextLeftOver"],
-                    LeftKept = session["FabxTextLeftKept"], LeftDamaged = session["FabxTextLeftDamaged"],
+                    QuestionOne = session["FabxTextQuestionOne"],
+                    QuestionMany = session["FabxTextQuestionMany"],
+                    More = session["FabxTextMore"],
+                    QuarantineOne = session["FabxTextQuarantineOne"],
+                    QuarantineMany = session["FabxTextQuarantineMany"],
+                    LeftOver = session["FabxTextLeftOver"],
+                    LeftKept = session["FabxTextLeftKept"],
+                    LeftDamaged = session["FabxTextLeftDamaged"],
                 };
                 int.TryParse(session["UILevel"], out var level);
                 var data = new CleanupData

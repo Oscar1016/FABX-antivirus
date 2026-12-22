@@ -23,7 +23,10 @@ namespace Fabx.Service.Tests
             // The console code page is set to 850 (what a Spanish Windows console uses) first, so the check does not depend on this machine's code page.
             var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/c \"chcp 850 >nul & \"{ServiceExe}\" --pending --state \"{state}\"\"")
             {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
             };
             using var p = Process.Start(psi)!;
             var errorBytes = new MemoryStream();

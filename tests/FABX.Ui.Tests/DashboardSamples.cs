@@ -25,7 +25,10 @@ namespace Fabx.Ui.Tests
         {
             var status = new EngineStatus
             {
-                Decoys = 9, GuardedFiles = 14, FreezingEnabled = true, RecentAlerts = Alerts(4),
+                Decoys = 9,
+                GuardedFiles = 14,
+                FreezingEnabled = true,
+                RecentAlerts = Alerts(4),
             };
             if (name == "attention")
                 status.Frozen.Add(new FrozenGroupView { Group = "g1", Culprit = new MemberView { ImagePath = @"C:\Users\ana\Downloads\Hack.exe" } });

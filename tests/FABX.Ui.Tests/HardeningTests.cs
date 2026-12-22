@@ -101,7 +101,13 @@ namespace Fabx.Ui.Tests
             {
                 var group = new FrozenGroupView
                 {
-                    Group = "g", Kind = kind, Culprit = member, Launcher = member, Members = { member }, Reason = "motivo\u202E", ResourceLabel = "cebo\u2066",
+                    Group = "g",
+                    Kind = kind,
+                    Culprit = member,
+                    Launcher = member,
+                    Members = { member },
+                    Reason = "motivo\u202E",
+                    ResourceLabel = "cebo\u2066",
                     FrozenUtc = new DateTime(2026, 12, 8, 1, 2, 3, DateTimeKind.Utc),
                 };
                 var alert = FreezeAlertView.From(group, Es);

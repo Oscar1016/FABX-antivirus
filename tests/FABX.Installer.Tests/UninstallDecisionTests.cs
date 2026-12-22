@@ -152,8 +152,12 @@ namespace Fabx.Installer.Tests
         {
             var en = new UninstallTexts
             {
-                QuestionMany = "FABX froze @COUNT@ programs: @NAMES@. Close them?", QuestionOne = "x", More = "...and @MORE@ more",
-                QuarantineMany = "@FILES@ files will be deleted.", QuarantineOne = "one file", LeftOver = "Left: @DETAILS@",
+                QuestionMany = "FABX froze @COUNT@ programs: @NAMES@. Close them?",
+                QuestionOne = "x",
+                More = "...and @MORE@ more",
+                QuarantineMany = "@FILES@ files will be deleted.",
+                QuarantineOne = "one file",
+                LeftOver = "Left: @DETAILS@",
             };
             Assert.Equal("FABX froze 12 programs: p1.exe, p2.exe, p3.exe, p4.exe, p5.exe, p6.exe, p7.exe, p8.exe, p9.exe, p10.exe, ...and 2 more. Close them?\n\n3 files will be deleted.",
                 en.Question(Names(12), 3));

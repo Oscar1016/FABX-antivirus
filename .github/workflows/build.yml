@@ -70,6 +70,11 @@ jobs:
         id: build
         run: dotnet build -c Release
 
+      # "dotnet format whitespace FABX.sln" fixes what this finds.
+      - name: Uniform format
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet format whitespace FABX.sln --no-restore --verify-no-changes
+
       # ---- tests that do not need administrator, one project after another ----
       - name: Tests (no administrator) - Core
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

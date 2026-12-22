@@ -90,7 +90,8 @@ namespace Fabx.Core.Tests
             Assert.True(d.RetireDecoy);
         }
 
-        [Fact] public void Unsigned_copy_of_the_decoy_owner_is_frozen() =>
+        [Fact]
+        public void Unsigned_copy_of_the_decoy_owner_is_frozen() =>
             Assert.Equal(Verdict.Freeze, Engine().Decide(DecoyWithOwner("Exodus.exe", "Exodus Movement, Inc."), Unsigned("Exodus.exe"), Fresh(), Now).Verdict);
 
         // ---- browsers driven for their cookies ----
@@ -142,7 +143,8 @@ namespace Fabx.Core.Tests
                 WithApproval(ApprovalKind.Resource, parent, DecisionEngine.BrowserDebuggingResource), Now).Verdict);
         }
 
-        [Fact] public void Normal_browser_start_is_ignored() =>
+        [Fact]
+        public void Normal_browser_start_is_ignored() =>
             Assert.Equal(Verdict.Ignore, Engine().Decide(BrowserStart("chrome.exe https://example.com", null), Signed("chrome.exe", "Google LLC"), Fresh(), Now).Verdict);
 
         // ---- starting programs never gets in the way ----

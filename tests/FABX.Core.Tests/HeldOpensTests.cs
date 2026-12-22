@@ -68,7 +68,8 @@ namespace Fabx.Core.Tests
             {
                 gate.Wait();
                 rig.Engine.OnHeldOpen(new DecoyOpened(thief.Id, DateTime.UtcNow, @"C:\cebo" + i, "cebo"));
-            }) { IsBackground = true }).ToList();
+            })
+            { IsBackground = true }).ToList();
             threads.ForEach(t => t.Start());
             gate.Set();
             Thread.Sleep(500);

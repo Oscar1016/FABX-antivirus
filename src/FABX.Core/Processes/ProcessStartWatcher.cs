@@ -84,7 +84,8 @@ namespace Fabx.Core.Processes
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
                 finally { _alive = false; }
-            }) { IsBackground = true, Name = "FABX ETW process watcher" };
+            })
+            { IsBackground = true, Name = "FABX ETW process watcher" };
             _alive = true;
             _thread.Start();
             _flusher = new Timer(_ => Flush(), null, FlushInterval, FlushInterval);

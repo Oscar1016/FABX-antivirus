@@ -62,16 +62,26 @@ namespace Fabx.Installer.Actions
 
         public IDictionary<string, string> ToDictionary() => new Dictionary<string, string>
         {
-            ["QuestionOne"] = QuestionOne, ["QuestionMany"] = QuestionMany, ["More"] = More,
-            ["QuarantineOne"] = QuarantineOne, ["QuarantineMany"] = QuarantineMany, ["LeftOver"] = LeftOver,
-            ["LeftKept"] = LeftKept, ["LeftDamaged"] = LeftDamaged,
+            ["QuestionOne"] = QuestionOne,
+            ["QuestionMany"] = QuestionMany,
+            ["More"] = More,
+            ["QuarantineOne"] = QuarantineOne,
+            ["QuarantineMany"] = QuarantineMany,
+            ["LeftOver"] = LeftOver,
+            ["LeftKept"] = LeftKept,
+            ["LeftDamaged"] = LeftDamaged,
         };
 
         public static UninstallTexts From(Func<string, string?> get) => new()
         {
-            QuestionOne = get("QuestionOne") ?? "", QuestionMany = get("QuestionMany") ?? "", More = get("More") ?? "",
-            QuarantineOne = get("QuarantineOne") ?? "", QuarantineMany = get("QuarantineMany") ?? "", LeftOver = get("LeftOver") ?? "",
-            LeftKept = get("LeftKept") ?? "", LeftDamaged = get("LeftDamaged") ?? "",
+            QuestionOne = get("QuestionOne") ?? "",
+            QuestionMany = get("QuestionMany") ?? "",
+            More = get("More") ?? "",
+            QuarantineOne = get("QuarantineOne") ?? "",
+            QuarantineMany = get("QuarantineMany") ?? "",
+            LeftOver = get("LeftOver") ?? "",
+            LeftKept = get("LeftKept") ?? "",
+            LeftDamaged = get("LeftDamaged") ?? "",
         };
     }
 }

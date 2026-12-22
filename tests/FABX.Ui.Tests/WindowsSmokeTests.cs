@@ -77,7 +77,11 @@ namespace Fabx.Ui.Tests
 
         private static FrozenGroupView Group(FreezeKind kind) => new()
         {
-            Group = "g", Kind = kind, QuarantinesFile = true, Reason = "motivo", ResourceLabel = "cebo",
+            Group = "g",
+            Kind = kind,
+            QuarantinesFile = true,
+            Reason = "motivo",
+            ResourceLabel = "cebo",
             Culprit = new MemberView { ImagePath = @"C:\Users\Test\x.exe", Sha256 = "AB" },
             Launcher = new MemberView { ImagePath = @"C:\Users\Test\l.exe" },
         };

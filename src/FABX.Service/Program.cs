@@ -122,7 +122,8 @@ namespace Fabx.Service
                     try { Console.ReadLine(); }
                     catch (IOException) { }
                     stop.Set();
-                }) { IsBackground = true };
+                })
+                { IsBackground = true };
                 input.Start();
                 stop.Wait();
             }

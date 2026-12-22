@@ -740,9 +740,18 @@ namespace Fabx.Core.Tests
             string sha = "AABB", string? resource = null, string signer = "", DateTime? start = null) =>
             new()
             {
-                Pid = p.Id, StartTimeUtc = start ?? ProcessIdentity.StartTimeOf(p.Id)!.Value, ImagePath = imagePath, Reason = "prueba", FrozenUtc = DateTime.UtcNow,
-                Group = group, Kind = kind, Role = role, Resource = resource, Sha256 = H(sha),
-                Signer = signer.Length > 0 ? signer : null, SignatureState = signer.Length > 0 ? SignatureState.Valid : SignatureState.Unsigned,
+                Pid = p.Id,
+                StartTimeUtc = start ?? ProcessIdentity.StartTimeOf(p.Id)!.Value,
+                ImagePath = imagePath,
+                Reason = "prueba",
+                FrozenUtc = DateTime.UtcNow,
+                Group = group,
+                Kind = kind,
+                Role = role,
+                Resource = resource,
+                Sha256 = H(sha),
+                Signer = signer.Length > 0 ? signer : null,
+                SignatureState = signer.Length > 0 ? SignatureState.Valid : SignatureState.Unsigned,
             };
 
         [Fact]
@@ -1194,7 +1203,14 @@ namespace Fabx.Core.Tests
             var now = DateTime.UtcNow;
             PendingFreeze M(int pid, string group, FreezeKind kind, string image, string sha = "") => new()
             {
-                Pid = pid, StartTimeUtc = now, ImagePath = image, Group = group, Kind = kind, Role = MemberRole.Culprit, Sha256 = sha, FrozenUtc = now,
+                Pid = pid,
+                StartTimeUtc = now,
+                ImagePath = image,
+                Group = group,
+                Kind = kind,
+                Role = MemberRole.Culprit,
+                Sha256 = sha,
+                FrozenUtc = now,
                 SignatureState = SignatureState.Unsigned,
             };
             engine.CurrentState.Pending.Add(M(1, "guard-ok", FreezeKind.GuardedFile, @"C:\Users\ana\Downloads\a.exe", ShaA));
@@ -1250,8 +1266,18 @@ namespace Fabx.Core.Tests
                 for (var m = 0; m < 60; m++)
                     engine.CurrentState.Pending.Add(new PendingFreeze
                     {
-                        Pid = 10_000 + g * 100 + m, StartTimeUtc = now, ImagePath = longPath, Reason = longReason, Group = "g" + g, Kind = FreezeKind.Decoy,
-                        Role = m == 0 ? MemberRole.Culprit : MemberRole.Child, Sha256 = ShaA, Signer = new string('s', 60), SignatureState = SignatureState.Valid, FrozenUtc = now.AddSeconds(g), SessionId = 1,
+                        Pid = 10_000 + g * 100 + m,
+                        StartTimeUtc = now,
+                        ImagePath = longPath,
+                        Reason = longReason,
+                        Group = "g" + g,
+                        Kind = FreezeKind.Decoy,
+                        Role = m == 0 ? MemberRole.Culprit : MemberRole.Child,
+                        Sha256 = ShaA,
+                        Signer = new string('s', 60),
+                        SignatureState = SignatureState.Valid,
+                        FrozenUtc = now.AddSeconds(g),
+                        SessionId = 1,
                     });
             for (var i = 0; i < 500; i++)
                 engine.CurrentState.Approvals.Add(new Approval { Id = "a" + i, Kind = ApprovalKind.Network, Signer = new string('s', 60), ExeName = new string('e', 100), Sha256 = ShaA, Folder = longPath, CreatedUtc = now.AddSeconds(i) });
@@ -1366,9 +1392,19 @@ namespace Fabx.Core.Tests
             var file = @"C:\Users\ana\Downloads\x.exe";
             PendingFreeze Pending(int pid, string group, int session, MemberRole role, FreezeKind kind = FreezeKind.Decoy, string path = "") => new()
             {
-                Pid = pid, StartTimeUtc = now.AddMinutes(-1), ImagePath = path.Length > 0 ? path : file, Reason = "motivo " + pid, FrozenUtc = now,
-                Group = group, Kind = kind, Role = role, Resource = @"C:\cebo", ResourceLabel = "cartera", Sha256 = ShaA,
-                SignatureState = SignatureState.Unsigned, SessionId = session,
+                Pid = pid,
+                StartTimeUtc = now.AddMinutes(-1),
+                ImagePath = path.Length > 0 ? path : file,
+                Reason = "motivo " + pid,
+                FrozenUtc = now,
+                Group = group,
+                Kind = kind,
+                Role = role,
+                Resource = @"C:\cebo",
+                ResourceLabel = "cartera",
+                Sha256 = ShaA,
+                SignatureState = SignatureState.Unsigned,
+                SessionId = session,
             };
             engine.CurrentState.Pending.Add(Pending(1001, "g-one", 1, MemberRole.Culprit));
             engine.CurrentState.Pending.Add(Pending(1002, "g-one", 1, MemberRole.Child, path: @"C:\Users\ana\Downloads\child.exe"));
@@ -1404,8 +1440,16 @@ namespace Fabx.Core.Tests
             var now = DateTime.UtcNow;
             PendingFreeze Member(int pid, MemberRole role, string path, string signer = "", FreezeKind kind = FreezeKind.BrowserDebug) => new()
             {
-                Pid = pid, StartTimeUtc = now, ImagePath = path, Group = "g", Kind = kind, Role = role, Sha256 = ShaA, FrozenUtc = now,
-                Signer = signer.Length > 0 ? signer : null, SignatureState = signer.Length > 0 ? SignatureState.Valid : SignatureState.Unsigned,
+                Pid = pid,
+                StartTimeUtc = now,
+                ImagePath = path,
+                Group = "g",
+                Kind = kind,
+                Role = role,
+                Sha256 = ShaA,
+                FrozenUtc = now,
+                Signer = signer.Length > 0 ? signer : null,
+                SignatureState = signer.Length > 0 ? SignatureState.Valid : SignatureState.Unsigned,
             };
             engine.CurrentState.Pending.Add(Member(1, MemberRole.Culprit, @"C:\Program Files\Google\Chrome\Application\chrome.exe", "Google LLC"));
             engine.CurrentState.Pending.Add(Member(2, MemberRole.Launcher, @"C:\Users\ana\Downloads\launcher.exe"));

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Fabx.Core.Localization;
+using Fabx.Core.State;
 
 namespace Fabx.Ui
 {
@@ -142,6 +143,11 @@ namespace Fabx.Ui
         public string MenuOpen => Get();
         public string MessageTitle => Get();
         public string NeedsUacHint => Get();
+        public string RoleCulprit => Get();
+        public string RoleLauncher => Get();
+        public string RoleChild => Get();
+        /// <summary>What a frozen process is in its group.</summary>
+        public string Role(MemberRole role) => role == MemberRole.Culprit ? RoleCulprit : role == MemberRole.Launcher ? RoleLauncher : RoleChild;
         public string DetailsName => Get();
         public string DashProtectedHeadline => Get();
         public string DashProtectedDetail => Get();
@@ -303,6 +309,9 @@ namespace Fabx.Ui
             ["MenuOpen"] = "Abrir FABX",
             ["MessageTitle"] = "Aviso",
             ["NeedsUacHint"] = "Windows pedirá confirmación.",
+            ["RoleCulprit"] = "culpable",
+            ["RoleLauncher"] = "quien lo lanzó",
+            ["RoleChild"] = "lanzado por él",
             ["DetailsName"] = "Detalles",
             ["DashProtectedHeadline"] = "Estás protegido",
             ["DashProtectedDetail"] = "FABX congela al instante a quien intente robar tus contraseñas, cookies y sesiones.",
@@ -426,6 +435,9 @@ namespace Fabx.Ui
             ["MenuOpen"] = "Open FABX",
             ["MessageTitle"] = "Notice",
             ["NeedsUacHint"] = "Windows will ask for confirmation.",
+            ["RoleCulprit"] = "culprit",
+            ["RoleLauncher"] = "what started it",
+            ["RoleChild"] = "started by it",
             ["DetailsName"] = "Details",
             ["DashProtectedHeadline"] = "You are protected",
             ["DashProtectedDetail"] = "FABX instantly freezes anything that tries to steal your passwords, cookies and sessions.",

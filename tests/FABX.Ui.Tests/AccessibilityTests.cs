@@ -161,14 +161,21 @@ namespace Fabx.Ui.Tests
 
             using var history = History(t);
             ShowOffScreen(history);
-            Assert.Equal(new Size(Twice(820), Twice(480)), history.ClientSize);
+            Assert.True(history.ClientSize == new Size(Twice(820), Twice(480)) || AtWindowsLimit(history), "history " + history.ClientSize);
 
             using var main = Main(t);
             ShowOffScreen(main);
             // The window's own fonts, which the painting uses too: the headline is 13 pt at 100 %.
             Assert.Contains(main.Descendants<Label>(), l => l.Font.SizeInPoints == 26f);
-            Assert.True(main.ClientSize.Width >= Twice(820) && main.ClientSize.Height >= Twice(600), "main window " + main.ClientSize);
+            Assert.True((main.ClientSize.Width >= Twice(820) && main.ClientSize.Height >= Twice(600)) || AtWindowsLimit(main), "main window " + main.ClientSize);
         });
+
+        /// <summary>
+        /// Windows lets no window be bigger than the screen it runs on (a small one on the build machine), whatever the test's own
+        /// screen says: there, the window scrolls.
+        /// </summary>
+        private static bool AtWindowsLimit(Form form) =>
+            form.Width >= SystemInformation.MaxWindowTrackSize.Width || form.Height >= SystemInformation.MaxWindowTrackSize.Height;
 
         public static IEnumerable<object[]> Sizes() =>
             from culture in new[] { "es", "en" } from percent in new[] { 100, 125, 150, 200 } select new object[] { culture, percent };
@@ -182,8 +189,8 @@ namespace Fabx.Ui.Tests
                 using var form = make(t);
                 ShowOffScreen(form);
                 var window = form.GetType().Name;
-                if (form is MainWindow) Console.WriteLine($"main {percent}: client {form.ClientSize} needs {form.AutoScrollMinSize} " + string.Join(",", form.Descendants<Panel>().Where(p => p.AccessibleRole == AccessibleRole.Grouping).Select(p => p.GetType().Name + p.Bounds.Size + p.GetPreferredSize(new Size(p.Width, 0)).Height)));
-                Assert.False(form.VerticalScroll.Visible || form.HorizontalScroll.Visible, window + $" needs no scroll bars on a big screen: v{form.VerticalScroll.Visible} h{form.HorizontalScroll.Visible} {form.ClientSize} {form.DisplayRectangle} " + string.Join(" ", form.Controls.Cast<Control>().Select(c => c.GetType().Name + c.Bounds)));
+                form.AutoScrollPosition = Point.Empty;
+                Assert.False(!AtWindowsLimit(form) && (form.VerticalScroll.Visible || form.HorizontalScroll.Visible), window + $" needs no scroll bars on a big screen: v{form.VerticalScroll.Visible} h{form.HorizontalScroll.Visible} {form.ClientSize} {form.DisplayRectangle} " + string.Join(" ", form.Controls.Cast<Control>().Select(c => c.GetType().Name + c.Bounds)));
                 foreach (var control in form.Descendants<Control>().Where(c => c.Visible && c.Parent != null))
                 {
                     var what = $"{window}: {control.GetType().Name} '{control.Text}' {control.Bounds}";
@@ -295,7 +302,8 @@ namespace Fabx.Ui.Tests
             var chosen = new List<string>();
             toast.Chosen += chosen.Add;
             ShowOffScreen(toast);
-            Assert.False(toast.ContainsFocus);
+            // Its controls: a window of a program with no other one can still be Windows' active one (the build machine).
+            Assert.DoesNotContain(toast.Descendants<Control>(), c => c.Focused);
             var button = Named(toast, t.Understood);
             Assert.False(button.CanSelect);
             button.AccessibilityObject.DoDefaultAction();   // a screen reader can still press it

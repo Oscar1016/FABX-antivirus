@@ -55,6 +55,8 @@ namespace Fabx.Ui.Tests
             var details = FreezeAlertView.From(group, En).Details;
             Assert.Contains("Reason: opened a decoy: Exodus wallet", details);
             Assert.DoesNotContain("abrió", details);
+            Assert.Contains("culpable", FreezeAlertView.From(group, Es).Details);
+            Assert.DoesNotContain("Culprit", FreezeAlertView.From(group, Es).Details);
         }
 
         [Theory]

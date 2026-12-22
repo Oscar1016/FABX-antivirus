@@ -218,6 +218,14 @@ jobs:
           dotnet build -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # The runner's screen is 1024x768, and Windows lets no window be bigger than its screen: at 200 % the pictures would be cut.
+      - name: A bigger screen for the pictures of the windows
+        continue-on-error: true
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep -Seconds 3
+          Get-DisplayResolution
+
       # The window tests also paint every window to a picture here (FABX_SHOTS), to look at them without opening them on anybody's screen.
       - name: Tests with coverage (no administrator), one project after another
         env:

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -17,15 +18,15 @@ namespace Fabx.Core.Tests
             using var p = TestHelper.Start("tick", file);
             try
             {
-                Thread.Sleep(150);
+                int Lines() => File.Exists(file) ? TempFiles.ReadAllLinesShared(file).Length : 0;
+                Assert.True(SpinWait.SpinUntil(() => Lines() > 0, 15000), "the helper never started ticking");
                 Assert.True(Suspension.Suspend(p));
                 Thread.Sleep(50); // a write in flight may still land
                 var frozenCount = TempFiles.ReadAllLinesShared(file).Length;
                 Thread.Sleep(300);
                 Assert.Equal(frozenCount, TempFiles.ReadAllLinesShared(file).Length);
                 Assert.True(ProcessFreezer.Resume(p.Id));
-                Thread.Sleep(150);
-                Assert.True(TempFiles.ReadAllLinesShared(file).Length > frozenCount);
+                Assert.True(SpinWait.SpinUntil(() => Lines() > frozenCount, 15000), "the helper did not go on after the resume");
             }
             finally { p.Kill(); }
         }

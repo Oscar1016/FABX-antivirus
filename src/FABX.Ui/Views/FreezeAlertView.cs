@@ -88,7 +88,7 @@ namespace Fabx.Ui
         private static void AppendMember(StringBuilder sb, MemberView m, Texts t, bool withRole)
         {
             sb.Append("- ").Append(Fmt.FileName(m.ImagePath)).Append("  (PID ").Append(m.Pid);
-            if (withRole) sb.Append(", ").Append(m.Role);
+            if (withRole) sb.Append(", ").Append(t.Role(m.Role));
             sb.Append(")\r\n");
             sb.Append("    ").Append(t.LabelPath).Append(": ").Append(Fmt.OrDash(m.ImagePath)).Append("\r\n");
             sb.Append("    ").Append(t.LabelSigner).Append(": ").Append(Fmt.Signer(m, t)).Append("\r\n");

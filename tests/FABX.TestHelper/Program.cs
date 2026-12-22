@@ -22,6 +22,7 @@ namespace Fabx.TestHelper
                 case "tick" when args.Length == 2: return Tick(args[1]);
                 case "open" when args.Length == 3: return Open(args[1], args[2]);
                 case "open-wait" when args.Length == 2: return OpenAndWait(args[1]);
+                case "open-as" when args.Length == 3: return OpenAs.Run(args[1], args[2]);
                 case "wait": Thread.Sleep(Timeout.Infinite); return 0;
                 case "resume" when args.Length == 2: return Resume(args[1]);
                 case "connect" when args.Length == 4: return Connect(args[1], args[2], args[3]);
@@ -194,7 +195,7 @@ namespace Fabx.TestHelper
 
         private static int Usage()
         {
-            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | resume <pid> | pipe <serverExe> <op> [id] [--expected <path>] | single-instance");
+            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | open-as win32|relative|id|link <what> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | resume <pid> | pipe <serverExe> <op> [id] [--expected <path>] | single-instance");
             return 1;
         }
     }

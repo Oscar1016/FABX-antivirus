@@ -1820,9 +1820,12 @@ namespace Fabx.Core.Tests
         /// <summary>"freeze &lt;pids&gt;", "resume &lt;pid&gt;", "quarantine &lt;pid&gt;", in order.</summary>
         public List<string> Calls { get; } = new();
 
+        /// <summary>Runs inside <see cref="Freeze"/>, before it answers.</summary>
+        public Action<IReadOnlyList<int>>? OnFreeze { get; set; }
         public bool Freeze(IReadOnlyList<ProcessKey> processes)
         {
             var pids = processes.Select(k => k.Pid).ToList();
+            OnFreeze?.Invoke(pids);
             lock (Frozen) { Frozen.Add(pids); FrozenKeys.AddRange(processes); Calls.Add("freeze " + string.Join(" ", pids)); }
             return true;
         }

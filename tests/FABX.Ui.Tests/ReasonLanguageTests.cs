@@ -14,6 +14,14 @@ namespace Fabx.Ui.Tests
         private static readonly Texts En = Texts.For(new CultureInfo("en"));
         private static readonly ReasonText Opened = Reasons.DecoyOpened.With("cartera Exodus");
 
+        [Fact]
+        public void The_alert_names_what_it_tried_to_open_in_the_language()
+        {
+            var group = new FrozenGroupView { Group = "g", Kind = Fabx.Core.State.FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\x.exe" }, ResourceLabel = "contraseñas de Chrome" };
+            Assert.Contains("Tried to open: Chrome passwords", FreezeAlertView.From(group, En).Lines);
+            Assert.Contains("Intentó abrir: contraseñas de Chrome", FreezeAlertView.From(group, Es).Lines);
+        }
+
         private static AlertView Alert() => new() { Seq = 1, Reason = Opened.Es, Code = Opened.Code, Args = Opened.Args };
 
         private static HistoryEntry Entry(string? code, string[]? args) =>
@@ -22,7 +30,7 @@ namespace Fabx.Ui.Tests
         [Fact]
         public void A_toast_is_in_the_language_of_the_tray()
         {
-            Assert.Equal("opened a decoy: cartera Exodus", new AlertBatch(Alert(), 0).Text(En));
+            Assert.Equal("opened a decoy: Exodus wallet", new AlertBatch(Alert(), 0).Text(En));
             Assert.Equal("abrió un cebo: cartera Exodus", new AlertBatch(Alert(), 0).Text(Es));
         }
 
@@ -30,13 +38,13 @@ namespace Fabx.Ui.Tests
         public void Recent_activity_history_list_and_export_are_in_the_language()
         {
             var status = new EngineStatus { RecentAlerts = { Alert() } };
-            Assert.Equal("opened a decoy: cartera Exodus", Assert.Single(DashboardView.From(status, true, "", En, DateTime.UtcNow, "1").Recent).Text);
+            Assert.Equal("opened a decoy: Exodus wallet", Assert.Single(DashboardView.From(status, true, "", En, DateTime.UtcNow, "1").Recent).Text);
             var entry = Entry(Opened.Code, Opened.Args);
-            Assert.Equal("opened a decoy: cartera Exodus", HistoryRows.Entry(entry, En)[1]);
-            Assert.Equal("opened a decoy: cartera Exodus", HistoryRows.EntryForList(entry, En).Cells[1]);
+            Assert.Equal("opened a decoy: Exodus wallet", HistoryRows.Entry(entry, En)[1]);
+            Assert.Equal("opened a decoy: Exodus wallet", HistoryRows.EntryForList(entry, En).Cells[1]);
             var writer = new StringWriter();
             HistoryExport.Write(new[] { entry }, writer, "ana", @"C:\Users", En);
-            Assert.Contains("opened a decoy: cartera Exodus", writer.ToString());
+            Assert.Contains("opened a decoy: Exodus wallet", writer.ToString());
         }
 
         [Fact]
@@ -45,7 +53,7 @@ namespace Fabx.Ui.Tests
             var member = new MemberView { ImagePath = @"C:\Users\ana\Downloads\x.exe", Reason = Opened.Es, Code = Opened.Code, Args = Opened.Args };
             var group = new FrozenGroupView { Group = "g", Culprit = member, Members = { member }, Reason = Opened.Es, Code = Opened.Code, Args = Opened.Args };
             var details = FreezeAlertView.From(group, En).Details;
-            Assert.Contains("Reason: opened a decoy: cartera Exodus", details);
+            Assert.Contains("Reason: opened a decoy: Exodus wallet", details);
             Assert.DoesNotContain("abrió", details);
         }
 

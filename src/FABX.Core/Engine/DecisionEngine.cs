@@ -97,7 +97,7 @@ namespace Fabx.Core.Engine
             if (IsOwnProgram(who.ImagePath)) return new Decision(Verdict.Ignore, Reasons.OwnProgram.With());
 
             var isBrowser = ProcessRules.IsBrowser(_config, who);
-            if (isBrowser && ProcessRules.IsBrowserDebugLaunch(_config, start.CommandLine))
+            if (isBrowser && ProcessRules.IsBrowserDebugLaunch(_config, start.CommandLine, ProcessRules.ExeName(who)))
             {
                 var reason = Reasons.BrowserDebug.With();
                 if (start.Parent is not null && Approvals.IsApproved(state, ApprovalKind.Resource, start.Parent, BrowserDebuggingResource))

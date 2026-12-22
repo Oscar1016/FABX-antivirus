@@ -525,6 +525,7 @@ namespace Fabx.Core.Native
         // ---- Named pipe (the channel between the service and the tray) --------------------
 
         public const int ERROR_BROKEN_PIPE = 109;
+        public const int ERROR_BAD_PIPE = 230;
         public const int ERROR_PIPE_BUSY = 231;
         public const int ERROR_NO_DATA = 232;
         public const int ERROR_PIPE_NOT_CONNECTED = 233;

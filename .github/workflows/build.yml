@@ -122,11 +122,13 @@ jobs:
           FABX_DISPOSABLE_MACHINE: '1'
         run: dotnet test tests/FABX.Installer.Tests --arch x64 -c Release --filter "Category=Installs" --blame-hang-timeout 20m --blame-hang-dump-type none --logger "console;verbosity=detailed" --logger "trx;LogFileName=installs.trx" --results-directory "$env:FABX_RESULTS"
 
-      - name: Idle resource numbers
+      - name: Load and idle resource numbers
         if: ${{ always() }}
         run: |
-          $file = Join-Path $env:FABX_TEST_LOGS 'idle-resources.txt'
-          if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } else { Write-Host 'The idle resource test did not get as far as measuring.' }
+          foreach ($name in 'watcher-load.txt', 'idle-resources.txt') {
+            $file = Join-Path $env:FABX_TEST_LOGS $name
+            if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } else { Write-Host "$name was not written: its test did not get as far as measuring." }
+          }
           exit 0
 
       # Nothing may be left installed when the next step runs (or when a test stopped half way).
@@ -193,6 +195,61 @@ jobs:
             ${{ runner.temp }}\fabx-results
           if-no-files-found: ignore
 
+  # How much of the product the tests run. A number to look at, never a gate: its own job, so the measuring slows down no other
+  # test, and a failure here does not fail the workflow. No extra package: the collector comes with Microsoft.NET.Test.Sdk.
+  coverage:
+    if: ${{ github.ref_type != 'tag' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET (the SDK global.json asks for)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        run: |
+          "FABX_OUT=$env:RUNNER_TEMP\fabx" >> $env:GITHUB_ENV
+          $env:FABX_OUT = "$env:RUNNER_TEMP\fabx"
+          dotnet build -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The window tests also paint every window to a picture here (FABX_SHOTS), to look at them without opening them on anybody's screen.
+      - name: Tests with coverage (no administrator), one project after another
+        env:
+          FABX_SHOTS: ${{ runner.temp }}\fabx-gallery
+        run: |
+          foreach ($project in 'Core', 'Service', 'Ui') {
+            dotnet test "tests/FABX.$project.Tests" --arch x64 -c Release --filter "Category!=RequiresAdmin" --collect "Code Coverage;Format=cobertura" --results-directory "$env:RUNNER_TEMP\fabx-coverage\$project"
+            if ($LASTEXITCODE -ne 0) { Write-Host "::warning::The $project tests did not all pass while measuring coverage (the build job decides whether they pass)." }
+          }
+          exit 0
+
+      - name: Summary
+        run: |
+          ./.github/scripts/coverage-summary.ps1 -Folder "$env:RUNNER_TEMP\fabx-coverage" | Tee-Object -Variable table
+          $table >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the pictures of the windows
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabx-gallery
+          path: ${{ runner.temp }}\fabx-gallery
+          if-no-files-found: warn
+
+      - name: Upload the coverage files
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabx-coverage
+          path: ${{ runner.temp }}\fabx-coverage\**\*.cobertura.xml
+          if-no-files-found: warn
+
   release:
     # Only for a tag v*: a draft release (nothing is public until the user publishes it).
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -223,6 +280,23 @@ jobs:
         with:
           name: fabx-${{ needs.build.outputs.version }}
           path: release-files
+
+      # The list of what FABX is made of (SPDX), as GitHub reads it from the project files of the default branch.
+      - name: Software bill of materials (SBOM)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "FABX-$env:FABX_VERSION-sbom.spdx.json"
+          $json = (gh api "repos/$env:GITHUB_REPOSITORY/dependency-graph/sbom" --jq '.sbom') -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub did not return the SBOM.' }
+          $sbom = $json | ConvertFrom-Json
+          if ($sbom.spdxVersion -notlike 'SPDX-*' -or @($sbom.packages).Count -lt 2) { throw 'The SBOM is empty or is not SPDX.' }
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          $path = Join-Path (Resolve-Path release-files) $name
+          [System.IO.File]::WriteAllText($path, $json + "`n", $utf8)
+          $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::AppendAllText((Join-Path (Resolve-Path release-files) 'SHA256SUMS.txt'), "$hash  $name`n", $utf8)
+          Write-Host "${name}: $(@($sbom.packages).Count) packages"
 
       # Provenance only for a public repository (a private one cannot publish the attestation).
       - name: Attest the origin of the files

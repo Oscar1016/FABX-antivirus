@@ -112,6 +112,73 @@ namespace Fabx.Service.Tests
             }
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")]
+        public void A_second_thief_is_frozen_while_a_padded_first_one_is_still_being_identified()
+        {
+            Elevation.RequireAdmin();
+            var alongside = new[] { "FABX.TestHelper.exe.config", "FABX.Core.dll", "FABX.Ui.dll" };
+            var padded = CopyToOwnFolder("FABX.TestHelper.exe", alongside);
+            var small = CopyToOwnFolder("FABX.TestHelper.exe", alongside);
+            var rootA = TempFiles.NewPath("Exodus");
+            var rootB = TempFiles.NewPath("Exodus");
+            var decoyA = Path.Combine(rootA, @"exodus.wallet\seed.seco");
+            var decoyB = Path.Combine(rootB, @"exodus.wallet\seed.seco");
+            var config = WriteConfig(
+                new DecoySpec { Path = decoyA, Root = rootA, Content = "binary", Label = "cartera de prueba A" },
+                new DecoySpec { Path = decoyB, Root = rootB, Content = "binary", Label = "cartera de prueba B" });
+            var state = TempFiles.NewDir("state");
+            var group = NewFirewallGroup();
+            Process? service = null, first = null, second = null;
+            try
+            {
+                // Zeros after the end of an exe change nothing it does, and make it slow to hash (nothing is written: they read as zeros).
+                using (var stream = new FileStream(padded, FileMode.Open, FileAccess.Write))
+                    stream.SetLength(2L << 30);
+                Seed(state);
+                service = StartServiceExe(ConsoleArgs(config, state, group));
+                var lines = ReadLines(service);
+                var seen = new System.Collections.Generic.List<string>();
+                Assert.True(WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(30), seen), string.Join(" | ", seen));
+                var planted = new StateStore(state).Load().Inventory;
+                foreach (var decoy in new[] { decoyA, decoyB })
+                    Assert.Contains(planted, i => string.Equals(i.Path, decoy, StringComparison.OrdinalIgnoreCase));
+
+                first = Process.Start(new ProcessStartInfo(padded, $"open-wait \"{decoyA}\"") { UseShellExecute = false, CreateNoWindow = true })!;
+                Assert.True(SpinWait.SpinUntil(() => IsSuspended(first), 60000), "FABX did not freeze the padded thief");
+                var started = Stopwatch.StartNew();
+                second = Process.Start(new ProcessStartInfo(small, $"open-wait \"{decoyB}\"") { UseShellExecute = false, CreateNoWindow = true })!;
+                Assert.True(SpinWait.SpinUntil(() => IsSuspended(second), 60000), "FABX did not freeze the second thief");
+                _output.WriteLine($"second thief frozen {started.ElapsedMilliseconds} ms after its start");
+                // The property itself, whatever the runner's speed: it did not wait for the padded one to be identified.
+                Assert.True(new StateStore(state).TryReadOnly(out var early, out var readError), readError?.Es);
+                Assert.DoesNotContain(early!.Pending, m => m.Pid == first.Id);
+
+                var pids = new[] { first.Id, second.Id };
+                Assert.True(SpinWait.SpinUntil(() =>
+                {
+                    Thread.Sleep(200);
+                    return new StateStore(state).TryReadOnly(out var now, out _) && pids.All(pid => now!.Pending.Any(m => m.Pid == pid));
+                }, 120000), "both thieves should end up frozen in the state");
+                _output.WriteLine($"both thieves in the state {started.ElapsedMilliseconds} ms after the second one's start");
+                Assert.True(IsSuspended(first));
+                Assert.True(IsSuspended(second));
+            }
+            finally
+            {
+                if (service is { HasExited: false })
+                {
+                    service.StandardInput.WriteLine();
+                    if (!service.WaitForExit(5000)) service.Kill();
+                }
+                ResumeEverythingFrozen(state, _output.WriteLine);
+                foreach (var thief in new[] { first, second })
+                    if (thief is { HasExited: false }) { thief.Kill(); thief.WaitForExit(5000); }
+                new WindowsFirewallQuarantine(group).RemoveAll();
+                service?.Dispose();
+                File.Delete(padded);
+            }
+        }
+
         [Theory] // without FABX the fake stealer says so, and it never reads or sends anything
         [InlineData("es", "inofensivo", "Internet:", "sigo funcionando", "no encontré ningún cebo")]
         [InlineData("en", "harmless", "Internet:", "I am still running", "I found no decoy")]

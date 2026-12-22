@@ -126,6 +126,9 @@ namespace Fabx.Core.Tests
         [Fact]
         public void Browser_debug_launch_with_no_identifiable_parent_is_frozen()
         {
+            // Firefox knows no "type" switch: writing one does not make it a child process.
+            Assert.Equal(Verdict.Freeze, Engine().Decide(BrowserStart("firefox.exe --type=renderer -marionette", null), Signed("firefox.exe", "Mozilla Corporation"), Fresh(), Now).Verdict);
+            Assert.NotEqual(Verdict.Freeze, Engine().Decide(BrowserStart("chrome.exe --type=renderer --headless", null), Signed("chrome.exe", "Google LLC"), Fresh(), Now).Verdict);
             var d = Engine().Decide(BrowserStart("chrome.exe --headless", null), Signed("chrome.exe", "Google LLC"), Fresh(), Now);
             Assert.Equal(Verdict.Freeze, d.Verdict);
             Assert.True(d.IncludeParent);

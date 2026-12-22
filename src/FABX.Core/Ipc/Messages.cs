@@ -106,7 +106,8 @@ namespace Fabx.Core.Ipc
                 using var stream = new MemoryStream(bytes);
                 return serializer.ReadObject(stream);
             }
-            catch (Exception e) when (e is SerializationException || e is FormatException || e is ArgumentException || e is InvalidCastException || e is OverflowException)
+            // On damaged bytes the serializer also throws XmlException, IndexOutOfRangeException and others.
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
                 return null;
             }

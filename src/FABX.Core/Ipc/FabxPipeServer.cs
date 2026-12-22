@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Fabx.Core.Native;
@@ -338,7 +339,8 @@ namespace Fabx.Core.Ipc
                     foreach (var c in held.ToArray())
                         if (ClientLeft(c.Pipe)) End(c);
                 if (!_connections.TryGetValue(pid, out held)) held = null;
-                if ((held?.Count ?? 0) >= MaxConnectionsPerClient) return null;
+                // One that is being closed by its own thread right now is still in the list, but no longer counts.
+                if (held != null && held.Count(c => Volatile.Read(ref c.Ended) == 0) >= MaxConnectionsPerClient) return null;
                 if (held == null) _connections[pid] = held = new System.Collections.Generic.List<Connection>();
                 var connection = new Connection(pipe, pid);
                 held.Add(connection);
@@ -380,14 +382,15 @@ namespace Fabx.Core.Ipc
             ReleaseSlot();
         }
 
-        /// <summary>Whether the client has closed its end: Windows then says the pipe is broken (or this end is already closed).</summary>
+        /// <summary>Whether the client has closed its end: Windows then says the pipe is broken (or this end is already disconnected or closed).</summary>
         private static bool ClientLeft(NamedPipeServerStream pipe)
         {
             try
             {
                 if (NativeMethods.PeekNamedPipe(pipe.SafePipeHandle, IntPtr.Zero, 0, IntPtr.Zero, out _, IntPtr.Zero)) return false;
                 var error = Marshal.GetLastWin32Error();
-                return error == NativeMethods.ERROR_BROKEN_PIPE || error == NativeMethods.ERROR_NO_DATA || error == NativeMethods.ERROR_PIPE_NOT_CONNECTED;
+                return error == NativeMethods.ERROR_BROKEN_PIPE || error == NativeMethods.ERROR_NO_DATA || error == NativeMethods.ERROR_PIPE_NOT_CONNECTED
+                    || error == NativeMethods.ERROR_BAD_PIPE;
             }
             catch (InvalidOperationException) { return true; }   // disposed
         }

@@ -22,6 +22,14 @@ namespace Fabx.Service.Tests
             Assert.All(r.Config.GuardedFiles, g => Assert.NotEmpty(g.Owners));
         }
 
+        [Fact] // a label without an English name would show in Spanish in the English windows
+        public void Every_shipped_label_has_an_English_name()
+        {
+            var config = ConfigLoader.Load(ShippedConfigPath()).Config;
+            foreach (var label in config.Decoys.Select(d => d.Label).Concat(config.GuardedFiles.Select(g => g.Label)).Distinct())
+                Assert.True(Fabx.Core.Localization.Labels.InEnglish(label) != label, "add an English name to Labels for: " + label);
+        }
+
         [Fact]
         public void Owner_signers_match_installed_apps()
         {

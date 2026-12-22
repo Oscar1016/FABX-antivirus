@@ -45,15 +45,17 @@ namespace Fabx.Core.Engine
     /// Joins everything: watchers report, <see cref="DecisionEngine"/> decides, <see cref="IEngineActions"/>
     /// acts, the state is saved.
     /// <list type="bullet">
-    /// <item>Decoy events are handled at once on the watcher's thread: an oplock holds the reader, so it is
-    /// frozen first and identified afterwards (thawed again if the decision says it may go on). Identifying a
-    /// padded 1 GB program can take longer than the hold.</item>
-    /// <item>Guarded-file and process events go through two queues, guarded files first. Their process is
-    /// snapshotted when the event arrives, so a reader that exits at once is still identified.</item>
+    /// <item>Decoy and held real-file opens: an oplock holds the reader, so it is frozen on the watcher's thread and
+    /// identified afterwards on a small pool (thawed again if the decision says it may go on). Identifying a padded
+    /// 1 GB program can take longer than the hold, and the watcher's thread must not stop for it.</item>
+    /// <item>The start of a program that must be held (an owner's exe name in a folder the user can write to) is frozen on
+    /// the watcher's thread too, before the owner's files are let go, and goes to the pool.</item>
+    /// <item>Other guarded-file opens go to the same pool, after held ones; other process starts go to one thread, in order.
+    /// Their process is snapshotted when the event arrives, so a reader that exits at once is still identified.</item>
     /// </list>
     /// No program image is hashed while <c>_gate</c> is held; a decoy (1 MiB at most) only when it changed since FABX last saw it.
     /// </summary>
-    public sealed class FabxEngine : IDisposable
+    public sealed partial class FabxEngine : IDisposable
     {
         private const int FreezeRank = 4;
         private const int MaxRemembered = 4096;
@@ -275,6 +277,7 @@ namespace Fabx.Core.Engine
 
             _worker = new Thread(Work) { IsBackground = true, Name = "FABX engine" };
             _worker.Start();
+            StartFilePool();
 
             var processes = _processes = NewProcessWatcher();
             var files = _files = NewFileWatcher();
@@ -309,8 +312,7 @@ namespace Fabx.Core.Engine
             watcher.ProcessStarted += e =>
             {
                 Tree.Started(e.Pid, e.ParentPid, e.StartedUtc);
-                OnOwnerMaybeStarted(e.Pid, e.ImageFileName);
-                Enqueue(_processQueue, new QueuedEvent(new ProcessStarted(e.Pid, e.ReceivedUtc, e.ParentPid), null));
+                OnProcessStarted(new ProcessStarted(e.Pid, e.ReceivedUtc, e.ParentPid), e.ImageFileName);
             };
             watcher.ProcessStopped += e =>
             {
@@ -558,7 +560,10 @@ namespace Fabx.Core.Engine
         public void Handle(SecurityEvent e, ProcessIdentity? who) => Handle(e, who, null);
 
         /// <param name="snapshot">What was read about the process when the event arrived, used if it has exited since.</param>
-        internal void Handle(SecurityEvent e, ProcessIdentity? who, ProcessSnapshot? snapshot)
+        internal void Handle(SecurityEvent e, ProcessIdentity? who, ProcessSnapshot? snapshot) => Handle(e, who, snapshot, null);
+
+        /// <param name="held">The open comes from the file pool: its reader was already frozen (or not) when it arrived.</param>
+        private void Handle(SecurityEvent e, ProcessIdentity? who, ProcessSnapshot? snapshot, HeldProcess? held)
         {
             if (e.Pid == OwnPid || !InScope(e.Pid)) return;
             if (e is DecoyOpened { Spec: null } opened && _decoys.TryGetValue(opened.Path, out var planted))
@@ -584,10 +589,14 @@ namespace Fabx.Core.Engine
                     // Starting a program has no consequence (0.3.0): an ordinary start is never hashed nor checked for a signature.
                     if (e is ProcessStarted started && !StartMatters(live, started.ParentPid)) return;
                     lock (_gate)
-                        if (_acted.TryGetValue((live.Pid, live.StartTimeUtc), out var done) && done >= FreezeRank) return;
-                    if (ShouldHoldWhileIdentifying(e, live)) preFrozen = SafeFreeze(live.Pid, live.StartTimeUtc);
+                        if (_acted.TryGetValue((live.Pid, live.StartTimeUtc), out var done) && done >= FreezeRank)
+                        {
+                            if (held?.Take() == true) SafeResume(live.Pid);   // frozen meanwhile by another event
+                            return;
+                        }
+                    if (held is null && ShouldHoldWhileIdentifying(e, live)) preFrozen = SafeFreeze(live.Pid, live.StartTimeUtc);
                     identity = Identify(live, e.TimeUtc);
-                    if (identity is null && preFrozen) { SafeResume(live.Pid); preFrozen = false; }
+                    if (identity is null && (preFrozen || held?.Take() == true)) { SafeResume(live.Pid); preFrozen = false; }
                     snapshot = live;
                 }
                 if (identity is null && snapshot is not null && snapshot.StartTimeUtc <= e.TimeUtc && e is not ProcessStarted)
@@ -616,7 +625,15 @@ namespace Fabx.Core.Engine
             var parentFrozen = isStart && IsParentFrozen(identity);
 
             var toBlock = new List<ProcessIdentity>();
-            var (retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentFrozen, toBlock);
+            if (held?.Take() == true) preFrozen = true;
+            string? retire;
+            GuardedFileSpec? disarm;
+            try { (retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentFrozen, toBlock); }
+            catch
+            {
+                if (preFrozen) held?.Hold();   // no decision: the pool undoes the pre-freeze
+                throw;
+            }
             // A thief that is caught also loses its internet at once (a firewall call, so never under the lock).
             if (toBlock.Count > 0) CutNetwork(toBlock);
             // The owner itself is reading its file: it is open now, so its files are no longer held.
@@ -1680,6 +1697,7 @@ namespace Fabx.Core.Engine
             _files?.Dispose();
             _processes?.Dispose();
             _worker?.Join(TimeSpan.FromSeconds(2));
+            StopFilePool();
             lock (_gate) Save();
         }
 
@@ -1689,8 +1707,7 @@ namespace Fabx.Core.Engine
         {
             if (_decoys.TryGetValue(e.Path, out var planted))
             {
-                try { Handle(new DecoyOpened(e.Pid, e.ReceivedUtc, e.Path, planted.Spec.Label, planted.Spec), null, null); }
-                finally { _holdSignals.Handled(e.Path, e.ReceivedUtc); }
+                OnHeldOpen(new DecoyOpened(e.Pid, e.ReceivedUtc, e.Path, planted.Spec.Label, planted.Spec));
                 return;
             }
             var spec = _guarded.Match(e.Path);
@@ -1699,8 +1716,7 @@ namespace Fabx.Core.Engine
             {
                 // Held by its oplock while its application is closed: decided at once, like a decoy, and frozen
                 // while it is identified unless it has the name of the file's own application (which must not wait).
-                try { Handle(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec, Held: true), null, ProcessIdentity.Peek(e.Pid)); }
-                finally { _holdSignals.Handled(e.Path, e.ReceivedUtc); }
+                OnHeldOpen(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec, Held: true));
                 return;
             }
             Enqueue(_fileQueue, new QueuedEvent(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec), ProcessIdentity.Peek(e.Pid)));
@@ -1709,7 +1725,7 @@ namespace Fabx.Core.Engine
         // The oplock holds whoever opened the file until this returns: wait until that open was handled
         // (and the reader frozen), or until the hold time runs out. An open FABX received well before the
         // break was someone else's and does not end the hold (HoldSignals).
-        private Task OnHeldFileBreak(string path, CancellationToken cancel)
+        internal Task OnHeldFileBreak(string path, CancellationToken cancel)
         {
             _holdSignals.WaitForOpener(path, DateTime.UtcNow, Math.Max(100, _config.HoldTimeoutMs - 100), cancel);
             return Task.CompletedTask;
@@ -1724,13 +1740,11 @@ namespace Fabx.Core.Engine
 
         private void Work()
         {
-            // TakeFromAny tries the queues in order: guarded files before process starts.
-            var queues = new[] { _fileQueue, _processQueue };
             while (!_stop.IsCancellationRequested)
             {
                 try
                 {
-                    BlockingCollection<QueuedEvent>.TakeFromAny(queues, out var item, _stop.Token);
+                    var item = _processQueue.Take(_stop.Token);
                     Handle(item.Event, null, item.Snapshot);
                 }
                 catch (OperationCanceledException) { break; }
@@ -1770,7 +1784,7 @@ namespace Fabx.Core.Engine
             Interlocked.Increment(ref _identifyCount);
             lock (_gate)
                 if (_identities.TryGetValue((live.Pid, live.StartTimeUtc), out var known)) return known;
-            var identity = ProcessIdentity.Capture(live.Pid, notStartedAfterUtc: eventTimeUtc);
+            var identity = Capture(live.Pid, eventTimeUtc);
             if (identity is null) return null;
             Remember(identity);
             return identity;
@@ -2082,7 +2096,8 @@ namespace Fabx.Core.Engine
 
         private sealed record FreezeGroup(string Id, FreezeKind Kind, string? Resource, string? Label);
 
-        private sealed record QueuedEvent(SecurityEvent Event, ProcessSnapshot? Snapshot);
+        /// <param name="Held">A held open: its reader, and the further opens of that process waiting behind this one.</param>
+        private sealed record QueuedEvent(SecurityEvent Event, ProcessSnapshot? Snapshot, HeldProcess? Held = null);
 
         /// <param name="Root">FABX's highest folder for this decoy, if it created one.</param>
         /// <param name="RealAppPrefixes">Folders (markers and root) a program of the real application runs from.</param>

@@ -47,7 +47,7 @@ namespace Fabx.Core.Localization
                     if (!ReasonText.TryParse(arg, out var innerCode, out var innerArgs) || !TryRender(innerCode, innerArgs, spanish, depth + 1, out var inner)) return false;
                     values[i] = inner;
                 }
-                else values[i] = arg;
+                else values[i] = spanish ? arg : Labels.InEnglish(arg);
             }
             var pattern = spanish ? template.Es : template.En;
             text = values.Length == 0 ? pattern : string.Format(CultureInfo.InvariantCulture, pattern, values);
@@ -207,6 +207,7 @@ namespace Fabx.Core.Localization
             "Problema con la configuración; se usa la mínima segura (sin cebos): {0}", "Problem with the configuration; the safe minimum is used (no decoys): {0}");
         public static readonly Template ConfigMissing = T("config.missing", "No existe el archivo de configuración: {0}", "The configuration file does not exist: {0}");
         public static readonly Template ConfigInvalid = T("config.invalid", "Configuración no válida ({0}: {1}): {2}", "Invalid configuration ({0}: {1}): {2}");
+        public static readonly Template ConfigCutShort = T("config.cut", "Configuración no válida (el archivo está cortado): {0}", "Invalid configuration (the file is cut short): {0}");
         public static readonly Template ConfigEmpty = T("config.empty", "Configuración vacía: {0}", "Empty configuration: {0}");
         public static readonly Template StateUnreadable = T("state.unreadable",
             "No se pudo leer el estado ({0}); se trabaja con uno nuevo sin guardarlo encima.", "The state could not be read ({0}); a new one is used and is not saved over it.");
@@ -218,6 +219,7 @@ namespace Fabx.Core.Localization
         public static readonly Template StateNotSaved = T("state.not-saved", "no se pudo guardar el estado: {0}", "the state could not be saved: {0}");
         public static readonly Template StateReadFailed = T("state.read-failed", "No se pudo leer el estado ({0})", "The state could not be read ({0})");
         public static readonly Template StateEmpty = T("state.empty", "El estado está vacío", "The state is empty");
+        public static readonly Template FileCutShort = T("file.cut", "el archivo está cortado", "the file is cut short");
         public static readonly Template StateDamaged = T("state.damaged", "El estado está dañado ({0})", "The state is damaged ({0})");
         public static readonly Template ApprovalRemoved = T("approval.removed", "el usuario quitó una aprobación ({0}): {1}", "the user removed an approval ({0}): {1}");
 

@@ -72,6 +72,8 @@ Nunca lee un cebo ni un archivo real, y nunca envía nada. Aun así, **no lo apu
 - `.github/workflows/build.yml` (GitHub Actions, `windows-2025`): compila, pasa las pruebas sin administrador, las de administrador (`RequiresAdmin`, de una en una) y el ciclo real de instalar, actualizar y desinstalar el `.msi` (`FABX_DISPOSABLE_MACHINE=1`), y empaqueta los dos `.msi`, el zip del ladrón falso y `SHA256SUMS.txt`. Con una etiqueta `v*` crea una Release en borrador.
 - La instalación real (`Category=Installs`) **se ejecuta solo allí, nunca en el PC del usuario** (el runner es una máquina desechable). Las pruebas de administrador también corren allí; en el PC del usuario solo con su permiso, como arriba.
 - Ver un run: `gh run list --branch <rama>`; si falla, `gh run view <id> --log-failed`. Si falla una prueba, la carpeta de logs se sube como artefacto `fabx-test-logs`.
+- `.github/workflows/codeql.yml`: análisis estático de seguridad (CodeQL) del C# y de los propios workflows, sin compilar, en cada push a `main`, en cada pull request y los lunes. Los resultados salen en la pestaña Security del repositorio (`gh api repos/Oscar1016/FABX-antivirus/code-scanning/alerts`).
+- `.github/dependabot.yml`: Dependabot propone cada lunes, como pull requests, las nuevas versiones de las acciones y de los paquetes NuGet (agrupadas). WiX se queda en la 5: las versiones mayores de `WixToolset.*` se ignoran (la 6 y la 7 cobran una cuota). **Nunca fusiones un pull request de Dependabot sin el permiso del usuario**, aunque el CI esté en verde.
 
 ## Reglas
 

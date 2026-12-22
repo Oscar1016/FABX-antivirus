@@ -1,0 +1,33 @@
+# Dependabot: proposes updates of the GitHub Actions and the NuGet packages as pull requests, once a week.
+# Nothing is merged by itself: each pull request runs the whole CI, and the owner decides.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # The workflows pin every action to a full commit with its version in a comment: Dependabot keeps both up to date.
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      # WiX 6 and 7 add a maintenance fee (Open Source Maintenance Fee); FABX stays on WiX 5 (docs/diseno.md, decisions).
+      - dependency-name: "WixToolset.*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      tests:
+        patterns: ["xunit*", "Microsoft.NET.Test.Sdk"]
+      product:
+        patterns: ["*"]
+        exclude-patterns: ["xunit*", "Microsoft.NET.Test.Sdk"]
+    commit-message:
+      prefix: build

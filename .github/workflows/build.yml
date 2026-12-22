@@ -122,11 +122,13 @@ jobs:
           FABX_DISPOSABLE_MACHINE: '1'
         run: dotnet test tests/FABX.Installer.Tests --arch x64 -c Release --filter "Category=Installs" --blame-hang-timeout 20m --blame-hang-dump-type none --logger "console;verbosity=detailed" --logger "trx;LogFileName=installs.trx" --results-directory "$env:FABX_RESULTS"
 
-      - name: Idle resource numbers
+      - name: Load and idle resource numbers
         if: ${{ always() }}
         run: |
-          $file = Join-Path $env:FABX_TEST_LOGS 'idle-resources.txt'
-          if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } else { Write-Host 'The idle resource test did not get as far as measuring.' }
+          foreach ($name in 'watcher-load.txt', 'idle-resources.txt') {
+            $file = Join-Path $env:FABX_TEST_LOGS $name
+            if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } else { Write-Host "$name was not written: its test did not get as far as measuring." }
+          }
           exit 0
 
       # Nothing may be left installed when the next step runs (or when a test stopped half way).
@@ -216,7 +218,10 @@ jobs:
           dotnet build -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # The window tests also paint every window to a picture here (FABX_SHOTS), to look at them without opening them on anybody's screen.
       - name: Tests with coverage (no administrator), one project after another
+        env:
+          FABX_SHOTS: ${{ runner.temp }}\fabx-gallery
         run: |
           foreach ($project in 'Core', 'Service', 'Ui') {
             dotnet test "tests/FABX.$project.Tests" --arch x64 -c Release --filter "Category!=RequiresAdmin" --collect "Code Coverage;Format=cobertura" --results-directory "$env:RUNNER_TEMP\fabx-coverage\$project"
@@ -228,6 +233,14 @@ jobs:
         run: |
           ./.github/scripts/coverage-summary.ps1 -Folder "$env:RUNNER_TEMP\fabx-coverage" | Tee-Object -Variable table
           $table >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the pictures of the windows
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabx-gallery
+          path: ${{ runner.temp }}\fabx-gallery
+          if-no-files-found: warn
 
       - name: Upload the coverage files
         if: ${{ !cancelled() }}

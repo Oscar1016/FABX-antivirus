@@ -99,6 +99,8 @@ namespace Fabx.Core.Tests
                 churners, total, rate, reported.Count, opened.Count,
                 delays.Count > 0 ? delays[delays.Count / 2] : double.NaN, delays.Count > 0 ? delays[delays.Count - 1] : double.NaN, lost);
             _output.WriteLine(summary);
+            if (Environment.GetEnvironmentVariable("FABX_TEST_LOGS") is { Length: > 0 } logs)
+                File.WriteAllText(Path.Combine(logs, "watcher-load.txt"), summary + Environment.NewLine);   // the CI log prints this file
 
             Assert.Empty(errors);
             Assert.Equal(Opens, opened.Count);

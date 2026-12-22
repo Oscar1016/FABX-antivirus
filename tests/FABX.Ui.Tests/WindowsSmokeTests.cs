@@ -58,6 +58,9 @@ namespace Fabx.Ui.Tests
             if (form is AlertWindow alert) alert.Alarm = alarm ?? (() => { });   // a test never makes a sound
             if (form is ThemedForm themed) themed.ActivateOnShow = false;
             if (form is ToastForm toast) toast.ManagedPlacement = true;
+            // Windows limits a resizable window to the screen it runs on (a small one on the build machine); the tests say how big
+            // the screen is themselves (FakeEnvironment).
+            if (form.FormBorderStyle == FormBorderStyle.Sizable) form.MaximumSize = new Size(10000, 8000);
             form.StartPosition = FormStartPosition.Manual;
             form.Location = new Point(-30000, -30000);
             form.Show();

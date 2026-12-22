@@ -48,6 +48,7 @@ namespace Fabx.Ui.Tests
             KnownColor.Highlight => Color.FromArgb(0x8E, 0xE3, 0xF0),
             KnownColor.HighlightText => Color.Black,
             KnownColor.HotTrack => Color.FromArgb(0xFF, 0xFF, 0x00),
+            KnownColor.GrayText => Color.FromArgb(0x3F, 0xF2, 0x3F),
             _ => Color.White,
         };
 

@@ -24,6 +24,7 @@ namespace Fabx.Ui
         private readonly Icon _icon;
         private readonly Panel _body;
         private readonly TableLayoutPanel _grid;
+        private Panel _recentHost = null!;
         private Size? _minimum;   // the scaled minimum, before the screen limits it
         private Size _minimumClient;
         private bool _arranging;
@@ -85,6 +86,7 @@ namespace Fabx.Ui
             Themed(() => history.BackColor = Colors.Surface);
             _recent = new RecentPanel(_look, T.RecentTitle, T.RecentEmpty, history) { Dock = DockStyle.Fill, Margin = new Padding(5), TabIndex = 1 };
             var recentHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(5), TabIndex = 1 };
+            _recentHost = recentHost;
             recentHost.Controls.Add(_recent);
             body.Controls.Add(recentHost);
             body.Controls.Add(grid);
@@ -149,8 +151,7 @@ namespace Fabx.Ui
                 foreach (var c in _cards) card = Math.Max(card, c.GetPreferredSize(new Size(cardWidth, 0)).Height);
                 _grid.Height = Math.Max(Scaled(232), 2 * (card + _cards[0].Margin.Vertical));
                 _footer.Height = Math.Max(Scaled(32), TextRenderer.MeasureText(_footer.Text, Font, new Size(width - _footer.Padding.Horizontal, int.MaxValue), TextFormatFlags.WordBreak).Height);
-                var host = _recent.Parent;
-                var recent = _recent.GetPreferredSize(new Size(width - _body.Padding.Horizontal - host.Padding.Horizontal, 0)).Height + host.Padding.Vertical;
+                var recent = _recent.GetPreferredSize(new Size(width - _body.Padding.Horizontal - _recentHost.Padding.Horizontal, 0)).Height + _recentHost.Padding.Vertical;
                 AutoScrollMinSize = new Size(Math.Max(0, _minimumClient.Width - SystemInformation.VerticalScrollBarWidth),
                     _header.Height + _body.Padding.Vertical + _grid.Height + recent + _footer.Height);
             }
@@ -159,7 +160,7 @@ namespace Fabx.Ui
 
         private Font NewFont(string family, float points)
         {
-            var font = new Font(family, points, FontStyle.Regular, GraphicsUnit.Point);
+            var font = new Font(family, points * TextScale, FontStyle.Regular, GraphicsUnit.Point);
             _fonts.Add(font);
             return font;
         }

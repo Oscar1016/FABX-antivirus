@@ -26,6 +26,8 @@ namespace Fabx.Ui
         public Color Danger { get; private init; }
         public Color ButtonBack { get; private init; }
         public Color ButtonFore { get; private init; }
+        /// <summary>The text of a button that cannot be pressed right now.</summary>
+        public Color Disabled { get; private init; }
         /// <summary>Start (left) of the main window's header gradient.</summary>
         public Color Header { get; private init; }
         /// <summary>End (right) of the main window's header gradient.</summary>
@@ -49,7 +51,7 @@ namespace Fabx.Ui
             Back = Color.FromArgb(0xF7, 0xF7, 0xF8), Surface = Color.White, Fore = Color.FromArgb(0x1B, 0x1B, 0x1F), Muted = Color.FromArgb(0x5F, 0x63, 0x6B),
             Border = Color.FromArgb(0xD0, 0xD3, 0xD9), ControlBorder = Color.FromArgb(0x80, 0x85, 0x8E),
             Accent = Color.FromArgb(0x15, 0x80, 0x3D), AccentFore = Color.White, Link = Color.FromArgb(0x15, 0x80, 0x3D), Danger = Color.FromArgb(0xB4, 0x23, 0x18),
-            ButtonBack = Color.FromArgb(0xEA, 0xEC, 0xF0), ButtonFore = Color.FromArgb(0x1B, 0x1B, 0x1F),
+            ButtonBack = Color.FromArgb(0xEA, 0xEC, 0xF0), ButtonFore = Color.FromArgb(0x1B, 0x1B, 0x1F), Disabled = Color.FromArgb(0x5F, 0x63, 0x6B),
             Header = Color.FromArgb(0x15, 0x80, 0x3D), HeaderEnd = Color.FromArgb(0x13, 0x87, 0x3D), HeaderFore = Color.White, HeaderButtonBack = Color.White,
             HeaderWarn = Color.FromArgb(0x92, 0x40, 0x0E), HeaderWarnEnd = Color.FromArgb(0xB4, 0x53, 0x09),
             HeaderOff = Color.FromArgb(0x4B, 0x55, 0x63), HeaderOffEnd = Color.FromArgb(0x6B, 0x72, 0x80),
@@ -62,7 +64,7 @@ namespace Fabx.Ui
             Back = Color.FromArgb(0x20, 0x20, 0x24), Surface = Color.FromArgb(0x2B, 0x2B, 0x31), Fore = Color.FromArgb(0xF2, 0xF2, 0xF4), Muted = Color.FromArgb(0xA6, 0xAA, 0xB3),
             Border = Color.FromArgb(0x48, 0x4A, 0x52), ControlBorder = Color.FromArgb(0x76, 0x79, 0x84),
             Accent = Color.FromArgb(0x4A, 0xDE, 0x80), AccentFore = Color.FromArgb(0x0B, 0x1F, 0x12), Link = Color.FromArgb(0x4A, 0xDE, 0x80), Danger = Color.FromArgb(0xFF, 0x7A, 0x6B),
-            ButtonBack = Color.FromArgb(0x3A, 0x3B, 0x42), ButtonFore = Color.FromArgb(0xF2, 0xF2, 0xF4),
+            ButtonBack = Color.FromArgb(0x3A, 0x3B, 0x42), ButtonFore = Color.FromArgb(0xF2, 0xF2, 0xF4), Disabled = Color.FromArgb(0xA6, 0xAA, 0xB3),
             Header = Color.FromArgb(0x14, 0x53, 0x2D), HeaderEnd = Color.FromArgb(0x16, 0x65, 0x34), HeaderFore = Color.White, HeaderButtonBack = Color.White,
             HeaderWarn = Color.FromArgb(0x78, 0x35, 0x0F), HeaderWarnEnd = Color.FromArgb(0x92, 0x40, 0x0E),
             HeaderOff = Color.FromArgb(0x37, 0x41, 0x51), HeaderOffEnd = Color.FromArgb(0x4B, 0x55, 0x63),
@@ -80,7 +82,7 @@ namespace Fabx.Ui
                 IsHighContrast = true,
                 Back = window, Surface = window, Fore = text, Muted = text, Border = text, ControlBorder = text,
                 Accent = C(KnownColor.Highlight), AccentFore = C(KnownColor.HighlightText), Link = C(KnownColor.HotTrack), Danger = text,
-                ButtonBack = C(KnownColor.ButtonFace), ButtonFore = C(KnownColor.ControlText),
+                ButtonBack = C(KnownColor.ButtonFace), ButtonFore = C(KnownColor.ControlText), Disabled = C(KnownColor.GrayText),
                 Header = window, HeaderEnd = window, HeaderFore = text, HeaderButtonBack = C(KnownColor.ButtonFace),
                 HeaderWarn = window, HeaderWarnEnd = window, HeaderOff = window, HeaderOffEnd = window,
                 Good = text, Warn = text,

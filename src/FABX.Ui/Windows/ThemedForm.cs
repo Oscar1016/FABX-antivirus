@@ -312,6 +312,7 @@ namespace Fabx.Ui
             Themed(() => Colour(button, primary ? Colors.Accent : Colors.ButtonBack, primary ? Colors.AccentFore : Colors.ButtonFore,
                 primary ? Colors.Accent : Colors.ControlBorder));
             ShowFocus(button, () => Colors.Fore);
+            button.Paint += (_, e) => DrawDisabledText(button, e.Graphics);
             if (uac)
             {
                 button.Image = IconImage(SystemIcons.Shield, 16);
@@ -321,6 +322,21 @@ namespace Fabx.Ui
                 NeverByEnter(button);
             }
             return button;
+        }
+
+        /// <summary>
+        /// A disabled flat button writes its text in a shade of its background, which on a black high-contrast button cannot be seen:
+        /// there, it is written again in the system's colour for disabled text.
+        /// </summary>
+        private void DrawDisabledText(Button button, Graphics g)
+        {
+            if (button.Enabled || !Colors.IsHighContrast) return;
+            var area = button.ClientRectangle;
+            area.Inflate(-Scaled(2), -Scaled(2));
+            if (button.Image != null) { area.X += button.Image.Width; area.Width -= button.Image.Width; }
+            using (var back = new SolidBrush(button.BackColor)) g.FillRectangle(back, area);
+            TextRenderer.DrawText(g, button.Text, button.Font, area, Colors.Disabled,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
         }
 
         /// <summary>The colours of a flat button or a button-like tab. In high contrast, hovering does not invent a colour of its own.</summary>

@@ -165,6 +165,8 @@ namespace Fabx.Ui.Tests
 
             using var main = Main(t);
             ShowOffScreen(main);
+            // The window's own fonts, which the painting uses too: the headline is 13 pt at 100 %.
+            Assert.Contains(main.Descendants<Label>(), l => l.Font.SizeInPoints == 26f);
             Assert.True(main.ClientSize.Width >= Twice(820) && main.ClientSize.Height >= Twice(600), "main window " + main.ClientSize);
         });
 
@@ -450,6 +452,30 @@ namespace Fabx.Ui.Tests
         });
 
         // ---- high contrast ----
+
+        [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]
+        public void A_disabled_button_can_still_be_read_in_high_contrast(string culture) => Sta(culture, t =>
+        {
+            using var env = new FakeEnvironment(highContrast: true);
+            UiEnvironment.SystemColor = c => c switch
+            {
+                KnownColor.GrayText => Color.Lime,
+                KnownColor.WindowText or KnownColor.ControlText => Color.White,
+                _ => Color.Black,
+            };
+            using var form = Confirm(t);
+            ShowOffScreen(form);
+            var yes = Named(form, t.YesRelease);
+            Assert.False(yes.Enabled);
+            using var bitmap = new Bitmap(yes.Width, yes.Height);
+            yes.DrawToBitmap(bitmap, new Rectangle(Point.Empty, yes.Size));
+            var written = Enumerable.Range(0, bitmap.Width).Any(x => Enumerable.Range(0, bitmap.Height).Any(y =>
+            {
+                var p = bitmap.GetPixel(x, y);
+                return p.G > 128 && p.R < 100;   // the disabled text colour (smoothed edges included)
+            }));
+            Assert.True(written, "the text of the disabled button shows");
+        });
 
         [Fact]
         public void The_high_contrast_theme_uses_only_system_colours()

@@ -205,7 +205,14 @@ namespace Fabx.Installer.Tests
                 Assert.True(tray.WaitForExit(30000), "the tray was left running");
                 Assert.False(ServiceController.GetServices().Any(s => s.ServiceName == "FABX"), "the FABX service is still there");
                 Assert.Equal(0, FirewallRulesInGroupFabx());
-                var sessions = ProcessRunner.Run(Path.Combine(Environment.SystemDirectory, "logman.exe"), "query -ets", TimeSpan.FromSeconds(60));
+                var logman = Path.Combine(Environment.SystemDirectory, "logman.exe");
+                var sessions = ProcessRunner.Run(logman, "query -ets", TimeSpan.FromSeconds(60));
+                // logman itself fails (0x80071068) when any session of the machine ends while it lists them: it is asked again.
+                for (var i = 0; i < 5 && sessions.ExitCode != 0; i++)
+                {
+                    Thread.Sleep(1000);
+                    sessions = ProcessRunner.Run(logman, "query -ets", TimeSpan.FromSeconds(60));
+                }
                 Assert.Equal(0, sessions.ExitCode);
                 Assert.DoesNotContain(sessions.Output.Split('\n'), l => l.TrimStart().StartsWith("FABX", StringComparison.OrdinalIgnoreCase));
                 Assert.False(Directory.Exists(DataDir), DataDir + " is still there");

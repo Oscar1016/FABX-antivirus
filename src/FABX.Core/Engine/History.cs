@@ -45,7 +45,14 @@ namespace Fabx.Core.Engine
                 Directory.CreateDirectory(_directory);
                 var current = new FileInfo(FilePath(0));
                 if (current.Exists && current.Length + bytes.Length > _maxFileBytes) Rotate();
-                using var stream = new FileStream(FilePath(0), FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+                using var stream = new FileStream(FilePath(0), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+                // A crash can leave the last line without its end: the new entry must not be glued to it.
+                if (stream.Length > 0)
+                {
+                    stream.Position = stream.Length - 1;
+                    if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+                }
+                stream.Seek(0, SeekOrigin.End);
                 stream.Write(bytes, 0, bytes.Length);
             }
         }

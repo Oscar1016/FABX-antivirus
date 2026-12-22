@@ -46,6 +46,12 @@ namespace Fabx.Core.Watching
         /// <summary>True from <see cref="Start"/> until the session stops (stopped from outside, error) or <see cref="Dispose"/>.</summary>
         public bool IsAlive => _alive;
 
+        /// <summary>Events ETW dropped since <see cref="Start"/> because they were not read in time; 0 when not running.</summary>
+        internal int EventsLost
+        {
+            get { lock (_gate) return _session?.EventsLost ?? 0; }
+        }
+
         public event Action<FileOpenEvent>? FileOpened;
 
         /// <summary>Errors from the session or from a subscriber; the watcher keeps running when it can.</summary>

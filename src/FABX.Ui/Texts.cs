@@ -172,7 +172,7 @@ namespace Fabx.Ui
 
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
-        public string TriedToOpen(string label) => F(TriedToOpenFormat, label);
+        public string TriedToOpen(string label) => F(TriedToOpenFormat, this == Spanish ? label : Labels.InEnglish(label));
         public string Time(string time) => F(TimeFormat, time);
         public string BrowserDebug(string launcher, string browser) => F(BrowserDebugFormat, launcher, browser);
         public string QuarantinedChild(string parent, string program) => F(QuarantinedChildFormat, parent, program);

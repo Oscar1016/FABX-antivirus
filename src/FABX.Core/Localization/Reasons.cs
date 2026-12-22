@@ -47,7 +47,7 @@ namespace Fabx.Core.Localization
                     if (!ReasonText.TryParse(arg, out var innerCode, out var innerArgs) || !TryRender(innerCode, innerArgs, spanish, depth + 1, out var inner)) return false;
                     values[i] = inner;
                 }
-                else values[i] = arg;
+                else values[i] = spanish ? arg : Labels.InEnglish(arg);
             }
             var pattern = spanish ? template.Es : template.En;
             text = values.Length == 0 ? pattern : string.Format(CultureInfo.InvariantCulture, pattern, values);

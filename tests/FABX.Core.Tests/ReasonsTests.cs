@@ -40,7 +40,7 @@ namespace Fabx.Core.Tests
             var outer = Reasons.ChildOfProcess.With(42, inner);
             Assert.Equal("hijo del proceso 42: abrió un cebo: cartera Exodus", outer.Es);
             Assert.True(Reasons.TryRender(outer.Code, outer.Args, spanish: false, out var english));
-            Assert.Equal("child of process 42: opened a decoy: cartera Exodus", english);
+            Assert.Equal("child of process 42: opened a decoy: Exodus wallet", english);
         }
 
         [Fact]

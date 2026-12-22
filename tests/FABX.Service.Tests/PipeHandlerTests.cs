@@ -197,6 +197,19 @@ namespace Fabx.Service.Tests
             Assert.True(Ask(f, Tray, PeerLevel.Tray, Ops.History, count: 100000).Ok);
         }
 
+        [Fact] // an answer over the channel's limit is refused whole, and the history window would stay empty
+        public void A_history_of_very_long_lines_still_fits_in_an_answer()
+        {
+            using var f = NewFixture();
+            for (var i = 0; i < 500; i++) f.History.Append(new EngineAlert(Verdict.LogOnly, i + " " + new string('ñ', 2000), null, null, DateTime.UtcNow));
+
+            var answer = Ask(f, Tray, PeerLevel.Tray, Ops.History, count: 500);
+
+            Assert.True(Messages.Serialize(answer).Length <= PipeFraming.MaxMessageBytes);
+            Assert.StartsWith("499 ", answer.History!.Last().Reason);   // the newest ones are the ones that stay
+            Assert.InRange(answer.History!.Count, 100, 499);
+        }
+
         [Fact]
         public async System.Threading.Tasks.Task A_status_poll_returns_when_the_engine_changes()
         {

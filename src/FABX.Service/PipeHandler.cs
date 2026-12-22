@@ -18,6 +18,9 @@ namespace Fabx.Service
     internal static class PipeHandler
     {
         public static readonly TimeSpan LongPoll = TimeSpan.FromSeconds(25);
+        // An answer over the channel's limit is refused whole: better the newest lines than none.
+        private const int MaxHistoryBytes = PipeFraming.MaxMessageBytes - 4096;
+
         private const string NotFound = Reasons.NotFoundEs;
         private const string Failed = Reasons.FailedEs;
         private const string BadRequest = Reasons.BadRequestEs;
@@ -36,7 +39,7 @@ namespace Fabx.Service
                     return Fresh(engine, session);
 
                 case Ops.History:
-                    return new PipeResponse { Ok = true, History = new List<HistoryEntry>(history.ReadLastEntries(Math.Min(500, Math.Max(1, r.Count)))) };
+                    return new PipeResponse { Ok = true, History = new List<HistoryEntry>(history.ReadLastEntries(Math.Min(500, Math.Max(1, r.Count)), MaxHistoryBytes)) };
 
                 case Ops.CloseGroup:
                     if (!SeesGroup(engine, session, r.Id!)) return PipeResponse.Fail(NotFound);

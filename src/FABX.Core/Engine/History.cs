@@ -56,15 +56,17 @@ namespace Fabx.Core.Engine
         /// entries are needed. Each file is read backwards from its end in chunks of <see cref="ChunkBytes"/>, each chunk under the
         /// lock, only as far as the entries need; the lines are parsed outside it.
         /// </summary>
-        public IReadOnlyList<HistoryEntry> ReadLastEntries(int n)
+        /// <param name="maxBytes">Stops before the lines read add up to more than this (as written: UTF-8).</param>
+        public IReadOnlyList<HistoryEntry> ReadLastEntries(int n, int maxBytes = int.MaxValue)
         {
             var entries = new List<HistoryEntry>();
-            for (var file = 0; file < KeptFiles && entries.Count < n; file++)
-                foreach (var line in LinesBackwards(FilePath(file)))
-                {
-                    if (ParseEntry(line) is { } entry) entries.Add(entry);
-                    if (entries.Count >= n) break;
-                }
+            foreach (var line in Enumerable.Range(0, KeptFiles).SelectMany(file => LinesBackwards(FilePath(file))))
+            {
+                if (entries.Count >= n) break;
+                if (ParseEntry(line) is not { } entry) continue;
+                if ((maxBytes -= Utf8.GetByteCount(line) + 1) < 0) break;
+                entries.Add(entry);
+            }
             entries.Reverse();
             return entries;
         }

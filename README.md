@@ -79,9 +79,9 @@ What it covers and what it does not, plainly: [threat model](docs/amenazas.md) (
 ## Cuánto consume
 
 **ES** — Medido en la máquina de GitHub (4 núcleos), con FABX instalado, durante tres minutos en reposo:
-- servicio: 0,19 s, 0,36 s y 0,59 s de CPU en cada minuto, mientras arrancaban 4, 55 y 9 programas: en el minuto que más, el 0,25 % de esa máquina;
-- memoria: 35 MB el servicio + 26 MB la bandeja = 61 MB;
-- con carga: abriendo 130.000 archivos por segundo, FABX vio las 200 aperturas vigiladas de 200, con 14 ms de retraso normal y 79 ms el peor.
+- servicio: 0,42 s, 0,64 s y 0,58 s de CPU en cada minuto, mientras arrancaban 4, 77 y 7 programas: en el minuto que más, el 0,27 % de esa máquina;
+- memoria: 38 MB el servicio + 26 MB la bandeja = 64 MB;
+- con carga: abriendo 79.000 archivos por segundo, FABX vio las 200 aperturas vigiladas de 200, con 13 ms de retraso normal y 91 ms el peor.
 
 El coste depende de lo que hace el PC: FABX ve el nombre de cada archivo que se abre (sin leerlo) y solo examina a fondo a quien toca algo vigilado. No hay escaneos en segundo plano.
 
@@ -133,9 +133,9 @@ El coste depende de lo que hace el PC: FABX ve el nombre de cada archivo que se 
 ## Resource use
 
 Measured on GitHub's machine (4 cores), with FABX installed, over three idle minutes:
-- service: 0.19 s, 0.36 s and 0.59 s of CPU in each minute, while 4, 55 and 9 programs started: in the busiest minute, 0.25 % of that machine;
-- memory: 35 MB the service + 26 MB the tray = 61 MB;
-- under load: with 130,000 files opened per second, FABX saw all 200 of the 200 watched opens, with a usual delay of 14 ms and 79 ms at worst.
+- service: 0.42 s, 0.64 s and 0.58 s of CPU in each minute, while 4, 77 and 7 programs started: in the busiest minute, 0.27 % of that machine;
+- memory: 38 MB the service + 26 MB the tray = 64 MB;
+- under load: with 79,000 files opened per second, FABX saw all 200 of the 200 watched opens, with a usual delay of 13 ms and 91 ms at worst.
 
 The cost depends on what the PC is doing: FABX sees the name of every file that is opened (without reading it) and only looks closely at whoever touches something guarded. There are no background scans.
 

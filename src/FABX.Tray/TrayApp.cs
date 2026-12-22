@@ -28,7 +28,6 @@ namespace Fabx.Tray
         private static readonly TimeSpan ActionTimeout = TimeSpan.FromSeconds(60);
 
         private readonly Texts _t = Texts.Current;
-        private readonly Theme _theme = Theme.Detect();
         private readonly string _folder;
         private readonly FabxPipeClient _client;
         private readonly int _session;
@@ -149,7 +148,7 @@ namespace Fabx.Tray
             {
                 if (window.IsDisposed) continue;
                 window.SetBusy(waiting);
-                window.Text = waiting ? ThemedForm.Caption + " — " + OfflineText : ThemedForm.Caption;
+                window.SetOffline(waiting ? OfflineText : null);
             }
         }
 
@@ -215,7 +214,7 @@ namespace Fabx.Tray
                 return;
             }
             if (TrayLogic.AlertRoom(OpenAlertWindows()) == 0) return;
-            var window = new AlertWindow(FreezeAlertView.From(group, _t), _t, _theme);
+            var window = new AlertWindow(FreezeAlertView.From(group, _t), _t);
             _alertWindows[group.Group] = window;
             var id = group.Group;
             window.Chosen += action => Guard(() => OnAlertChosen(window, id, action));
@@ -243,14 +242,16 @@ namespace Fabx.Tray
 
         private void AddToast(ToastForm toast)
         {
-            _allToasts.Add(toast);
             toast.FormClosed += (_, _) => _allToasts.Remove(toast);
-            _toasts.Add(toast);
+            if (_toasts.Add(toast)) _allToasts.Add(toast);
         }
 
-        private void ShowInfo(string title, string text)
+        /// <summary>A notice that says something did not work: it stays until it is closed.</summary>
+        private void ShowError(string text) => ShowInfo(ThemedForm.Caption, text, isError: true);
+
+        private void ShowInfo(string title, string text, bool isError = false)
         {
-            var toast = new InfoToast(title, text, _t, _t.Understood, Actions.Close, _theme) { ActivateOnShow = false };
+            var toast = new InfoToast(title, text, _t, _t.Understood, Actions.Close, isError: isError) { ActivateOnShow = false };
             toast.Chosen += _ => Guard(toast.Close);
             toast.FormClosed += (_, _) => toast.Dispose();
             AddToast(toast);
@@ -292,7 +293,7 @@ namespace Fabx.Tray
                 RefreshMain();
                 return;
             }
-            var window = new MainWindow(_t, _theme);
+            var window = new MainWindow(_t);
             _main = window;
             window.Chosen += id => Guard(() => OnMainChosen(id));
             window.FormClosed += (_, _) =>
@@ -300,8 +301,8 @@ namespace Fabx.Tray
                 if (ReferenceEquals(_main, window)) _main = null;
                 window.Dispose();
             };
+            RefreshMain();   // filled before it is shown, so it opens at the size of what it says
             window.Show();
-            RefreshMain();
         }
 
         private void OnMainChosen(string id)
@@ -338,7 +339,7 @@ namespace Fabx.Tray
                 RefreshHistory();
                 return;
             }
-            var window = new HistoryWindow(_t, _theme);
+            var window = new HistoryWindow(_t);
             _history = window;
             window.Chosen += action => Guard(() => OnHistoryChosen(action));
             window.FormClosed += (_, _) =>
@@ -387,7 +388,7 @@ namespace Fabx.Tray
         {
             if (!_online)
             {
-                ShowInfo(ThemedForm.Caption, OfflineText);
+                ShowError(OfflineText);
                 done?.Invoke(false);
                 return;
             }
@@ -404,7 +405,7 @@ namespace Fabx.Tray
                     var ok = response != null && response.Ok;
                     if (ok && response!.Status != null) Apply(response.Status);
                     // "no encontrado": it is already gone, the next status says so.
-                    else if (!ok && response?.Error != NotFound) ShowInfo(ThemedForm.Caption, _t.ActionFailed);
+                    else if (!ok && response?.Error != NotFound) ShowError(_t.ActionFailed);
                     done?.Invoke(ok);
                 });
             });
@@ -416,11 +417,11 @@ namespace Fabx.Tray
         /// </summary>
         private void Approve(string id)
         {
-            if (!_online) { ShowInfo(ThemedForm.Caption, OfflineText); return; }
+            if (!_online) { ShowError(OfflineText); return; }
             var arguments = TrayLogic.ApproveArguments(id);
             if (arguments == null)
             {
-                ShowInfo(ThemedForm.Caption, _t.ApproveLaunchFailed);
+                ShowError(_t.ApproveLaunchFailed);
                 return;
             }
             // One helper at a time per request: a double click must not open two UAC prompts.
@@ -453,7 +454,7 @@ namespace Fabx.Tray
             {
                 Trace.WriteLine("FABX tray: " + e.Message);
                 Release();
-                ShowInfo(ThemedForm.Caption, _t.ApproveLaunchFailed);
+                ShowError(_t.ApproveLaunchFailed);
             }
         }
 

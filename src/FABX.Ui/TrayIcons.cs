@@ -55,7 +55,10 @@ namespace Fabx.Ui
         public static Bitmap DrawLogo(int size, bool inverted) =>
             DrawLogo(size, inverted, Color.FromArgb(0x16, 0xA3, 0x4A), Color.FromArgb(0x0F, 0x7A, 0x37));
 
-        private static Bitmap DrawLogo(int size, bool inverted, Color body, Color edge)
+        /// <summary>The badge in two given colours (high contrast).</summary>
+        public static Bitmap DrawLogo(int size, Color body, Color cross) => DrawLogo(size, false, body, body, cross);
+
+        private static Bitmap DrawLogo(int size, bool inverted, Color body, Color edge, Color? crossColor = null)
         {
             var bitmap = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using var g = Graphics.FromImage(bitmap);
@@ -80,7 +83,7 @@ namespace Fabx.Ui
                     g.DrawPath(pen, badge);
                 }
             }
-            using (var cross = new Pen(inverted ? body : Color.White, s * 0.16f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            using (var cross = new Pen(crossColor ?? (inverted ? body : Color.White), s * 0.16f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
                 g.DrawLine(cross, s * 0.30f, s * 0.30f, s * 0.70f, s * 0.70f);
                 g.DrawLine(cross, s * 0.70f, s * 0.30f, s * 0.30f, s * 0.70f);

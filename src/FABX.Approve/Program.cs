@@ -25,12 +25,11 @@ namespace Fabx.Approve
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var texts = Texts.Current;
-            var theme = Theme.Detect();
             try
             {
                 if (!IsElevated())
                 {
-                    Show(texts.ApproveNotElevated, texts, theme);
+                    Show(texts.ApproveNotElevated, texts);
                     return ConfirmFlow.Failed;
                 }
 
@@ -38,7 +37,7 @@ namespace Fabx.Approve
                 var profilers = ProfilerEnvironment.Offending(Environment.GetEnvironmentVariables().Keys.Cast<object>().Select(k => k?.ToString() ?? ""));
                 if (profilers.Count > 0)
                 {
-                    Show(texts.ApproveUnsafeEnvironment(profilers), texts, theme);
+                    Show(texts.ApproveUnsafeEnvironment(profilers), texts);
                     return ConfirmFlow.Failed;
                 }
 
@@ -46,7 +45,7 @@ namespace Fabx.Approve
                 using var single = SingleInstance.Acquire(texts);
                 if (!single.Acquired)
                 {
-                    Show(texts.ApproveAlreadyOpen, texts, theme);
+                    Show(texts.ApproveAlreadyOpen, texts);
                     return ConfirmFlow.Cancelled;
                 }
 
@@ -54,8 +53,8 @@ namespace Fabx.Approve
                 var client = new FabxPipeClient(PipeNames.Main, TrayLogic.ServerImageIn(folder));
                 var flow = new ConfirmFlow(
                     request => request.Op == Ops.Status ? client.Send(request) : client.Send(request, ActionTimeout),
-                    view => Ask(view, texts, theme),
-                    message => Show(message, texts, theme),
+                    view => Ask(view, texts),
+                    message => Show(message, texts),
                     texts);
                 return flow.Run(args);
             }
@@ -63,7 +62,7 @@ namespace Fabx.Approve
             {
                 Trace.WriteLine("FABX approve: " + e);
                 // Fails closed: nothing is sent, and the user is told in the helper's own window.
-                try { Show(texts.ApproveFailed(e.Message), texts, theme); }
+                try { Show(texts.ApproveFailed(e.Message), texts); }
                 catch (Exception shown) { Trace.WriteLine("FABX approve: " + shown); }
                 return ConfirmFlow.Failed;
             }
@@ -76,10 +75,10 @@ namespace Fabx.Approve
         }
 
         /// <summary>The confirmation, modal: true only for the explicit "yes". Closing the window, Esc and Enter all cancel.</summary>
-        private static bool Ask(ConfirmView view, Texts texts, Theme theme)
+        private static bool Ask(ConfirmView view, Texts texts)
         {
             var accepted = false;
-            using var window = new ConfirmWindow(view, texts, theme);
+            using var window = new ConfirmWindow(view, texts);
             window.Chosen += id =>
             {
                 accepted = id == Actions.Yes;
@@ -89,9 +88,9 @@ namespace Fabx.Approve
             return accepted;
         }
 
-        private static void Show(string message, Texts texts, Theme theme)
+        private static void Show(string message, Texts texts)
         {
-            using var window = new MessageWindow(message, texts, theme);
+            using var window = new MessageWindow(message, texts);
             window.ShowDialog();
         }
     }

@@ -53,8 +53,9 @@ namespace Fabx.Ui.Tests
             (bool)typeof(Form).GetMethod("ProcessDialogKey", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(form, new object[] { Keys.Escape })!;
 
         /// <summary>Shows the form far off screen without activating it (a test never takes the user's focus), then closes it.</summary>
-        internal static void ShowOffScreen(Form form)
+        internal static void ShowOffScreen(Form form, Action? alarm = null)
         {
+            if (form is AlertWindow alert) alert.Alarm = alarm ?? (() => { });   // a test never makes a sound
             if (form is ThemedForm themed) themed.ActivateOnShow = false;
             if (form is ToastForm toast) toast.ManagedPlacement = true;
             form.StartPosition = FormStartPosition.Manual;
@@ -161,7 +162,7 @@ namespace Fabx.Ui.Tests
         {
             // Whatever the order, a button that needs UAC is never the primary one.
             var only = new InfoToast("a", "b", t, "c", theme: Theme.Light);
-            Assert.Equal(Theme.Light.Accent, only.Descendants<Button>().Single().BackColor);   // not an approval: still highlighted
+            Assert.Equal(Theme.Light.Accent, only.Descendants<Button>().Single(b => b.Text == "c").BackColor);   // not an approval: still highlighted
             only.Dispose();
 
             var alert = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t, Theme.Light);
@@ -171,10 +172,10 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void Captions_say_only_FABX_and_headings_are_large_with_a_glyph(string culture) => Sta(culture, t =>
+        public void Captions_say_FABX_and_what_and_headings_are_large_with_a_glyph(string culture) => Sta(culture, t =>
         {
             var decoy = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t, Theme.Light);
-            Assert.Equal("FABX", decoy.Text);
+            Assert.Equal("FABX — " + t.AlertTitle, decoy.Text);
             var heading = decoy.Descendants<Label>().Single(l => l.Text == t.AlertTitle);
             Assert.Equal(12f, heading.Font.SizeInPoints);
             Assert.Equal(Theme.Light.Fore, heading.ForeColor);
@@ -189,7 +190,7 @@ namespace Fabx.Ui.Tests
             admin.Dispose();
 
             var confirm = new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t, Theme.Light);
-            Assert.Equal("FABX", confirm.Text);
+            Assert.StartsWith("FABX — ", confirm.Text);
             var confirmHeading = confirm.Descendants<Label>().Single(l => l.Text == ConfirmView.ForRelease(Group(FreezeKind.Decoy), t).Title);
             Assert.Equal(12f, confirmHeading.Font.SizeInPoints);
             Assert.NotNull(confirm.Descendants<PictureBox>().Single().Image);
@@ -234,7 +235,7 @@ namespace Fabx.Ui.Tests
             Assert.Contains(form.Descendants<Label>(), l => l.Text == "FABX");
             var shield = form.Descendants<PictureBox>().Single();
             Assert.Equal(shield.LogicalToDeviceUnits(16), shield.Image.Width);
-            var cross = form.Descendants<Label>().Single(l => l.Text == "\u00D7");
+            var cross = form.Descendants<Button>().Single(b => b.Text == "\u00D7");
             ShowOffScreen(form);
             typeof(Control).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(cross, new object[] { EventArgs.Empty });
             Application.DoEvents();
@@ -244,7 +245,7 @@ namespace Fabx.Ui.Tests
             foreach (var other in new ToastForm[] { new InfoToast("a", "b", t) })
             {
                 Assert.Contains(other.Descendants<Label>(), l => l.Text == "FABX");
-                Assert.Contains(other.Descendants<Label>(), l => l.Text == "\u00D7");
+                Assert.Contains(other.Descendants<Button>(), b => b.Text == "\u00D7");
                 Assert.Single(other.Descendants<PictureBox>());
                 other.Dispose();
             }
@@ -331,7 +332,7 @@ namespace Fabx.Ui.Tests
             var chosen = new List<string>();
             form.Chosen += chosen.Add;
             _ = form.Handle;
-            foreach (var b in form.Descendants<Button>().ToList()) Click(b);
+            foreach (var b in form.Descendants<Button>().Where(b => b.Text != "\u00D7").ToList()) Click(b);
             foreach (var l in form.Descendants<LinkLabel>().ToList()) ClickLink(l);
             form.Dispose();
             Assert.Equal(new[] { Actions.Close }, chosen);
@@ -450,7 +451,7 @@ namespace Fabx.Ui.Tests
             var chosen = new List<string>();
             form.Chosen += chosen.Add;
             _ = form.Handle;
-            Assert.Equal("FABX", form.Text);
+            Assert.Equal("FABX — " + t.MessageTitle, form.Text);
             Assert.Contains(form.Descendants<Label>(), l => l.Text == t.ApproveNotPending);
             var ok = form.Descendants<Button>().Single();
             Assert.Equal(t.Understood, ok.Text);

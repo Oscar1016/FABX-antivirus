@@ -7,26 +7,31 @@ namespace Fabx.Ui
     {
         public MessageWindow(string message, Texts texts, Theme? theme = null) : base(texts, theme)
         {
-            Text = Caption;
+            Text = Caption + " — " + T.MessageTitle;
+            AccessibleDescription = message;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             TopMost = true;
             StartPosition = FormStartPosition.CenterScreen;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-
             var column = NewColumn();
-            AddHeading(column, Caption, LogoImage(20));
+            AddHeading(column, Caption, MakeLogo(20));
             AddLabel(column, message);
             var ok = MakeButton(T.Understood, primary: true);
             ok.Click += (_, _) => { Choose(Actions.Close); Close(); };
             column.Controls.Add(NewButtonRow(new[] { ok }));
             Controls.Add(column);
+            EndBuild(column);
 
             AcceptButton = ok;
             CancelButton = ok;
             ActiveControl = ok;
+        }
+
+        protected override void OnShown(System.EventArgs e)
+        {
+            base.OnShown(e);
+            Announce(AccessibleEvents.SystemAlert);
         }
     }
 }

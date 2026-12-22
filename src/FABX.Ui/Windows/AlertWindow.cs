@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.Linq;
+using System.Media;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Fabx.Core.State;
@@ -16,24 +18,30 @@ namespace Fabx.Ui
         private readonly Button? _allow;   // none when the group's subject is gone: only "Cerrar" is offered
         private readonly TextBox _details;
         private readonly LinkLabel _toggle;
+        private readonly string _caption;
+        private bool _announced;
+
+        /// <summary>The sound of an alarm: the one the user's sound scheme has for a warning.</summary>
+        internal Action Alarm { get; set; } = () => SystemSounds.Exclamation.Play();
 
         public AlertWindow(FreezeAlertView view, Texts texts, Theme? theme = null) : base(texts, theme)
         {
-            Text = Caption;
+            _caption = Caption + " — " + view.Title;
+            Text = _caption;
+            AccessibleRole = AccessibleRole.Alert;
+            AccessibleDescription = string.Join(" ", view.Lines.Concat(view.Warning == null ? new string[0] : new[] { view.Warning }));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             TopMost = true;
             ShowInTaskbar = true;
             StartPosition = FormStartPosition.CenterScreen;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
             var column = NewColumn();
             // The admin warning is the serious one: its heading is red.
-            AddHeading(column, view.Title, IconImage(SystemIcons.Warning, 20), view.Kind == FreezeKind.AdminRun ? Colors.Danger : null);
+            AddHeading(column, view.Title, MakePicture(IconImage(SystemIcons.Warning, 20)), view.Kind == FreezeKind.AdminRun ? c => c.Danger : null);
             for (var i = 0; i < view.Lines.Count; i++) AddLabel(column, view.Lines[i], bold: i == 0);
-            if (view.Warning != null) AddLabel(column, view.Warning, bold: true, color: Colors.Danger);
+            if (view.Warning != null) AddLabel(column, view.Warning, bold: true, color: c => c.Danger);
 
             _block = MakeButton(view.Block.Text, primary: true, uac: view.Block.NeedsUac);
             _block.Click += (_, _) => Choose(view.Block.Id);
@@ -58,12 +66,13 @@ namespace Fabx.Ui
                 Text = view.Details,
                 Visible = false,
                 Size = new Size(ContentWidth, 150),
-                BackColor = Colors.Surface,
-                ForeColor = Colors.Fore,
                 BorderStyle = BorderStyle.FixedSingle,
+                AccessibleName = T.DetailsName,
             };
+            Themed(() => { _details.BackColor = Colors.Surface; _details.ForeColor = Colors.Fore; });
             column.Controls.Add(_details);
             Controls.Add(column);
+            EndBuild(column);
             // The first focus is on something harmless: a stray Enter or space must never close or approve a program.
             ActiveControl = _toggle;
         }
@@ -72,15 +81,25 @@ namespace Fabx.Ui
         {
             _details.Visible = !_details.Visible;
             _toggle.Text = _details.Visible ? T.HideDetails : T.ViewDetails;
+            Fit();
         }
+
+        /// <summary>While the service is away the caption says why (<paramref name="reason"/>); null is online again.</summary>
+        public void SetOffline(string? reason) => Text = reason == null ? _caption : _caption + " — " + reason;
 
         /// <summary>
         /// An alert must be seen even when another window (an installer's) is in front: it comes to the front and, if Windows does not
-        /// let it take the focus, its taskbar button flashes until the user looks at it.
+        /// let it take the focus, its taskbar button flashes until the user looks at it. It sounds and is announced once.
         /// </summary>
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            if (!_announced)
+            {
+                _announced = true;
+                Announce(AccessibleEvents.SystemAlert);
+                Alarm();
+            }
             if (!ActivateOnShow) return;   // tests and quiet windows
             try
             {

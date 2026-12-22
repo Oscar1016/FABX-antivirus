@@ -17,7 +17,7 @@ namespace Fabx.Ui
     {
         private readonly ListView _history;
         private readonly ListView _approvals;
-        private readonly Button[] _tabs;
+        private readonly RadioButton[] _tabs;
         private readonly Button _remove;
         private readonly Button _export;
         private List<HistoryEntry> _entries = new();
@@ -26,6 +26,7 @@ namespace Fabx.Ui
         private bool _offline;
 
         protected override bool EscapeCloses => true;
+        private Size? _minimum;   // the scaled minimum, before the screen limits it
 
         /// <summary>
         /// While the service is away nothing can be decided: the buttons that call it stay disabled and the caption says why (<paramref
@@ -42,23 +43,26 @@ namespace Fabx.Ui
         {
             Text = T.HistoryTitle;
             StartPosition = FormStartPosition.CenterScreen;
+            AutoScroll = true;
             ClientSize = new Size(820, 480);
             MinimumSize = new Size(560, 320);
 
             // Widths: >0 fixed (logical pixels), 0 fits the content, -1 takes the rest of the width.
             _history = NewList(new[] { 0, 280, 200, -1 }, T.ColDate, T.ColWhat, T.ColProgram, T.ColResource);
             _approvals = NewList(new[] { 0, -1, 0 }, T.ColKind, T.ColDetail, T.ColDate);
+            _history.AccessibleName = T.TabHistory;
+            _approvals.AccessibleName = T.TabApprovals;
             _approvals.SelectedIndexChanged += (_, _) => SelectApprovalIndex(_approvals.SelectedIndices.Count > 0 ? _approvals.SelectedIndices[0] : -1);
 
             var names = new[] { T.TabHistory, T.TabApprovals };
             var lists = new[] { _history, _approvals };
-            var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(8, 8, 8, 0), BackColor = Color.Transparent };
-            _tabs = new Button[names.Length];
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(8, 8, 8, 0), BackColor = Color.Transparent, TabIndex = 0 };
+            _tabs = new RadioButton[names.Length];
             for (var i = 0; i < names.Length; i++)
             {
                 var index = i;
-                _tabs[i] = MakeButton(names[i], primary: false);
-                _tabs[i].Click += (_, _) => ShowList(index);
+                _tabs[i] = MakeTab(names[i]);
+                _tabs[i].CheckedChanged += (_, _) => { if (_tabs[index].Checked) ShowList(index); };
                 top.Controls.Add(_tabs[i]);
             }
 
@@ -73,15 +77,63 @@ namespace Fabx.Ui
             _export.Click += (_, _) => ExportHistory();
             var closeButton = MakeButton(T.Close, primary: true);
             closeButton.Click += (_, _) => Close();
-            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8), BackColor = Color.Transparent };
+            var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8), BackColor = Color.Transparent, TabIndex = 2 };
+            // Added from the right; Tab goes from the left.
+            _remove.TabIndex = 0; _export.TabIndex = 1; closeButton.TabIndex = 2;
             bottom.Controls.Add(closeButton);
             bottom.Controls.Add(_export);
             bottom.Controls.Add(_remove);
 
-            foreach (var list in lists) { list.Dock = DockStyle.Fill; Controls.Add(list); }
+            foreach (var list in lists) { list.Dock = DockStyle.Fill; list.TabIndex = 1; Controls.Add(list); }
             Controls.Add(bottom);
             Controls.Add(top);
+            EndBuild();
             ShowList(0);
+        }
+
+        /// <summary>A button-like radio button, so screen readers tell which list is shown; bold and underlined too, not only coloured.</summary>
+        private RadioButton MakeTab(string text)
+        {
+            var tab = new RadioButton
+            {
+                Text = text,
+                Appearance = Appearance.Button,
+                AutoSize = true,
+                FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Padding = new Padding(8, 3, 8, 3),
+                Margin = new Padding(0, 4, 8, 4),
+                UseMnemonic = false,
+            };
+            void Restyle()
+            {
+                Colour(tab, tab.Checked ? Colors.Accent : Colors.ButtonBack, tab.Checked ? Colors.AccentFore : Colors.ButtonFore,
+                    tab.Checked ? Colors.Accent : Colors.ControlBorder);
+                tab.FlatAppearance.CheckedBackColor = Colors.Accent;
+            }
+            Themed(Restyle);
+            tab.CheckedChanged += (_, _) => { tab.Font = tab.Checked ? BoldFont : Font; Restyle(); };
+            tab.Paint += (_, e) =>
+            {
+                if (!tab.Checked) return;
+                using var bar = new SolidBrush(tab.ForeColor);
+                e.Graphics.FillRectangle(bar, Scaled(8), tab.Height - Scaled(5), tab.Width - Scaled(16), Scaled(2));
+            };
+            ShowFocus(tab, () => Colors.Fore);
+            return tab;
+        }
+
+        /// <summary>The window starts at its usual size (never more than its screen has room for) and can be made small again.</summary>
+        protected override void Fit()
+        {
+            var area = UiEnvironment.WorkingArea(this);
+            var minimum = _minimum ??= MinimumSize;
+            var frame = SizeFromClientSize(Size.Empty);
+            MinimumSize = new Size(Math.Min(minimum.Width, area.Width), Math.Min(minimum.Height, area.Height));
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+            // In a smaller window than the minimum layout, the rest scrolls.
+            AutoScrollMinSize = minimum - frame;
         }
 
         private readonly Dictionary<ListView, int[]> _widths = new();
@@ -96,13 +148,12 @@ namespace Fabx.Ui
                 HideSelection = false,
                 MultiSelect = false,
                 ShowItemToolTips = true,
-                BackColor = Colors.Surface,
-                ForeColor = Colors.Fore,
                 BorderStyle = BorderStyle.None,
                 HeaderStyle = ColumnHeaderStyle.Nonclickable,
                 OwnerDraw = true,
             };
-            foreach (var name in names) list.Columns.Add(name, LogicalToDeviceUnits(120));
+            Themed(() => { list.BackColor = Colors.Surface; list.ForeColor = Colors.Fore; });
+            foreach (var name in names) list.Columns.Add(name, Scaled(120));
             _widths[list] = widths;
             list.DrawColumnHeader += DrawHeader;
             list.DrawItem += (_, e) => e.DrawDefault = true;
@@ -118,14 +169,14 @@ namespace Fabx.Ui
         private void FitColumns(ListView list)
         {
             var widths = _widths[list];
-            var padding = LogicalToDeviceUnits(24);
+            var padding = Scaled(24);
             var used = 0;
             var rest = -1;
             for (var i = 0; i < widths.Length; i++)
             {
                 if (widths[i] < 0) { rest = i; continue; }
                 int w;
-                if (widths[i] > 0) w = LogicalToDeviceUnits(widths[i]);
+                if (widths[i] > 0) w = Scaled(widths[i]);
                 else
                 {
                     w = TextRenderer.MeasureText(list.Columns[i].Text, BoldFont).Width;
@@ -136,15 +187,15 @@ namespace Fabx.Ui
                 list.Columns[i].Width = w;
                 used += w;
             }
-            if (rest >= 0) list.Columns[rest].Width = Math.Max(LogicalToDeviceUnits(120), list.ClientSize.Width - used);
+            if (rest >= 0) list.Columns[rest].Width = Math.Max(Scaled(120), list.ClientSize.Width - used);
         }
 
         private void DrawHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
         {
             using (var back = new SolidBrush(Colors.ButtonBack)) e.Graphics.FillRectangle(back, e.Bounds);
             using (var line = new Pen(Colors.Border)) e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-            var textBounds = Rectangle.Inflate(e.Bounds, -LogicalToDeviceUnits(6), 0);
-            TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? "", BoldFont, textBounds, Colors.Fore,
+            var textBounds = Rectangle.Inflate(e.Bounds, -Scaled(6), 0);
+            TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? "", BoldFont, textBounds, Colors.ButtonFore,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
@@ -152,11 +203,7 @@ namespace Fabx.Ui
         {
             _history.Visible = index == 0;
             _approvals.Visible = index == 1;
-            for (var i = 0; i < _tabs.Length; i++)
-            {
-                _tabs[i].BackColor = i == index ? Colors.Accent : Colors.ButtonBack;
-                _tabs[i].ForeColor = i == index ? Colors.AccentFore : Colors.Fore;
-            }
+            _tabs[index].Checked = true;
             _export.Visible = index == 0;
             _remove.Visible = index == 1;
             FitColumns(index == 0 ? _history : _approvals);

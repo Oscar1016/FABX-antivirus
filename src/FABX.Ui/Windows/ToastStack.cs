@@ -27,8 +27,18 @@ namespace Fabx.Ui
 
         public int Count => _toasts.Count;
 
-        public void Add(ToastForm toast)
+        /// <summary>
+        /// Shows the toast above the others. One that stays until closed (an error) is not stacked again while the same one is
+        /// open: it is disposed and the answer is false.
+        /// </summary>
+        public bool Add(ToastForm toast)
         {
+            if (toast.AutoHideAfter == System.Threading.Timeout.InfiniteTimeSpan
+                && _toasts.Exists(t => t.Text == toast.Text && t.AccessibleDescription == toast.AccessibleDescription))
+            {
+                toast.Dispose();
+                return false;
+            }
             toast.ManagedPlacement = true;
             toast.StartPosition = FormStartPosition.Manual;
             _toasts.Add(toast);
@@ -38,6 +48,7 @@ namespace Fabx.Ui
             toast.Shown += (_, _) => Reflow();   // the real size is known now
             Reflow();
             _show(toast);
+            return true;
         }
 
         private void Reflow()
@@ -62,11 +73,10 @@ namespace Fabx.Ui
             return result;
         }
 
-        internal static Size SizeOf(ToastForm toast) =>
-            toast.IsHandleCreated && toast.Visible ? toast.Size : toast.GetPreferredSize(Size.Empty);
+        internal static Size SizeOf(ToastForm toast) => toast.Size;
 
-        internal static int Margin(Form form) => form.LogicalToDeviceUnits(ToastForm.ToastMargin);
+        internal static int Margin(ToastForm toast) => toast.Spacing(ToastForm.ToastMargin);
 
-        internal static int Gap(Form form) => form.LogicalToDeviceUnits(GapUnits);
+        internal static int Gap(ToastForm toast) => toast.Spacing(GapUnits);
     }
 }

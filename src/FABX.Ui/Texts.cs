@@ -140,6 +140,9 @@ namespace Fabx.Ui
 
         // Main window (dashboard)
         public string MenuOpen => Get();
+        public string MessageTitle => Get();
+        public string NeedsUacHint => Get();
+        public string DetailsName => Get();
         public string DashProtectedHeadline => Get();
         public string DashProtectedDetail => Get();
         public string DashAttentionHeadline => Get();
@@ -298,6 +301,9 @@ namespace Fabx.Ui
             ["NotRecognized"] = "FABX no reconoce esta bandeja (reinstala FABX)",
             ["ChannelTaken"] = "Otro programa ocupa el canal de FABX",
             ["MenuOpen"] = "Abrir FABX",
+            ["MessageTitle"] = "Aviso",
+            ["NeedsUacHint"] = "Windows pedirá confirmación.",
+            ["DetailsName"] = "Detalles",
             ["DashProtectedHeadline"] = "Estás protegido",
             ["DashProtectedDetail"] = "FABX congela al instante a quien intente robar tus contraseñas, cookies y sesiones.",
             ["DashAttentionHeadline"] = "Necesita tu atención",
@@ -418,6 +424,9 @@ namespace Fabx.Ui
             ["NotRecognized"] = "FABX does not recognize this tray (reinstall FABX)",
             ["ChannelTaken"] = "Another program holds FABX's channel",
             ["MenuOpen"] = "Open FABX",
+            ["MessageTitle"] = "Notice",
+            ["NeedsUacHint"] = "Windows will ask for confirmation.",
+            ["DetailsName"] = "Details",
             ["DashProtectedHeadline"] = "You are protected",
             ["DashProtectedDetail"] = "FABX instantly freezes anything that tries to steal your passwords, cookies and sessions.",
             ["DashAttentionHeadline"] = "Needs your attention",

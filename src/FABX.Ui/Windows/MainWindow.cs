@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace Fabx.Ui
@@ -21,6 +22,12 @@ namespace Fabx.Ui
         private readonly RecentPanel _recent;
         private readonly Label _footer;
         private readonly Icon _icon;
+        private readonly Panel _body;
+        private readonly TableLayoutPanel _grid;
+        private Size? _minimum;   // the scaled minimum, before the screen limits it
+        private Size _minimumClient;
+        private bool _arranging;
+        private bool _built;
 
         protected override bool EscapeCloses => true;
 
@@ -34,10 +41,10 @@ namespace Fabx.Ui
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = true;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(820, 600);
-            MinimumSize = new Size(720, 560);
+            ClientSize = new Size(820, 620);
+            MinimumSize = new Size(720, 640);
 
-            _look = new Look(Colors, Font)
+            _look = new Look(() => Colors, Scaled)
             {
                 Title = NewFont("Segoe UI Semibold", 20f),
                 Headline = NewFont("Segoe UI Semibold", 13f),
@@ -51,14 +58,13 @@ namespace Fabx.Ui
 
             _header = new HeaderPanel(_look, ChooseAction) { Dock = DockStyle.Top, Height = 152, TabIndex = 0 };
 
-            var body = new Panel { Dock = DockStyle.Fill, BackColor = Colors.Back, Padding = new Padding(11), TabIndex = 1 };
-            var grid = new TableLayoutPanel
+            var body = _body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(11), TabIndex = 1 };
+            var grid = _grid = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 Height = 232,
                 ColumnCount = 2,
                 RowCount = 2,
-                BackColor = Colors.Back,
                 Margin = new Padding(0),
                 TabIndex = 0,
             };
@@ -69,14 +75,16 @@ namespace Fabx.Ui
             for (var i = 0; i < _cards.Length; i++)
             {
                 var link = MakeLink("", () => { });
+                Themed(() => link.BackColor = Colors.Surface);
                 var card = new CardPanel(_look, link, ChooseAction) { Dock = DockStyle.Fill, Margin = new Padding(5), TabIndex = i };
                 _cards[i] = card;
                 grid.Controls.Add(card, i % 2, i / 2);
             }
 
             var history = MakeLink(T.MenuHistory, () => Choose(DashboardActions.History));
+            Themed(() => history.BackColor = Colors.Surface);
             _recent = new RecentPanel(_look, T.RecentTitle, T.RecentEmpty, history) { Dock = DockStyle.Fill, Margin = new Padding(5), TabIndex = 1 };
-            var recentHost = new Panel { Dock = DockStyle.Fill, BackColor = Colors.Back, Padding = new Padding(5), TabIndex = 1 };
+            var recentHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(5), TabIndex = 1 };
             recentHost.Controls.Add(_recent);
             body.Controls.Add(recentHost);
             body.Controls.Add(grid);
@@ -86,8 +94,6 @@ namespace Fabx.Ui
                 Dock = DockStyle.Bottom,
                 Height = 32,
                 TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Colors.Muted,
-                BackColor = Colors.Back,
                 Padding = new Padding(16, 0, 0, 0),
                 UseMnemonic = false,
                 TabStop = false,
@@ -96,8 +102,59 @@ namespace Fabx.Ui
             Controls.Add(body);
             Controls.Add(_footer);
             Controls.Add(_header);
+            ShowFocus(_header.Action, () => Colors.HeaderFore);
+            Themed(() =>
+            {
+                body.BackColor = grid.BackColor = recentHost.BackColor = _footer.BackColor = Colors.Back;
+                _footer.ForeColor = Colors.Muted;
+                _header.ApplyColours();
+                foreach (var card in _cards) card.ApplyColours();
+                _recent.ApplyColours();
+            });
 
             SetData(DashboardView.From(null, false, T.NotRunning, T, DateTime.UtcNow, ""));
+            _built = true;
+            EndBuild();
+        }
+
+        /// <summary>The usual size, never more than the screen has room for; a window smaller than its content scrolls.</summary>
+        protected override void Fit()
+        {
+            var area = UiEnvironment.WorkingArea(this);
+            var minimum = _minimum ??= MinimumSize;
+            _minimumClient = minimum - SizeFromClientSize(Size.Empty);
+            AutoScroll = true;
+            MinimumSize = new Size(Math.Min(minimum.Width, area.Width), Math.Min(minimum.Height, area.Height));
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+            PerformLayout();
+        }
+
+        protected override void OnLayout(LayoutEventArgs levent)
+        {
+            Arrange();
+            base.OnLayout(levent);
+        }
+
+        /// <summary>Header, cards and footer get the height their text needs at this width.</summary>
+        private void Arrange()
+        {
+            if (!_built || _arranging) return;
+            _arranging = true;
+            try
+            {
+                var width = Math.Max(ClientSize.Width, _minimumClient.Width - SystemInformation.VerticalScrollBarWidth);
+                _header.Height = Math.Max(Scaled(152), _header.GetPreferredSize(new Size(width, 0)).Height);
+                var cardWidth = (width - _body.Padding.Horizontal) / 2 - _cards[0].Margin.Horizontal;
+                var card = 0;
+                foreach (var c in _cards) card = Math.Max(card, c.GetPreferredSize(new Size(cardWidth, 0)).Height);
+                _grid.Height = Math.Max(Scaled(232), 2 * (card + _cards[0].Margin.Vertical));
+                _footer.Height = Math.Max(Scaled(32), TextRenderer.MeasureText(_footer.Text, Font, new Size(width - _footer.Padding.Horizontal, int.MaxValue), TextFormatFlags.WordBreak).Height);
+                var host = _recent.Parent;
+                var recent = _recent.GetPreferredSize(new Size(width - _body.Padding.Horizontal - host.Padding.Horizontal, 0)).Height + host.Padding.Vertical;
+                AutoScrollMinSize = new Size(Math.Max(0, _minimumClient.Width - SystemInformation.VerticalScrollBarWidth),
+                    _header.Height + _body.Padding.Vertical + _grid.Height + recent + _footer.Height);
+            }
+            finally { _arranging = false; }
         }
 
         private Font NewFont(string family, float points)
@@ -115,6 +172,7 @@ namespace Fabx.Ui
         /// <summary>Shows this state in place: nothing is created again, only text, colours and what is drawn change.</summary>
         public void SetData(DashboardView view)
         {
+            var headline = _header.Headline;
             SuspendLayout();
             try
             {
@@ -125,6 +183,11 @@ namespace Fabx.Ui
             }
             finally { ResumeLayout(true); }
             Invalidate(true);
+            if (Visible && headline != _header.Headline)
+            {
+                Announced.Add(AccessibleEvents.NameChange);
+                _header.Notify(AccessibleEvents.NameChange);
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -141,9 +204,11 @@ namespace Fabx.Ui
         /// <summary>The theme and the fonts the parts of the window share (the window owns and disposes the fonts).</summary>
         private sealed class Look
         {
-            public Look(Theme theme, Font regular) { Theme = theme; Regular = regular; }
-            public Theme Theme { get; }
-            public Font Regular { get; }
+            private readonly Func<Theme> _theme;
+            public Look(Func<Theme> theme, Func<float, int> px) { _theme = theme; Px = px; }
+            public Theme Theme => _theme();
+            /// <summary>A logical size in the window's pixels.</summary>
+            public Func<float, int> Px { get; }
             public Font Title { get; init; } = null!;
             public Font Headline { get; init; } = null!;
             public Font HeaderDetail { get; init; } = null!;
@@ -153,8 +218,6 @@ namespace Fabx.Ui
             public Font Small { get; init; } = null!;
             public Font Chip { get; init; } = null!;
         }
-
-        private static int Px(Control c, float logical) => (int)Math.Round(logical * c.DeviceDpi / 96f);
 
         private static Color Blend(Color top, Color bottom, double amount) => Color.FromArgb(
             (int)Math.Round(top.R * amount + bottom.R * (1 - amount)),
@@ -178,8 +241,12 @@ namespace Fabx.Ui
         private static void DrawText(Graphics g, string text, Font font, Rectangle rect, Color color, TextFormatFlags extra = 0) =>
             TextRenderer.DrawText(g, text, font, rect, color, Plain | extra);
 
-        private static Size Measure(Graphics g, string text, Font font) =>
-            TextRenderer.MeasureText(g, text, font, new Size(int.MaxValue, int.MaxValue), Plain);
+        private static Size Measure(string text, Font font) =>
+            TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue), Plain);
+
+        /// <summary>The height of the text wrapped at this width.</summary>
+        private static int Wrapped(string text, Font font, int width) =>
+            TextRenderer.MeasureText(text, font, new Size(Math.Max(10, width), int.MaxValue), Plain | TextFormatFlags.WordBreak).Height;
 
         // ---- header ----
 
@@ -202,18 +269,17 @@ namespace Fabx.Ui
                 _choose = choose;
                 DoubleBuffered = true;
                 ResizeRedraw = true;
-                var theme = look.Theme;
-                Label Make(Font font, Color color) => new()
+                AccessibleRole = AccessibleRole.Grouping;
+                Label Make(Font font) => new()
                 {
                     AutoSize = true,
                     Font = font,
-                    ForeColor = color,
                     BackColor = Color.Transparent,
                     UseMnemonic = false,
                 };
-                _title = Make(look.Title, theme.HeaderFore);
-                _headline = Make(look.Headline, theme.HeaderFore);
-                _detail = Make(look.HeaderDetail, Blend(theme.HeaderFore, Blend(theme.Header, theme.HeaderEnd, 0.5), 0.88));
+                _title = Make(look.Title);
+                _headline = Make(look.Headline);
+                _detail = Make(look.HeaderDetail);
                 _title.Text = ThemedForm.Caption;
                 _action = new Button
                 {
@@ -221,17 +287,12 @@ namespace Fabx.Ui
                     AutoSizeMode = AutoSizeMode.GrowAndShrink,
                     FlatStyle = FlatStyle.Flat,
                     UseVisualStyleBackColor = false,
-                    BackColor = Color.White,
-                    ForeColor = theme.Header,
                     Font = look.HeaderButton,
                     Padding = new Padding(12, 2, 12, 2),
                     UseMnemonic = false,
                     Visible = false,
                     TabIndex = 0,
                 };
-                _action.FlatAppearance.BorderColor = Color.White;
-                _action.FlatAppearance.MouseOverBackColor = Blend(Color.White, theme.HeaderEnd, 0.88);
-                _action.FlatAppearance.MouseDownBackColor = Blend(Color.White, theme.HeaderEnd, 0.78);
                 _action.Click += (_, _) => _choose(_actionId);
                 Controls.Add(_title);
                 Controls.Add(_headline);
@@ -239,11 +300,15 @@ namespace Fabx.Ui
                 Controls.Add(_action);
             }
 
+            public Button Action => _action;
+            public string Headline => _headline.Text;
+            public void Notify(AccessibleEvents what) => AccessibilityNotifyClients(what, -1);
+
             public void SetData(DashboardView view)
             {
                 _level = view.Level;
                 _actionId = view.ActionId;
-                ApplyLevelColours();
+                ApplyColours();
                 _headline.Text = view.Headline;
                 _detail.Text = view.Detail;
                 _action.Text = view.ActionText ?? "";
@@ -257,17 +322,40 @@ namespace Fabx.Ui
             /// <summary>The header's gradient for the level: green when protected, amber when something needs the user, grey when the service is away.</summary>
             private (Color Start, Color End) LevelColours => HeaderColours(_look.Theme, _level);
 
-            private void ApplyLevelColours()
+            public void ApplyColours()
             {
+                var theme = _look.Theme;
                 var (start, end) = LevelColours;
-                _detail.ForeColor = Blend(_look.Theme.HeaderFore, Blend(start, end, 0.5), 0.88);
-                _action.ForeColor = start;
-                _action.FlatAppearance.MouseOverBackColor = Blend(Color.White, end, 0.88);
-                _action.FlatAppearance.MouseDownBackColor = Blend(Color.White, end, 0.78);
+                _title.ForeColor = _headline.ForeColor = _detail.ForeColor = theme.HeaderFore;
+                var back = theme.HeaderButtonBack;
+                _action.BackColor = back;
+                _action.ForeColor = theme.IsHighContrast ? theme.ButtonFore : start;
+                _action.FlatAppearance.BorderColor = theme.IsHighContrast ? theme.ControlBorder : back;
+                _action.FlatAppearance.MouseOverBackColor = theme.IsHighContrast ? back : Blend(back, end, 0.88);
+                _action.FlatAppearance.MouseDownBackColor = theme.IsHighContrast ? back : Blend(back, end, 0.78);
+                _logo?.Dispose();
+                _logo = null;
+                Invalidate(true);
             }
 
-            private Rectangle LogoRect => new(Px(this, 24), (Height - Px(this, 56)) / 2, Px(this, 56), Px(this, 56));
-            private Rectangle GlyphRect => new(Width - Px(this, 24) - Px(this, 64), (Height - Px(this, 64)) / 2, Px(this, 64), Px(this, 64));
+            private int Px(float logical) => _look.Px(logical);
+            private Rectangle LogoRect => new(Px(24), (Height - Px(56)) / 2, Px(56), Px(56));
+            private Rectangle GlyphRect => new(Width - Px(24) - Px(64), (Height - Px(64)) / 2, Px(64), Px(64));
+
+            private int TextLeft => Px(24) + Px(56) + Px(16);
+
+            /// <summary>The room for the text between the logo and the status mark, in a header of this width.</summary>
+            private int TextWidth(int width) => Math.Max(Px(120), width - Px(24) - Px(64) - Px(16) - TextLeft);
+
+            public override Size GetPreferredSize(Size proposedSize)
+            {
+                var width = proposedSize.Width > 0 ? proposedSize.Width : Width;
+                return new Size(width, Block(TextWidth(width)) + 2 * Px(10));
+            }
+
+            private int Block(int available) =>
+                _title.PreferredSize.Height + Wrapped(_headline.Text, _headline.Font, available) + Px(2) + Wrapped(_detail.Text, _detail.Font, available)
+                + (_hasAction ? Px(10) + _action.PreferredSize.Height : 0);
 
             protected override void OnResize(EventArgs eventargs)
             {
@@ -284,15 +372,15 @@ namespace Fabx.Ui
             private void DoLayout()
             {
                 if (_title == null || _action == null || Width <= 0) return;
-                var left = LogoRect.Right + Px(this, 16);
-                var available = Math.Max(Px(this, 120), GlyphRect.Left - Px(this, 16) - left);
+                var left = TextLeft;
+                var available = TextWidth(Width);
                 _headline.MaximumSize = new Size(available, 0);
                 _detail.MaximumSize = new Size(available, 0);
-                var gap = Px(this, 2);
-                var buttonGap = Px(this, 10);
+                var gap = Px(2);
+                var buttonGap = Px(10);
                 var block = _title.PreferredSize.Height + _headline.PreferredSize.Height + gap + _detail.PreferredSize.Height
                     + (_hasAction ? buttonGap + _action.PreferredSize.Height : 0);
-                var y = Math.Max(Px(this, 4), (Height - block) / 2);
+                var y = Math.Max(Px(4), (Height - block) / 2);
                 _title.Location = new Point(left, y);
                 y += _title.PreferredSize.Height;
                 _headline.Location = new Point(left, y);
@@ -307,6 +395,14 @@ namespace Fabx.Ui
                 var theme = _look.Theme;
                 if (ClientRectangle.Width <= 0 || ClientRectangle.Height <= 0) return;
                 var (start, end) = HeaderColours(theme, _level);
+                if (theme.IsHighContrast)
+                {
+                    using var flat = new SolidBrush(start);
+                    e.Graphics.FillRectangle(flat, ClientRectangle);
+                    using var line = new Pen(theme.Border, Px(1));
+                    e.Graphics.DrawLine(line, 0, Height - 1, Width, Height - 1);
+                    return;
+                }
                 using var brush = new LinearGradientBrush(ClientRectangle, start, end, LinearGradientMode.Horizontal);
                 e.Graphics.FillRectangle(brush, ClientRectangle);
             }
@@ -320,7 +416,8 @@ namespace Fabx.Ui
                 if (_logo == null || _logo.Width != logo.Width)
                 {
                     _logo?.Dispose();
-                    _logo = TrayIcons.DrawLogo(logo.Width, inverted: true);
+                    var theme = _look.Theme;
+                    _logo = theme.IsHighContrast ? TrayIcons.DrawLogo(logo.Width, theme.Fore, theme.Back) : TrayIcons.DrawLogo(logo.Width, inverted: true);
                 }
                 g.DrawImage(_logo, logo);
                 DrawStatusGlyph(g, GlyphRect, _level, _look.Theme);
@@ -344,10 +441,18 @@ namespace Fabx.Ui
         {
             float x = r.X, y = r.Y, s = r.Width;
             PointF P(float fx, float fy) => new(x + s * fx, y + s * fy);
-            // A white disc on every header, with the mark in the header's own colour.
-            var fill = Color.White;
-            var mark = HeaderColours(theme, level).Start;
-            using (var back = new SolidBrush(fill)) g.FillEllipse(back, r);
+            // A white disc on every header, with the mark in the header's own colour; in high contrast, a ring and a mark in text colour.
+            var mark = theme.IsHighContrast ? theme.Fore : HeaderColours(theme, level).Start;
+            if (theme.IsHighContrast)
+            {
+                using var ring = new Pen(theme.Fore, Math.Max(1f, s / 20f));
+                g.DrawEllipse(ring, r);
+            }
+            else
+            {
+                using var back = new SolidBrush(Color.White);
+                g.FillEllipse(back, r);
+            }
             using var pen = new Pen(mark, s * (level == DashboardLevel.Attention ? 0.10f : 0.09f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             switch (level)
             {
@@ -380,8 +485,7 @@ namespace Fabx.Ui
                 _choose = choose;
                 DoubleBuffered = true;
                 ResizeRedraw = true;
-                BackColor = look.Theme.Back;
-                _link.BackColor = look.Theme.Surface;
+                AccessibleRole = AccessibleRole.Grouping;
                 _link.Margin = new Padding(0);
                 _link.Visible = false;
                 _link.LinkClicked += (_, _) => _choose(_card?.ActionId);
@@ -394,7 +498,7 @@ namespace Fabx.Ui
                 _link.Text = card.ActionText ?? "";
                 _link.Visible = card.ActionText != null;
                 _link.AccessibleName = card.ActionText == null ? null : card.ActionText + " " + card.Title;
-                AccessibleName = $"{card.Title}: {card.Value}. {card.Detail}";
+                AccessibleName = $"{card.Title}: {card.Value}. {card.Chip}. {card.Detail}";
                 DoLayout();
                 Invalidate();
             }
@@ -405,15 +509,55 @@ namespace Fabx.Ui
                 DoLayout();
             }
 
-            private int Pad => Px(this, 14);
+            public void ApplyColours()
+            {
+                BackColor = _look.Theme.Back;
+                Invalidate();
+            }
+
+            private int Px(float logical) => _look.Px(logical);
+            private int Pad => Px(14);
+
+            private Size ChipSize
+            {
+                get
+                {
+                    var text = Measure(_card!.Chip, _look.Chip);
+                    return new Size(text.Width + Px(16), text.Height + Px(4));
+                }
+            }
+
+            /// <summary>Where everything goes in a card of this width: title and value wrap rather than being cut.</summary>
+            private (Rectangle Glyph, Rectangle Title, Rectangle Value, Rectangle Detail) Parts(int width)
+            {
+                var pad = Pad;
+                var glyph = Px(32);
+                var textLeft = pad + glyph + Px(10);
+                var top = pad - Px(2);
+                var titleWidth = Math.Max(10, width - pad - ChipSize.Width - Px(6) - textLeft);
+                var title = Wrapped(_card!.Title, _look.CardTitle, titleWidth);
+                var valueWidth = Math.Max(10, width - pad - textLeft - (_card.ActionText != null ? _link.PreferredSize.Width + Px(8) : 0));
+                var value = Wrapped(_card.Value, _look.Value, valueWidth);
+                var rowHeight = title + value - Px(2);
+                var detailTop = top + rowHeight + Px(8);
+                var detailWidth = Math.Max(10, width - 2 * pad);
+                return (new Rectangle(pad, top + (rowHeight - glyph) / 2, glyph, glyph),
+                    new Rectangle(textLeft, top, titleWidth, title),
+                    new Rectangle(textLeft, top + title - Px(2), valueWidth, value),
+                    new Rectangle(pad, detailTop, detailWidth, Wrapped(_card.Detail, _look.Small, detailWidth)));
+            }
+
+            public override Size GetPreferredSize(Size proposedSize)
+            {
+                var width = proposedSize.Width > 0 ? proposedSize.Width : Width;
+                return new Size(width, _card == null ? 0 : Parts(width).Detail.Bottom + Pad - Px(4));
+            }
 
             private void DoLayout()
             {
                 if (_link == null || _card == null) return;
-                using var g = CreateGraphics();
-                var title = Measure(g, _card.Title, _look.CardTitle).Height;
-                var value = Measure(g, _card.Value, _look.Value).Height;
-                _link.Location = new Point(Width - Pad - _link.PreferredSize.Width, Pad - Px(this, 2) + title + (value - _link.PreferredSize.Height) / 2);
+                var value = Parts(Width).Value;
+                _link.Location = new Point(Width - Pad - _link.PreferredSize.Width, value.Top + (value.Height - _link.PreferredSize.Height) / 2);
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -424,7 +568,7 @@ namespace Fabx.Ui
                 var theme = _look.Theme;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 var box = new Rectangle(0, 0, Width - 1, Height - 1);
-                using (var path = RoundRect(box, Px(this, 10)))
+                using (var path = RoundRect(box, Px(10)))
                 using (var surface = new SolidBrush(theme.Surface))
                 using (var border = new Pen(theme.Border, 1f))
                 {
@@ -432,41 +576,38 @@ namespace Fabx.Ui
                     g.DrawPath(border, path);
                 }
 
-                var pad = Pad;
-                var titleSize = Measure(g, _card.Title, _look.CardTitle);
-                var valueSize = Measure(g, _card.Value, _look.Value);
-                var rowHeight = titleSize.Height + valueSize.Height - Px(this, 2);
-                var glyph = Px(this, 32);
-                var top = pad - Px(this, 2);
-                var glyphRect = new Rectangle(pad, top + (rowHeight - glyph) / 2, glyph, glyph);
-                using (var soft = new SolidBrush(Color.FromArgb(40, theme.Accent))) g.FillEllipse(soft, glyphRect);
-                var inner = Rectangle.Inflate(glyphRect, -Px(this, 7), -Px(this, 7));
-                DrawCardGlyph(g, inner, _card.Kind, theme.Accent);
+                var parts = Parts(Width);
+                if (!theme.IsHighContrast)
+                    using (var soft = new SolidBrush(Color.FromArgb(40, theme.Accent))) g.FillEllipse(soft, parts.Glyph);
+                var inner = Rectangle.Inflate(parts.Glyph, -Px(7), -Px(7));
+                DrawCardGlyph(g, inner, _card.Kind, theme.IsHighContrast ? theme.Fore : theme.Accent);
 
-                var textLeft = glyphRect.Right + Px(this, 10);
-                var chipRect = DrawChip(g, _card.Chip, _card.ChipTone, top);
-                DrawText(g, _card.Title, _look.CardTitle, new Rectangle(textLeft, top, Math.Max(10, chipRect.Left - textLeft - Px(this, 6)), titleSize.Height), theme.Fore, TextFormatFlags.EndEllipsis);
-                var valueWidth = Width - pad - textLeft - (_card.ActionText != null ? _link.PreferredSize.Width + Px(this, 8) : 0);
-                DrawText(g, _card.Value, _look.Value, new Rectangle(textLeft, top + titleSize.Height - Px(this, 2), Math.Max(10, valueWidth), valueSize.Height), theme.Fore, TextFormatFlags.EndEllipsis);
-
-                var detailTop = top + rowHeight + Px(this, 8);
-                var detailRect = new Rectangle(pad, detailTop, Width - 2 * pad, Math.Max(10, Height - detailTop - pad + Px(this, 4)));
-                DrawText(g, _card.Detail, _look.Small, detailRect, theme.Muted, TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+                DrawChip(g, _card.Chip, _card.ChipTone, parts.Title.Top);
+                DrawText(g, _card.Title, _look.CardTitle, parts.Title, theme.Fore, TextFormatFlags.WordBreak);
+                DrawText(g, _card.Value, _look.Value, parts.Value, theme.Fore, TextFormatFlags.WordBreak);
+                DrawText(g, _card.Detail, _look.Small, parts.Detail, theme.Muted, TextFormatFlags.WordBreak);
             }
 
-            private Rectangle DrawChip(Graphics g, string text, ChipTone tone, int top)
+            private void DrawChip(Graphics g, string text, ChipTone tone, int top)
             {
                 var theme = _look.Theme;
                 var color = tone == ChipTone.Good ? theme.Good : tone == ChipTone.Warn ? theme.Warn : theme.Muted;
-                var size = Measure(g, text, _look.Chip);
-                var w = size.Width + Px(this, 16);
-                var h = size.Height + Px(this, 4);
-                var rect = new Rectangle(Width - Pad - w, top, w, h);
-                using (var path = RoundRect(rect, h / 2))
-                using (var back = new SolidBrush(Color.FromArgb(46, color)))
-                    g.FillPath(back, path);
-                DrawText(g, text, _look.Chip, new Rectangle(rect.X, rect.Y + (h - size.Height) / 2, w, size.Height), color, TextFormatFlags.HorizontalCenter);
-                return rect;
+                var size = ChipSize;
+                var rect = new Rectangle(Width - Pad - size.Width, top, size.Width, size.Height);
+                using (var path = RoundRect(rect, size.Height / 2))
+                {
+                    if (theme.IsHighContrast)
+                    {
+                        using var outline = new Pen(color, 1f);
+                        g.DrawPath(outline, path);
+                    }
+                    else
+                    {
+                        using var back = new SolidBrush(Color.FromArgb(Theme.ChipFillAlpha, color));
+                        g.FillPath(back, path);
+                    }
+                }
+                DrawText(g, text, _look.Chip, new Rectangle(rect.X, rect.Y + Px(2), rect.Width, rect.Height - Px(4)), color, TextFormatFlags.HorizontalCenter);
             }
         }
 
@@ -517,8 +658,8 @@ namespace Fabx.Ui
                         var tx = -(float)Math.Sin(angle) * s * 0.14f; var ty = (float)Math.Cos(angle) * s * 0.14f;
                         foreach (var sign in new[] { -1f, 1f })
                         {
-                            var px = cx + dx * 0.62f * sign; var py = cy + dy * 0.62f * sign;
-                            g.DrawLine(pen, px - tx, py - ty, px + tx, py + ty);
+                            var ax = cx + dx * 0.62f * sign; var ay = cy + dy * 0.62f * sign;
+                            g.DrawLine(pen, ax - tx, ay - ty, ax + tx, ay + ty);
                         }
                     }
                     break;
@@ -543,8 +684,7 @@ namespace Fabx.Ui
                 _history = history;
                 DoubleBuffered = true;
                 ResizeRedraw = true;
-                BackColor = look.Theme.Back;
-                _history.BackColor = look.Theme.Surface;
+                AccessibleRole = AccessibleRole.Grouping;
                 _history.Margin = new Padding(0);
                 Controls.Add(_history);
                 AccessibleName = title;
@@ -553,15 +693,49 @@ namespace Fabx.Ui
             public void SetData(IReadOnlyList<RecentRow> rows)
             {
                 _rows = rows;
+                // The rows are painted: a screen reader gets them from the name.
+                AccessibleName = _title + ": " + (rows.Count == 0 ? _empty : string.Join("; ", rows.Select(r => r.TimeText + " " + r.Text)));
                 Invalidate();
             }
 
-            private int Pad => Px(this, 16);
+            public void ApplyColours()
+            {
+                BackColor = _look.Theme.Back;
+                Invalidate();
+            }
+
+            private int Px(float logical) => _look.Px(logical);
+            private int Pad => Px(16);
+
+            private int TimeWidth
+            {
+                get
+                {
+                    var width = 0;
+                    foreach (var row in _rows) width = Math.Max(width, Measure(row.TimeText, _look.Small).Width);
+                    return width + Px(14);
+                }
+            }
+
+            private int HeadingHeight => Measure(_title, _look.CardTitle).Height;
+            private int RowsTop => Px(12) + HeadingHeight + Px(6);
+
+            private int RowHeight(RecentRow row, int textWidth) => Math.Max(Px(22), Wrapped(row.Text, _look.Small, textWidth) + Px(6));
+
+            /// <summary>The heading, the newest alert whole (or the "nothing yet" line) and the link to the rest.</summary>
+            public override Size GetPreferredSize(Size proposedSize)
+            {
+                var width = proposedSize.Width > 0 ? proposedSize.Width : Width;
+                var rows = _rows.Count == 0
+                    ? Math.Max(Px(22), Wrapped(_empty, _look.Small, width - 2 * Pad) + Px(6))
+                    : RowHeight(_rows[0], width - 2 * Pad - TimeWidth);
+                return new Size(width, RowsTop + rows + Px(4) + _history.PreferredSize.Height + Px(10));
+            }
 
             protected override void OnResize(EventArgs eventargs)
             {
                 base.OnResize(eventargs);
-                _history.Location = new Point(Width - Pad - _history.PreferredSize.Width, Height - Px(this, 10) - _history.PreferredSize.Height);
+                _history.Location = new Point(Width - Pad - _history.PreferredSize.Width, Height - Px(10) - _history.PreferredSize.Height);
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -572,7 +746,7 @@ namespace Fabx.Ui
                 var theme = _look.Theme;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 var box = new Rectangle(0, 0, Width - 1, Height - 1);
-                using (var path = RoundRect(box, Px(this, 10)))
+                using (var path = RoundRect(box, Px(10)))
                 using (var surface = new SolidBrush(theme.Surface))
                 using (var border = new Pen(theme.Border, 1f))
                 {
@@ -581,28 +755,28 @@ namespace Fabx.Ui
                 }
 
                 var pad = Pad;
-                var headingHeight = Measure(g, _title, _look.CardTitle).Height;
-                DrawText(g, _title, _look.CardTitle, new Rectangle(pad, Px(this, 12), Width - 2 * pad, headingHeight), theme.Fore, TextFormatFlags.EndEllipsis);
+                DrawText(g, _title, _look.CardTitle, new Rectangle(pad, Px(12), Width - 2 * pad, HeadingHeight), theme.Fore);
 
-                var rowHeight = Px(this, 22);
-                var top = Px(this, 12) + headingHeight + Px(this, 6);
-                var bottom = _history.Top - Px(this, 4);
+                var top = RowsTop;
+                var bottom = _history.Top - Px(4);
                 if (_rows.Count == 0)
                 {
-                    DrawText(g, _empty, _look.Small, new Rectangle(pad, top + Px(this, 2), Width - 2 * pad, rowHeight), theme.Muted, TextFormatFlags.EndEllipsis);
+                    DrawText(g, _empty, _look.Small, new Rectangle(pad, top + Px(2), Width - 2 * pad, Math.Max(10, bottom - top)), theme.Muted, TextFormatFlags.WordBreak);
                     return;
                 }
-                var timeWidth = 0;
-                foreach (var row in _rows) timeWidth = Math.Max(timeWidth, Measure(g, row.TimeText, _look.Small).Width);
-                timeWidth += Px(this, 14);
-                using var line = new Pen(Color.FromArgb(70, theme.Border), 1f);
-                for (var i = 0; i < _rows.Count && top + rowHeight <= bottom; i++, top += rowHeight)
+                var timeWidth = TimeWidth;
+                var textWidth = Width - 2 * pad - timeWidth;
+                using var line = new Pen(theme.IsHighContrast ? theme.Border : Color.FromArgb(70, theme.Border), 1f);
+                // Whole rows only; the history has them all.
+                for (var i = 0; i < _rows.Count; i++)
                 {
-                    var textHeight = Measure(g, _rows[i].Text, _look.Small).Height;
-                    var y = top + (rowHeight - textHeight) / 2;
-                    DrawText(g, _rows[i].TimeText, _look.Small, new Rectangle(pad, y, timeWidth, textHeight), theme.Muted);
-                    DrawText(g, _rows[i].Text, _look.Small, new Rectangle(pad + timeWidth, y, Width - 2 * pad - timeWidth, textHeight), theme.Fore, TextFormatFlags.EndEllipsis);
-                    if (i + 1 < _rows.Count && top + rowHeight * 2 <= bottom) g.DrawLine(line, pad, top + rowHeight, Width - pad, top + rowHeight);
+                    var height = RowHeight(_rows[i], textWidth);
+                    if (top + height > bottom) break;
+                    if (i > 0) g.DrawLine(line, pad, top, Width - pad, top);
+                    var y = top + Px(3);
+                    DrawText(g, _rows[i].TimeText, _look.Small, new Rectangle(pad, y, timeWidth, height - Px(3)), theme.Muted);
+                    DrawText(g, _rows[i].Text, _look.Small, new Rectangle(pad + timeWidth, y, textWidth, height - Px(3)), theme.Fore, TextFormatFlags.WordBreak);
+                    top += height;
                 }
             }
         }

@@ -34,15 +34,17 @@ namespace Fabx.Core.Rules
         /// Windows and the browsers do (<c>CommandLineToArgvW</c>), and a switch counts whatever its prefix
         /// (<c>--</c>, <c>-</c> or <c>/</c>, which Chromium all accepts) and with or without <c>=value</c>.
         /// The browser's own child processes carry a real <c>type</c> switch and never count; text inside an
-        /// argument (a URL with "--type=" in it) is not a switch.
+        /// argument (a URL with "--type=" in it) is not a switch. As Chromium does, each argument is trimmed, and only
+        /// the last <c>type</c> before <c>--</c>, when it has a value, makes a child process.
         /// </summary>
         public static bool IsBrowserDebugLaunch(FabxConfig config, string? commandLine)
         {
             if (string.IsNullOrWhiteSpace(commandLine)) return false;
             var flags = new HashSet<string>(config.BrowserDebugFlags.Select(SwitchName).Where(n => n.Length > 0), StringComparer.OrdinalIgnoreCase);
-            var switches = SplitCommandLine(commandLine!).Skip(1).Select(SwitchName).Where(n => n.Length > 0).ToList();
-            if (switches.Contains("type", StringComparer.OrdinalIgnoreCase)) return false;
-            return switches.Any(flags.Contains);
+            var arguments = SplitCommandLine(commandLine!).Skip(1).Select(a => a.Trim()).ToList();
+            var type = arguments.TakeWhile(a => a != "--").LastOrDefault(a => string.Equals(SwitchName(a), "type", StringComparison.OrdinalIgnoreCase));
+            if (type != null && type.IndexOf('=') >= 0 && !type.EndsWith("=", StringComparison.Ordinal)) return false;
+            return arguments.Select(SwitchName).Any(flags.Contains);
         }
 
         // "--name=value", "-name" or "/name" → "name"; anything else (a URL, a path) → "".

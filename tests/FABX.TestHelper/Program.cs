@@ -22,6 +22,8 @@ namespace Fabx.TestHelper
                 case "tick" when args.Length == 2: return Tick(args[1]);
                 case "open" when args.Length == 3: return Open(args[1], args[2]);
                 case "open-wait" when args.Length == 2: return OpenAndWait(args[1]);
+                case "churn" when args.Length == 4: return Churn(args[1], args[2], args[3]);
+                case "open-repeat" when args.Length == 5: return OpenRepeat(args[1], args[2], args[3], args[4]);
                 case "wait": Thread.Sleep(Timeout.Infinite); return 0;
                 case "resume" when args.Length == 2: return Resume(args[1]);
                 case "connect" when args.Length == 4: return Connect(args[1], args[2], args[3]);
@@ -101,6 +103,40 @@ namespace Fabx.TestHelper
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 stream.ReadByte();
             Thread.Sleep(Timeout.Infinite);
+            return 0;
+        }
+
+        // churn <folder> <seconds> <resultFile>: opens and closes the files of a folder the test created, as fast as it can,
+        // then writes how many opens it made and how many seconds they took.
+        private static int Churn(string folder, string seconds, string resultFile)
+        {
+            var files = Directory.GetFiles(folder);
+            var limit = TimeSpan.FromSeconds(double.Parse(seconds, CultureInfo.InvariantCulture));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long opens = 0;
+            while (clock.Elapsed < limit)
+                foreach (var file in files)
+                {
+                    new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose();
+                    opens++;
+                }
+            File.WriteAllLines(resultFile, new[] { opens.ToString(CultureInfo.InvariantCulture), clock.Elapsed.TotalSeconds.ToString(CultureInfo.InvariantCulture) });
+            return 0;
+        }
+
+        // open-repeat <path> <count> <gapMs> <resultFile>: opens a file the test created again and again, then writes the UTC
+        // ticks taken just before each open.
+        private static int OpenRepeat(string path, string count, string gapMs, string resultFile)
+        {
+            var ticks = new string[int.Parse(count, CultureInfo.InvariantCulture)];
+            var gap = int.Parse(gapMs, CultureInfo.InvariantCulture);
+            for (var i = 0; i < ticks.Length; i++)
+            {
+                ticks[i] = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+                new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose();
+                Thread.Sleep(gap);
+            }
+            File.WriteAllLines(resultFile, ticks);
             return 0;
         }
 
@@ -195,7 +231,7 @@ namespace Fabx.TestHelper
 
         private static int Usage()
         {
-            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | resume <pid> | pipe <serverExe> <op> [id] [--folder] [--expected <path>] | single-instance");
+            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | resume <pid> | churn <folder> <seconds> <resultFile> | open-repeat <path> <count> <gapMs> <resultFile> | pipe <serverExe> <op> [id] [--folder] [--expected <path>] | single-instance");
             return 1;
         }
     }

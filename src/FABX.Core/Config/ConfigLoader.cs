@@ -21,6 +21,7 @@ namespace Fabx.Core.Config
                 var bytes = File.ReadAllBytes(path);
                 // Notepad and many editors save UTF-8 with a BOM, which the JSON reader rejects.
                 var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+                if (!JsonShape.IsClosed(bytes)) return new ConfigLoadResult(FabxConfig.SafeDefault(), $"Configuración no válida (el archivo está cortado): {path}");
                 using var stream = new MemoryStream(bytes, start, bytes.Length - start);
                 config = (FabxConfig?)new DataContractJsonSerializer(typeof(FabxConfig)).ReadObject(stream);
             }

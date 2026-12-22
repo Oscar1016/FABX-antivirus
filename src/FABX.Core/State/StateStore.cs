@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using Fabx.Core.Config;
 
 namespace Fabx.Core.State
 {
@@ -60,14 +61,11 @@ namespace Fabx.Core.State
 
                 try
                 {
-                    using var stream = new MemoryStream(bytes);
-                    if (Serializer.ReadObject(stream) is FabxState state)
-                    {
-                        return Normalize(state);
-                    }
+                    if (Parse(bytes) is { } state) return state;
                     LastLoadError = "El estado estaba vacío; se empieza con uno nuevo.";
                 }
-                catch (Exception e) when (e is SerializationException or ArgumentException or InvalidCastException or FormatException or OverflowException)
+                // On damaged bytes the serializer also throws XmlException, IndexOutOfRangeException and others.
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
                     LastLoadError = $"El estado estaba dañado ({e.Message}); se guardó una copia y se empieza con uno nuevo.";
                 }
@@ -76,7 +74,15 @@ namespace Fabx.Core.State
             }
         }
 
-        // Valid JSON can still hold null items; everything downstream assumes there are none.
+        /// <summary>The state in these bytes; null when they hold none; throws when they are damaged.</summary>
+        private static FabxState? Parse(byte[] bytes)
+        {
+            if (!JsonShape.IsClosed(bytes)) throw new SerializationException("el archivo está cortado");
+            using var stream = new MemoryStream(bytes);
+            return Serializer.ReadObject(stream) is FabxState state ? Normalize(state) : null;
+        }
+
+        // Valid JSON can still hold null items and null or missing texts; everything downstream assumes there are none.
         private static FabxState Normalize(FabxState state)
         {
             if (state.InstalledUtc == default) state.InstalledUtc = DateTime.UtcNow;
@@ -87,6 +93,38 @@ namespace Fabx.Core.State
             state.QuarantinedFiles.RemoveAll(f => f is null);
             state.NetworkNotices.RemoveAll(n => n is null);
             state.PendingUnblocks.RemoveAll(u => u is null);
+            foreach (var p in state.Pending)
+            {
+                p.ImagePath ??= "";
+                p.Reason ??= "";
+                p.Group ??= "";
+                p.Sha256 ??= "";
+                p.SignatureState ??= "";
+                p.ParentImagePath ??= "";
+                p.ParentSha256 ??= "";
+                p.ParentSignatureState ??= "";
+            }
+            foreach (var i in state.Inventory) i.Sha256 ??= "";
+            foreach (var f in state.QuarantinedFiles)
+            {
+                f.OriginalPath ??= "";
+                f.Sha256 ??= "";
+                f.StoredAs ??= "";
+            }
+            foreach (var n in state.NetworkNotices)
+            {
+                n.Id ??= "";
+                n.ImagePath ??= "";
+                n.Sha256 ??= "";
+                n.SignatureState ??= "";
+                n.Reason ??= "";
+                n.Paths.RemoveAll(path => path is null);
+            }
+            foreach (var u in state.PendingUnblocks)
+            {
+                u.ApprovalId ??= "";
+                u.Path ??= "";
+            }
             return state;
         }
 
@@ -116,11 +154,11 @@ namespace Fabx.Core.State
                 if (bytes is null) { error = $"No se pudo leer el estado ({failure?.Message})"; return false; }
                 try
                 {
-                    using var stream = new MemoryStream(bytes);
-                    if (Serializer.ReadObject(stream) is FabxState read) { state = Normalize(read); return true; }
+                    state = Parse(bytes);
+                    if (state is not null) return true;
                     error = "El estado está vacío";
                 }
-                catch (Exception e) when (e is SerializationException or ArgumentException or InvalidCastException or FormatException or OverflowException)
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
                     error = $"El estado está dañado ({e.Message})";
                 }

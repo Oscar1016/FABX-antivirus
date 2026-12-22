@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using Fabx.Core.Localization;
 
 namespace Fabx.Core.State
 {
@@ -23,7 +24,7 @@ namespace Fabx.Core.State
         public StateStore(string directory) => _directory = directory;
 
         /// <summary>Why the last <see cref="Load"/> had to start from a fresh state (Spanish); null if it did not.</summary>
-        public string? LastLoadError { get; private set; }
+        public ReasonText? LastLoadError { get; private set; }
 
         private string StatePath => Path.Combine(_directory, FileName);
 
@@ -54,7 +55,7 @@ namespace Fabx.Core.State
                 {
                     // Keep the good file: work from a fresh state in memory, and refuse to save over it.
                     _unreadable = true;
-                    LastLoadError = $"No se pudo leer el estado ({failure?.Message}); se trabaja con uno nuevo sin guardarlo encima.";
+                    LastLoadError = Reasons.StateUnreadable.With(failure?.Message);
                     return Fresh();
                 }
 
@@ -65,11 +66,11 @@ namespace Fabx.Core.State
                     {
                         return Normalize(state);
                     }
-                    LastLoadError = "El estado estaba vacío; se empieza con uno nuevo.";
+                    LastLoadError = Reasons.StateWasEmpty.With();
                 }
                 catch (Exception e) when (e is SerializationException or ArgumentException or InvalidCastException or FormatException or OverflowException)
                 {
-                    LastLoadError = $"El estado estaba dañado ({e.Message}); se guardó una copia y se empieza con uno nuevo.";
+                    LastLoadError = Reasons.StateWasDamaged.With(e.Message);
                 }
                 KeepCorruptCopy();
                 return Fresh();
@@ -95,7 +96,7 @@ namespace Fabx.Core.State
         /// nothing is ever started anew). No state.json gives a fresh state; a file that cannot be read or parsed gives false and a
         /// Spanish reason. Never throws.
         /// </summary>
-        public bool TryReadOnly(out FabxState? state, out string? error)
+        public bool TryReadOnly(out FabxState? state, out ReasonText? error)
         {
             lock (_lock)
             {
@@ -113,16 +114,16 @@ namespace Fabx.Core.State
                         System.Threading.Thread.Sleep(100);
                     }
                 }
-                if (bytes is null) { error = $"No se pudo leer el estado ({failure?.Message})"; return false; }
+                if (bytes is null) { error = Reasons.StateReadFailed.With(failure?.Message); return false; }
                 try
                 {
                     using var stream = new MemoryStream(bytes);
                     if (Serializer.ReadObject(stream) is FabxState read) { state = Normalize(read); return true; }
-                    error = "El estado está vacío";
+                    error = Reasons.StateEmpty.With();
                 }
                 catch (Exception e) when (e is SerializationException or ArgumentException or InvalidCastException or FormatException or OverflowException)
                 {
-                    error = $"El estado está dañado ({e.Message})";
+                    error = Reasons.StateDamaged.With(e.Message);
                 }
                 return false;
             }
@@ -136,7 +137,7 @@ namespace Fabx.Core.State
         {
             lock (_lock)
             {
-                if (_unreadable) throw new IOException("El estado guardado no se pudo leer al arrancar; no se sobrescribe.");
+                if (_unreadable) throw Reasons.Attach(new IOException(Reasons.StateNotOverwritten.With().Es), Reasons.StateNotOverwritten.With());
                 Directory.CreateDirectory(_directory);
                 var tmp = StatePath + ".tmp";
                 using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))

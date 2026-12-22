@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Fabx.Core.Config;
 using Fabx.Core.Identity;
+using Fabx.Core.Localization;
 using Fabx.Core.State;
 using Microsoft.Win32.SafeHandles;
 using static Fabx.Core.Native.NativeMethods;
@@ -14,8 +15,8 @@ using static Fabx.Core.Native.NativeMethods;
 namespace Fabx.Core.Decoys
 {
     /// <param name="Path">The decoy's full path (or its pattern when it could not be expanded).</param>
-    /// <param name="Reason">Why FABX did not create it (Spanish, for the history).</param>
-    public sealed record SkippedDecoy(string Path, string Reason);
+    /// <param name="Reason">Why FABX did not create it (for the history).</param>
+    public sealed record SkippedDecoy(string Path, ReasonText Reason);
 
     public sealed record PlantReport(IReadOnlyList<string> Created, IReadOnlyList<SkippedDecoy> Skipped);
 
@@ -32,15 +33,15 @@ namespace Fabx.Core.Decoys
     /// </summary>
     public static class DecoyPlanter
     {
-        internal const string InvalidPattern = "patrón no válido para un cebo";
-        internal const string NotFabxFile = "ya hay un archivo que no es de FABX";
-        internal const string RealAppInstalled = "la aplicación real está instalada";
-        internal const string RootExists = "la carpeta ya existe (aplicación real)";
-        internal const string ForeignFiles = "hay archivos que no son de FABX";
-        internal const string NoFolder = "no existe la carpeta";
-        internal const string LinkInPath = "hay un enlace en la ruta; no se crea nada";
-        internal const string PathChanged = "la ruta cambió mientras se creaba";
-        internal const string NoPermission = "sin permiso para escribir en la carpeta";
+        internal static ReasonText InvalidPattern => Reasons.SkipPattern.With();
+        internal static ReasonText NotFabxFile => Reasons.SkipNotFabxFile.With();
+        internal static ReasonText RealAppInstalled => Reasons.SkipRealApp.With();
+        internal static ReasonText RootExists => Reasons.SkipRootExists.With();
+        internal static ReasonText ForeignFiles => Reasons.SkipForeignFiles.With();
+        internal static ReasonText NoFolder => Reasons.SkipNoFolder.With();
+        internal static ReasonText LinkInPath => Reasons.SkipLink.With();
+        internal static ReasonText PathChanged => Reasons.SkipPathChanged.With();
+        internal static ReasonText NoPermission => Reasons.SkipNoPermission.With();
 
         private const uint FolderAccess = FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
@@ -72,19 +73,20 @@ namespace Fabx.Core.Decoys
                     foreach (var file in paths)
                     {
                         if (!seen.Add(file)) continue;
-                        string? reason;
-                        try { reason = PlantOne(spec, file, roots, profile, state, nowUtc, out var made) ? null : made; }
-                        catch (Exception e) when (e is not OutOfMemoryException) { reason = $"no se pudo crear ({e.Message})"; }
-                        if (reason is null) created.Add(file);
-                        else if (reason.Length > 0) skipped.Add(new SkippedDecoy(file, reason));
+                        bool made;
+                        ReasonText? reason;
+                        try { made = PlantOne(spec, file, roots, profile, state, nowUtc, out reason); }
+                        catch (Exception e) when (e is not OutOfMemoryException) { made = false; reason = Reasons.SkipCannotCreate.With(e.Message); }
+                        if (made) created.Add(file);
+                        else if (reason is not null) skipped.Add(new SkippedDecoy(file, reason));
                     }
                 }
             }
             return new PlantReport(created, skipped);
         }
 
-        /// <returns>True when the decoy was created; otherwise <paramref name="reason"/> says why not ("" = already there).</returns>
-        private static bool PlantOne(DecoySpec spec, string file, IReadOnlyList<string> roots, UserProfile profile, FabxState state, DateTime nowUtc, out string reason)
+        /// <returns>True when the decoy was created; otherwise <paramref name="reason"/> says why not (null = already there).</returns>
+        private static bool PlantOne(DecoySpec spec, string file, IReadOnlyList<string> roots, UserProfile profile, FabxState state, DateTime nowUtc, out ReasonText? reason)
         {
             var folder = Path.GetDirectoryName(file);
             if (folder is null) { reason = InvalidPattern; return false; }
@@ -99,7 +101,7 @@ namespace Fabx.Core.Decoys
             {
                 if (!IsIntactDecoy(state, file)) { reason = NotFabxFile; return false; }
                 if (spec.Hidden) HideFromExplorer(file);   // 0.1.0 planted hidden decoys without the system attribute
-                reason = "";
+                reason = null;
                 return false;
             }
 
@@ -125,7 +127,7 @@ namespace Fabx.Core.Decoys
             return created;
         }
 
-        private static bool Create(DecoySpec spec, string file, string baseDir, FabxState state, DateTime nowUtc, out string reason)
+        private static bool Create(DecoySpec spec, string file, string baseDir, FabxState state, DateTime nowUtc, out ReasonText? reason)
         {
             var names = file.Substring(baseDir.Length).Trim('\\').Split('\\');
             var opened = new List<(SafeFileHandle Handle, string Path, bool Created)>();
@@ -142,7 +144,7 @@ namespace Fabx.Core.Decoys
                     {
                         ERROR_ACCESS_DENIED => NoPermission,
                         ERROR_FILE_NOT_FOUND or ERROR_PATH_NOT_FOUND => NoFolder,
-                        _ => $"no se pudo abrir la carpeta ({new Win32Exception(error).Message})",
+                        _ => Reasons.SkipCannotOpen.With(new Win32Exception(error).Message),
                     };
                     return false;
                 }
@@ -177,7 +179,7 @@ namespace Fabx.Core.Decoys
                     if (created && !string.Equals(path, file, StringComparison.OrdinalIgnoreCase)) Record(state, path, CreatedKind.Folder, "", nowUtc);
                 Record(state, file, CreatedKind.File, Sha256Hex(content), nowUtc);
                 success = true;
-                reason = "";
+                reason = null;
                 return true;
             }
             finally
@@ -427,11 +429,11 @@ namespace Fabx.Core.Decoys
             SetFileInformationByHandle(handle, FileBasicInfo, ref basic, Marshal.SizeOf<FILE_BASIC_INFO>());
         }
 
-        private static string Describe(int status) => status switch
+        private static ReasonText Describe(int status) => status switch
         {
             STATUS_ACCESS_DENIED => NoPermission,
             STATUS_OBJECT_NAME_COLLISION => PathChanged,
-            _ => $"no se pudo crear ({new Win32Exception(RtlNtStatusToDosError(status)).Message})",
+            _ => Reasons.SkipCannotCreate.With(new Win32Exception(RtlNtStatusToDosError(status)).Message),
         };
 
         private static void WriteAll(SafeFileHandle handle, byte[] content)

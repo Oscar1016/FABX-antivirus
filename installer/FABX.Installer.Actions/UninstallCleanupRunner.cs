@@ -30,7 +30,9 @@ namespace Fabx.Installer.Actions
     {
         public static readonly TimeSpan PendingTimeout = TimeSpan.FromSeconds(60);
         public static readonly TimeSpan CleanupTimeout = TimeSpan.FromMinutes(5);
-        internal const string LeftMarker = "Se ha dejado:";
+        // The service's lines, in either language it may print them.
+        private static readonly string[] LeftMarkers = { "Se ha dejado:", "Left behind:" };
+        private static readonly string[] StatePrefixes = { "Carpeta de estado:", "State folder:" };
 
         public static void Run(CleanupData data, CleanupEnvironment env)
         {
@@ -47,7 +49,8 @@ namespace Fabx.Installer.Actions
             // 1. Which frozen programs wait.
             var known = false;
             IReadOnlyList<string> names = Array.Empty<string>();
-            var pending = env.Run(service, "--pending", PendingTimeout);
+            var language = " --lang " + data.Language;
+            var pending = env.Run(service, "--pending" + language, PendingTimeout);
             LogResult(env, "--pending", pending);
             if (pending.Started && !pending.TimedOut && pending.ExitCode == 0 && PendingList.TryParse(pending.Output, out var parsed))
             {
@@ -78,7 +81,7 @@ namespace Fabx.Installer.Actions
 
             // 5. The cleanup itself.
             var verb = choice == Choice.Resume ? "--resume" : "--close";
-            var result = env.Run(service, "--uninstall-cleanup " + verb, CleanupTimeout);
+            var result = env.Run(service, "--uninstall-cleanup " + verb + language, CleanupTimeout);
             LogResult(env, "--uninstall-cleanup " + verb, result);
             if (result.Started && !result.TimedOut && result.ExitCode == 0) return;
 
@@ -99,17 +102,22 @@ namespace Fabx.Installer.Actions
         private static IEnumerable<string> Lines(string text) =>
             text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).Where(l => l.Length > 0);
 
-        /// <summary>What the cleanup's line "Carpeta de estado: borrada|conservada|conservada (estado dañado)" says; Unknown without it.</summary>
+        /// <summary>What the cleanup's line "Carpeta de estado: borrada|conservada|conservada (estado dañado)" (or its English one) says; Unknown without it.</summary>
         internal static StateFolderOutcome StateOutcome(ProcessResult r)
         {
-            const string prefix = "Carpeta de estado:";
             if (!r.Started || r.TimedOut) return StateFolderOutcome.Unknown;
-            var line = Lines(r.Output).LastOrDefault(l => l.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-            if (line is null) return StateFolderOutcome.Unknown;
-            var value = line.Substring(prefix.Length).Trim();
-            if (value.Equals("borrada", StringComparison.OrdinalIgnoreCase)) return StateFolderOutcome.Deleted;
-            if (value.Equals("conservada (estado dañado)", StringComparison.OrdinalIgnoreCase)) return StateFolderOutcome.Damaged;
-            if (value.Equals("conservada", StringComparison.OrdinalIgnoreCase)) return StateFolderOutcome.Kept;
+            foreach (var line in Lines(r.Output).Reverse())
+            {
+                var prefix = StatePrefixes.FirstOrDefault(p => line.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+                if (prefix is null) continue;
+                switch (line.Substring(prefix.Length).Trim().ToLowerInvariant())
+                {
+                    case "borrada": case "deleted": return StateFolderOutcome.Deleted;
+                    case "conservada (estado dañado)": case "kept (damaged state)": return StateFolderOutcome.Damaged;
+                    case "conservada": case "kept": return StateFolderOutcome.Kept;
+                    default: return StateFolderOutcome.Unknown;
+                }
+            }
             return StateFolderOutcome.Unknown;
         }
 
@@ -119,7 +127,7 @@ namespace Fabx.Installer.Actions
             if (!r.Started) return r.Error.Trim();
             if (r.TimedOut) return "timeout";
             var output = Lines(r.Output).ToList();
-            var marker = output.FindIndex(l => l.Equals(LeftMarker, StringComparison.OrdinalIgnoreCase));
+            var marker = output.FindIndex(l => LeftMarkers.Contains(l, StringComparer.OrdinalIgnoreCase));
             var left = marker >= 0 ? output.Skip(marker + 1).ToList() : new List<string>();
             if (left.Count == 0) left = Lines(r.Error).ToList();
             if (left.Count == 0) left.Add("exit " + r.ExitCode);

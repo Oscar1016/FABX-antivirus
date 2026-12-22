@@ -42,13 +42,11 @@ namespace Fabx.Ui
             AddHeading(column, title);
             if (!string.IsNullOrEmpty(text)) AddLabel(column, text!);
 
-            // One row of buttons where it fits; the advanced "whole folder" option is a link under them.
+            // One row of buttons where it fits.
             var buttons = new List<Button>();
-            ViewAction? folder = null;
             var first = true;
             foreach (var action in actions)
             {
-                if (action.Id == Actions.AllowFolder) { folder = action; continue; }
                 var id = action.Id;
                 // The highlighted button is the first one that does not approve anything (never one that needs UAC).
                 var primary = first && !action.NeedsUac;
@@ -58,11 +56,6 @@ namespace Fabx.Ui
                 if (primary) first = false;
             }
             if (buttons.Count > 0) column.Controls.Add(NewButtonRow(buttons));
-            if (folder != null)
-            {
-                var id = folder.Id;
-                column.Controls.Add(MakeLink(folder.Text, () => Choose(id)));
-            }
             Controls.Add(column);
         }
 

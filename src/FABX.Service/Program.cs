@@ -28,9 +28,9 @@ namespace Fabx.Service
         /// they never touch FABX's rules, and their own process so FABX acts only on the programs the test starts.
         /// <c>--retire-decoys [--state &lt;folder&gt;]</c>: remove every decoy FABX created (as administrator, with the
         /// service stopped); exit 1 for a <c>--state</c> without a value (every command that takes <c>--state</c>, never the default folder).
-        /// <c>--pending [--state &lt;folder&gt;]</c>: as administrator, the frozen programs that wait, as plain-ASCII JSON; exit 0 only when
+        /// <c>--pending [--state &lt;folder&gt;] [--lang es|en]</c>: as administrator, the frozen programs that wait, as plain-ASCII JSON; exit 0 only when
         /// the state was read (nothing is moved or written), 3 when it cannot know (see <see cref="Uninstall"/>).
-        /// <c>--uninstall-cleanup (--resume|--close) [--state &lt;folder&gt;] [--firewall-group FABX-Test-…]</c>: as administrator, leave
+        /// <c>--uninstall-cleanup (--resume|--close) [--state &lt;folder&gt;] [--firewall-group FABX-Test-…] [--lang es|en]</c>: as administrator, leave
         /// Windows as it was (frozen programs, decoys, firewall group, ETW sessions, state folder); exit 0 done, 1 something left,
         /// 2 the service or a console FABX is running. <c>--firewall-group</c> is for tests only: it admits only <c>FABX-Test-…</c> names
         /// (the default is <c>FABX</c>).

@@ -16,7 +16,7 @@ namespace Fabx.Service.Tests
         public void Shipped_config_loads_without_errors()
         {
             var r = ConfigLoader.Load(ShippedConfigPath());
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             Assert.NotEmpty(r.Config.GuardedFiles);
             Assert.NotEmpty(r.Config.Decoys);
             Assert.All(r.Config.GuardedFiles, g => Assert.NotEmpty(g.Owners));

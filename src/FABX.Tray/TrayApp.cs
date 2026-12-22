@@ -43,10 +43,8 @@ namespace Fabx.Tray
         private readonly Timer _timer = new() { Interval = 1000 };
         private readonly StatusLoop _loop;
         private readonly Dictionary<string, AlertWindow> _alertWindows = new();
-        private readonly Dictionary<string, NetworkToast> _noticeToasts = new();
         private readonly HashSet<string> _busy = new();
         private readonly ToolStripMenuItem _miAlerts;
-        private readonly ToolStripMenuItem _miNotices;
         private readonly ToolStripMenuItem _miHistory;
         private readonly ToolStripMenuItem _miMore;
         private HistoryWindow? _history;
@@ -79,11 +77,10 @@ namespace Fabx.Tray
             _miOpen = new ToolStripMenuItem(_t.MenuOpen, null, (_, _) => OpenMain());
             _miOpen.Font = new Font(_miOpen.Font, FontStyle.Bold);
             _miAlerts = new ToolStripMenuItem(_t.MenuPendingAlerts(0), null, (_, _) => ShowPendingAlerts());
-            _miNotices = new ToolStripMenuItem(_t.MenuWithoutInternet(0), null, (_, _) => ShowPendingNotices());
             _miHistory = new ToolStripMenuItem(_t.MenuHistory, null, (_, _) => OpenHistory());
             _miMore = new ToolStripMenuItem("", null) { Enabled = false, Visible = false };
             var miExit = new ToolStripMenuItem(_t.MenuExit, null, (_, _) => ExitTray());
-            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miAlerts, _miNotices, _miHistory, _miMore, new ToolStripSeparator(), miExit });
+            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miAlerts, _miHistory, _miMore, new ToolStripSeparator(), miExit });
             menu.Opening += (_, _) => RefreshMenu();
 
             _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
@@ -122,7 +119,6 @@ namespace Fabx.Tray
                 _online = false;
                 ShowState(TrayIconState.Offline, OfflineText);
                 // Nothing is decided while the service is away: its ids may not exist when it comes back.
-                foreach (var toast in _noticeToasts.Values.ToList()) toast.Close();
                 SetWaiting(true);
                 _history?.SetOffline(OfflineText);
                 RefreshMain();
@@ -168,10 +164,8 @@ namespace Fabx.Tray
         private string TooltipFor(EngineStatus status, TrayIconState icon)
         {
             if (icon != TrayIconState.Attention) return _t.TrayProtected;
-            return _t.TrayAttention(PendingCount(status));
+            return _t.TrayAttention(status.Frozen.Count);
         }
-
-        private static int PendingCount(EngineStatus status) => status.Frozen.Count + status.WithoutInternet.Count(n => !n.Dismissed);
 
         private void ShowState(TrayIconState state, string tooltip)
         {
@@ -181,16 +175,13 @@ namespace Fabx.Tray
 
         private void Reconcile(EngineStatus status, TrayUpdate update)
         {
-            // Windows and toasts of things that are gone (decided elsewhere, process ended) close by themselves.
+            // Windows of things that are gone (decided elsewhere, process ended) close by themselves.
             var groups = new HashSet<string>(status.Frozen.Select(g => g.Group));
             foreach (var id in _alertWindows.Keys.Where(id => !groups.Contains(id)).ToList()) _alertWindows[id].Close();
-            var pending = new HashSet<string>(status.WithoutInternet.Where(n => !n.Dismissed).Select(n => n.Id));
-            foreach (var id in _noticeToasts.Keys.Where(id => !pending.Contains(id)).ToList()) _noticeToasts[id].Close();
 
             // At most 3 windows at once: the rest wait in the menu ("Avisos pendientes").
             foreach (var group in update.NewGroups)
                 if (TrayLogic.AlertRoom(OpenAlertWindows()) > 0) OpenAlert(group, activate: true);
-            foreach (var notice in update.NewNotices) ShowNoticeToast(notice);
             foreach (var alert in update.NewAlerts) _batcher.Add(alert);
             PumpAlerts();
         }
@@ -247,33 +238,7 @@ namespace Fabx.Tray
                     if (ok) window.Close(); else window.SetBusy(!_online);
                 });
             }
-            else if (action == Actions.Allow) Approve("release", group, folder: false);
-        }
-
-        private void ShowNoticeToast(NetworkNoticeView notice)
-        {
-            if (_noticeToasts.TryGetValue(notice.Id, out var existing) && !existing.IsDisposed) return;
-            var toast = new NetworkToast(NoticeView.From(notice, _t), _t, _theme) { ActivateOnShow = false };
-            var id = notice.Id;
-            _noticeToasts[id] = toast;
-            toast.Chosen += action => Guard(() => OnNoticeChosen(toast, id, action));
-            toast.FormClosed += (_, _) =>
-            {
-                if (_noticeToasts.TryGetValue(id, out var current) && ReferenceEquals(current, toast)) _noticeToasts.Remove(id);
-                toast.Dispose();
-            };
-            AddToast(toast);
-        }
-
-        private void OnNoticeChosen(ToastForm toast, string id, string action)
-        {
-            switch (action)
-            {
-                case Actions.AllowInternet: Approve("allow-network", id, folder: false); break;
-                case Actions.AllowFolder: Approve("allow-network", id, folder: true); break;
-                case Actions.KeepBlocked: RunAction(new PipeRequest { Op = Ops.KeepBlocked, Id = id }, ok => { if (ok) toast.Close(); }); break;
-                case Actions.Close: RunAction(new PipeRequest { Op = Ops.CloseProgram, Id = id }, ok => { if (ok) toast.Close(); }); break;
-            }
+            else if (action == Actions.Allow) Approve(group);
         }
 
         private void AddToast(ToastForm toast)
@@ -295,12 +260,6 @@ namespace Fabx.Tray
         {
             if (_status == null || !_online) return;
             foreach (var group in _status.Frozen) OpenAlert(group, activate: true);
-        }
-
-        private void ShowPendingNotices()
-        {
-            if (_status == null || !_online) return;
-            foreach (var notice in _status.WithoutInternet.Where(n => !n.Dismissed)) ShowNoticeToast(notice);
         }
 
         private void OnDoubleClick() => OpenMain();
@@ -349,12 +308,8 @@ namespace Fabx.Tray
         {
             switch (id)
             {
-                case DashboardActions.Review: ShowPendingAlerts(); ShowPendingNotices(); break;
+                case DashboardActions.Review: ShowPendingAlerts(); break;
                 case DashboardActions.History: OpenHistory(); break;
-                case DashboardActions.Notices:
-                    OpenHistory();
-                    _history?.ShowNotices();
-                    break;
             }
         }
 
@@ -364,13 +319,10 @@ namespace Fabx.Tray
         private void RefreshMenu()
         {
             var frozen = _status?.Frozen.Count ?? 0;
-            var notices = _status?.WithoutInternet.Count(n => !n.Dismissed) ?? 0;
             _miAlerts.Text = _t.MenuPendingAlerts(frozen);
             _miAlerts.Enabled = _online && frozen > 0;
-            _miNotices.Text = _t.MenuWithoutInternet(notices);
-            _miNotices.Enabled = _online && notices > 0;
             _miHistory.Enabled = _online;
-            var omitted = _status == null ? 0 : _status.OmittedFrozen + _status.OmittedNotices + _status.OmittedApprovals;
+            var omitted = _status == null ? 0 : _status.OmittedFrozen + _status.OmittedApprovals;
             _miMore.Visible = _online && omitted > 0;
             _miMore.Text = _t.MoreInHistory(omitted);
         }
@@ -414,7 +366,7 @@ namespace Fabx.Tray
                 {
                     if (_history == null || _history.IsDisposed) return;
                     if (entries != null) _historyEntries = entries;
-                    _history.SetData(_historyEntries, _status?.Approvals ?? new List<ApprovalView>(), _status?.WithoutInternet ?? new List<NetworkNoticeView>());
+                    _history.SetData(_historyEntries, _status?.Approvals ?? new List<ApprovalView>());
                 });
             });
         }
@@ -425,13 +377,7 @@ namespace Fabx.Tray
             if (colon <= 0) return;
             var action = chosen.Substring(0, colon);
             var id = chosen.Substring(colon + 1);
-            switch (action)
-            {
-                case Actions.RemoveApproval: RunAction(new PipeRequest { Op = Ops.RemoveApproval, Id = id }); break;
-                case Actions.AllowInternet: Approve("allow-network", id, folder: false); break;
-                case Actions.AllowFolder: Approve("allow-network", id, folder: true); break;
-                case Actions.Close: RunAction(new PipeRequest { Op = Ops.CloseProgram, Id = id }); break;
-            }
+            if (action == Actions.RemoveApproval) RunAction(new PipeRequest { Op = Ops.RemoveApproval, Id = id });
         }
 
         // ---- actions ----
@@ -468,17 +414,17 @@ namespace Fabx.Tray
         /// What lets something pass is done by the helper, which asks Windows (UAC) and then asks the user. This only starts it;
         /// when it ends, the next status carries the change.
         /// </summary>
-        private void Approve(string verb, string id, bool folder)
+        private void Approve(string id)
         {
             if (!_online) { ShowInfo(ThemedForm.Caption, OfflineText); return; }
-            var arguments = TrayLogic.ApproveArguments(verb, id, folder);
+            var arguments = TrayLogic.ApproveArguments(id);
             if (arguments == null)
             {
                 ShowInfo(ThemedForm.Caption, _t.ApproveLaunchFailed);
                 return;
             }
             // One helper at a time per request: a double click must not open two UAC prompts.
-            var key = "approve|" + verb + "|" + id + "|" + folder;
+            var key = "approve|" + id;
             if (!_busy.Add(key)) return;
             var released = false;
             void Release() { if (released) return; released = true; Post(() => _busy.Remove(key)); }
@@ -522,7 +468,6 @@ namespace Fabx.Tray
             _icon.Visible = false;   // no ghost icon
             _icon.Dispose();
             foreach (var window in _alertWindows.Values.ToList()) window.Close();
-            foreach (var toast in _noticeToasts.Values.ToList()) toast.Close();
             foreach (var toast in _allToasts.ToList()) toast.Close();
             _history?.Close();
             _main?.Close();

@@ -7,7 +7,9 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 using Fabx.Core.Engine;
+using Fabx.Core.Localization;
 using Fabx.Core.State;
+using Fabx.Core.Identity;
 using Xunit;
 
 namespace Fabx.Ui.Tests
@@ -34,7 +36,10 @@ namespace Fabx.Ui.Tests
                 }
         }
 
-        private static MemberView Member(string path, string? signer = null) => new() { Pid = 4242, ImagePath = path, Signer = signer, Sha256 = "9F2C41D7A0B35E86C1D4F7A92B6E03C85A17D4E9B2F60C38A1D5E7F94B20C6A3", SignatureState = signer == null ? "Unsigned" : "Valid" };
+        private static MemberView Member(string path, string? signer = null) => new() { Pid = 4242, ImagePath = path, Signer = signer, Sha256 = "9F2C41D7A0B35E86C1D4F7A92B6E03C85A17D4E9B2F60C38A1D5E7F94B20C6A3", SignatureState = signer == null ? SignatureState.Unsigned : SignatureState.Valid };
+
+        private static readonly ReasonText Opened = Reasons.DecoyOpened.With("contraseñas de Chrome");
+        private static readonly ReasonText Signed = Reasons.SignedGuarded.With("Acme Backup", "contraseñas de Chrome");
 
         private static FrozenGroupView Group(FreezeKind kind)
         {
@@ -48,7 +53,9 @@ namespace Fabx.Ui.Tests
                 Launcher = browser ? Member(@"C:\Users\ana\Downloads\Updater.exe") : null,
                 // A shell started by a program without internet: that program is the suspect (no launcher is invented for it).
                 Parent = kind == FreezeKind.QuarantinedChild ? Member(@"C:\Users\ana\Downloads\Updater.exe") : null,
-                Reason = "Abrió el cebo de contraseñas de Chrome.",
+                Reason = Opened.Es,
+                Code = Opened.Code,
+                Args = Opened.Args,
                 ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
                 FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
                 QuarantinesFile = true,
@@ -60,12 +67,6 @@ namespace Fabx.Ui.Tests
             return g;
         }
 
-        private static NetworkNoticeView Notice(bool enforced, string id = "n1", bool dismissed = false) => new()
-        {
-            Id = id, ImagePath = @"C:\Users\ana\Downloads\Tool.exe", Sha256 = "9F2C41D7A0B35E86C1D4F7A92B6E03C85A17D4E9B2F60C38A1D5E7F94B20C6A3", SignatureState = "Unsigned", Enforced = enforced, ProgramApprovable = true, FolderApprovable = true, Dismissed = dismissed,
-            Reason = enforced ? "" : "El cortafuegos de Windows está apagado.", TimeUtc = new DateTime(2026, 12, 8, 17, 30, 0, DateTimeKind.Utc),
-        };
-
         private static void RenderAll(string folder, string prefix, Texts t, Theme theme)
         {
             foreach (FreezeKind kind in Enum.GetValues(typeof(FreezeKind)))
@@ -75,27 +76,24 @@ namespace Fabx.Ui.Tests
             var gone = Group(FreezeKind.Decoy);
             gone.SubjectMissing = true;
             Shoot(new AlertWindow(FreezeAlertView.From(gone, t), t, theme), folder, $"{prefix}-alert-subject-gone");
-            Shoot(new NetworkToast(NoticeView.From(Notice(enforced: true), t), t, theme), folder, $"{prefix}-network-toast-enforced");
-            Shoot(new NetworkToast(NoticeView.From(Notice(enforced: false), t), t, theme), folder, $"{prefix}-network-toast-not-enforced");
             Shoot(new InfoToast("FABX", t.NotRunning, t, t.Close, theme: theme), folder, $"{prefix}-info-toast");
 
             var history = new HistoryWindow(t, theme);
             history.SetData(
                 new[]
                 {
-                    new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc), Verdict = "Freeze", Reason = "Abrió el cebo de contraseñas de Chrome.", ImagePath = @"C:\Users\ana\Downloads\Hack Launcher.exe", Resource = @"C:\Users\ana\AppData\Local\Google\Chrome\User Data\Default\Login Data" },
-                    new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 30, 0, DateTimeKind.Utc), Verdict = "AlertOnly", Reason = "Un programa firmado (Acme Backup) leyó contraseñas de Chrome; no se congela.", ImagePath = @"C:\Program Files\Acme\Backup.exe" },
+                    new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc), Verdict = "Freeze", Reason = Opened.Es, Code = Opened.Code, Args = Opened.Args, ImagePath = @"C:\Users\ana\Downloads\Hack Launcher.exe", Resource = @"C:\Users\ana\AppData\Local\Google\Chrome\User Data\Default\Login Data" },
+                    new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 30, 0, DateTimeKind.Utc), Verdict = "AlertOnly", Reason = Signed.Es, Code = Signed.Code, Args = Signed.Args, ImagePath = @"C:\Program Files\Acme\Backup.exe" },
                 },
                 new[]
                 {
                     new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "Tool.exe", Signer = "Acme Software", CreatedUtc = new DateTime(2026, 12, 7, 9, 0, 0, DateTimeKind.Utc) },
                     new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "9F2C41D7A0B35E86", CreatedUtc = new DateTime(2026, 12, 7, 9, 5, 0, DateTimeKind.Utc) },
-                },
-                new[] { Notice(true, "n1"), Notice(true, "n2", dismissed: true) });
+                });
             Shoot(history, folder, $"{prefix}-history-window");
 
             var withApprovals = new HistoryWindow(t, theme);
-            withApprovals.SetData(new HistoryEntry[0], new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "Tool.exe", Signer = "Acme Software", CreatedUtc = new DateTime(2026, 12, 7, 9, 0, 0, DateTimeKind.Utc) } }, new NetworkNoticeView[0]);
+            withApprovals.SetData(new HistoryEntry[0], new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "Tool.exe", Signer = "Acme Software", CreatedUtc = new DateTime(2026, 12, 7, 9, 0, 0, DateTimeKind.Utc) } });
             withApprovals.SelectApproval(0);
             Shoot(withApprovals, folder, $"{prefix}-history-window-approvals");
 
@@ -103,8 +101,6 @@ namespace Fabx.Ui.Tests
             foreach (var kind in new[] { FreezeKind.GuardedFile, FreezeKind.BrowserDebug, FreezeKind.QuarantinedChild, FreezeKind.Other })
                 Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(kind), t), t, theme), folder, $"{prefix}-confirm-release-{kind}");
             Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.AdminRun), t), t, theme), folder, $"{prefix}-confirm-admin");
-            Shoot(new ConfirmWindow(ConfirmView.ForNetwork(Notice(true), wholeFolder: false, t), t, theme), folder, $"{prefix}-confirm-network");
-            Shoot(new ConfirmWindow(ConfirmView.ForNetwork(Notice(true), wholeFolder: true, t), t, theme), folder, $"{prefix}-confirm-network-folder");
             Shoot(new MessageWindow(t.ApproveNotPending, t, theme), folder, $"{prefix}-message");
             foreach (var level in DashboardSamples.Names)
             {

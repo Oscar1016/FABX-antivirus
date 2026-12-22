@@ -19,10 +19,9 @@ namespace Fabx.Ui
             switch (g.Kind)
             {
                 case FreezeKind.AdminRun:
-                    // Each sentence only when it is true: it is remembered only if the service can, and it stays without internet only if it has none.
+                    // Each sentence only when it is true: it is remembered only if the service can.
                     title = t.ConfirmAdminTitle; yes = t.YesTrust;
-                    consequence = t.AdminWarning + " " + (g.CanRemember ? t.ConsequenceAdmin : t.ConsequenceAdminNotRemembered)
-                        + (g.StaysWithoutInternet ? " " + t.ConsequenceAdminNoInternet : g.KeepsInternet ? " " + t.ConsequenceAdminKeepsInternet : "");
+                    consequence = t.AdminWarning + " " + (g.CanRemember ? t.ConsequenceAdmin : t.ConsequenceAdminNotRemembered);
                     break;
                 case FreezeKind.BrowserDebug:
                     title = t.ConfirmReleaseTitle; yes = t.YesRelease;
@@ -47,13 +46,5 @@ namespace Fabx.Ui
             return new ConfirmView(title, name, Fmt.OrDash(subject.ImagePath), Fmt.Signer(subject, t), Fmt.OrDash(subject.Sha256), consequence, yes);
         }
 
-        public static ConfirmView ForNetwork(NetworkNoticeView n, bool wholeFolder, Texts t) => new(
-            wholeFolder ? t.ConfirmFolderTitle : t.ConfirmNetworkTitle,
-            Fmt.FileName(n.ImagePath),
-            Fmt.OrDash(n.ImagePath),
-            Fmt.Signer(n.Signer, n.SignatureState, n.ImagePath, t),
-            Fmt.OrDash(n.Sha256),
-            wholeFolder ? t.ConsequenceFolder(Fmt.Folder(n.ImagePath)) : t.ConsequenceNetwork,
-            wholeFolder ? t.YesAllowFolder : t.YesAllowInternet);
     }
 }

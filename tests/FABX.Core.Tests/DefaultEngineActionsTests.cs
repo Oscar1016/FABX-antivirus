@@ -35,7 +35,7 @@ namespace Fabx.Core.Tests
             var result = new DefaultEngineActions(new History(dir), net).QuarantineNetwork(Unsigned(@"C:\Users\ana\x.exe", pid: 999999));
             Assert.Equal(NetworkQuarantineResult.Blocked, result);
             Assert.Equal(new[] { @"C:\Users\ana\x.exe" }, net.Blocked);
-            Assert.Empty(new History(dir).ReadLast(10));   // the engine writes the outcome itself
+            Assert.Empty(new History(dir).ReadLastEntries(10));   // the engine writes the outcome itself
         }
 
         [Fact]
@@ -50,8 +50,8 @@ namespace Fabx.Core.Tests
             var dir = TempFiles.NewDir("h");
             var result = new DefaultEngineActions(new History(dir), net).SelfCheck(Array.Empty<string>());
             Assert.Equal(1, net.OrphanCalls);
-            Assert.Contains("2", Assert.Single(result.Alerts).Reason);
-            Assert.Empty(new History(dir).ReadLast(10));   // the engine writes what the self-check reports
+            Assert.Contains("2", Assert.Single(result).Reason);
+            Assert.Empty(new History(dir).ReadLastEntries(10));   // the engine writes what the self-check reports
         }
 
         [Fact] // review I3: renaming or deleting its own exe must not give a running program its internet back
@@ -72,17 +72,14 @@ namespace Fabx.Core.Tests
             var actions = new DefaultEngineActions(new History(dir), net);
             var first = actions.SelfCheck(Array.Empty<string>());
             var second = actions.SelfCheck(Array.Empty<string>());   // told once, not every few minutes
-            var told = Assert.Single(first.Alerts);
+            var told = Assert.Single(first);
             Assert.Contains("apagado", told.Reason);
             Assert.Equal(Verdict.AlertOnly, told.Verdict);
-            Assert.False(first.Enforcing);
-            Assert.Empty(second.Alerts);
-            Assert.False(second.Enforcing);
+            Assert.Empty(second);
             net.Enforcing = true;
             var back = actions.SelfCheck(Array.Empty<string>());
-            Assert.Contains("vuelve a aplicar", Assert.Single(back.Alerts).Reason);
-            Assert.True(back.Enforcing);
-            Assert.Empty(new History(dir).ReadLast(10));
+            Assert.Contains("vuelve a aplicar", Assert.Single(back).Reason);
+            Assert.Empty(new History(dir).ReadLastEntries(10));
         }
 
         [Fact] // with no program in quarantine there is nothing to warn about
@@ -90,8 +87,8 @@ namespace Fabx.Core.Tests
         {
             var net = new FakeNetwork { Enforcing = false };
             var dir = TempFiles.NewDir("h");
-            Assert.Empty(new DefaultEngineActions(new History(dir), net).SelfCheck(Array.Empty<string>()).Alerts);
-            Assert.Empty(new History(dir).ReadLast(10));
+            Assert.Empty(new DefaultEngineActions(new History(dir), net).SelfCheck(Array.Empty<string>()));
+            Assert.Empty(new History(dir).ReadLastEntries(10));
         }
 
         [Fact]
@@ -174,7 +171,7 @@ namespace Fabx.Core.Tests
             Assert.Equal(4242, first.Pid);
             Assert.Equal(@"C:\Users\ana\x.exe", first.ImagePath);
             Assert.Equal("AA", first.Sha256);
-            Assert.Equal("Unsigned", first.Signature);
+            Assert.Equal(SignatureState.Unsigned, first.Signature);
             Assert.Equal(@"C:\cebo", first.Resource);
             Assert.Equal(new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc), first.TimeUtc);
             Assert.Null(entries[1].Pid);

@@ -9,27 +9,20 @@ using Fabx.Core.Engine;
 namespace Fabx.Ui
 {
     /// <summary>
-    /// History, approvals (removable) and programs without internet (each one actionable), in one window. It shows what it is given
-    /// with <see cref="SetData"/>; the buttons raise <c>Chosen("removeApproval:&lt;approval id&gt;")</c> and
-    /// <c>Chosen("allowInternet|allowFolder|close:&lt;notice id&gt;")</c>. Exporting the history writes a CSV the user picks (the user
+    /// History and approvals (removable), in one window. It shows what it is given
+    /// with <see cref="SetData"/>; the button raises <c>Chosen("removeApproval:&lt;approval id&gt;")</c>. Exporting the history writes a CSV the user picks (the user
     /// name hidden); it touches no pipe. Esc closes the window.
     /// </summary>
     public sealed class HistoryWindow : ThemedForm
     {
         private readonly ListView _history;
         private readonly ListView _approvals;
-        private readonly ListView _notices;
         private readonly Button[] _tabs;
         private readonly Button _remove;
         private readonly Button _export;
-        private readonly Button _allowInternet;
-        private readonly Button _allowFolder;
-        private readonly Button _closeProgram;
         private List<HistoryEntry> _entries = new();
         private List<ApprovalView> _approvalData = new();
-        private List<NetworkNoticeView> _noticeData = new();
         private int _selectedApproval = -1;
-        private int _selectedNotice = -1;
         private bool _offline;
 
         protected override bool EscapeCloses => true;
@@ -43,7 +36,6 @@ namespace Fabx.Ui
             _offline = reason != null;
             Text = reason == null ? T.HistoryTitle : T.HistoryTitle + " — " + reason;
             _remove.Enabled = !_offline && _selectedApproval >= 0;
-            UpdateNoticeButtons();
         }
 
         public HistoryWindow(Texts texts, Theme? theme = null) : base(texts, theme)
@@ -56,15 +48,13 @@ namespace Fabx.Ui
             // Widths: >0 fixed (logical pixels), 0 fits the content, -1 takes the rest of the width.
             _history = NewList(new[] { 0, 280, 200, -1 }, T.ColDate, T.ColWhat, T.ColProgram, T.ColResource);
             _approvals = NewList(new[] { 0, -1, 0 }, T.ColKind, T.ColDetail, T.ColDate);
-            _notices = NewList(new[] { -1, 0, 0 }, T.ColProgram, T.ColKind, T.ColDate);
             _approvals.SelectedIndexChanged += (_, _) => SelectApprovalIndex(_approvals.SelectedIndices.Count > 0 ? _approvals.SelectedIndices[0] : -1);
-            _notices.SelectedIndexChanged += (_, _) => SelectNoticeIndex(_notices.SelectedIndices.Count > 0 ? _notices.SelectedIndices[0] : -1);
 
-            var names = new[] { T.TabHistory, T.TabApprovals, T.TabWithoutInternet };
-            var lists = new[] { _history, _approvals, _notices };
+            var names = new[] { T.TabHistory, T.TabApprovals };
+            var lists = new[] { _history, _approvals };
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(8, 8, 8, 0), BackColor = Color.Transparent };
-            _tabs = new Button[3];
-            for (var i = 0; i < 3; i++)
+            _tabs = new Button[names.Length];
+            for (var i = 0; i < names.Length; i++)
             {
                 var index = i;
                 _tabs[i] = MakeButton(names[i], primary: false);
@@ -81,36 +71,17 @@ namespace Fabx.Ui
             };
             _export = MakeButton(T.Export, primary: false);
             _export.Click += (_, _) => ExportHistory();
-            _allowInternet = NoticeButton(T.AllowInternet, Actions.AllowInternet, uac: true);
-            _allowFolder = NoticeButton(T.AllowFolderAlways, Actions.AllowFolder, uac: true);
-            _closeProgram = NoticeButton(T.CloseProgram, Actions.Close, uac: false);
             var closeButton = MakeButton(T.Close, primary: true);
             closeButton.Click += (_, _) => Close();
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8), BackColor = Color.Transparent };
             bottom.Controls.Add(closeButton);
             bottom.Controls.Add(_export);
             bottom.Controls.Add(_remove);
-            bottom.Controls.Add(_closeProgram);
-            bottom.Controls.Add(_allowFolder);
-            bottom.Controls.Add(_allowInternet);
 
             foreach (var list in lists) { list.Dock = DockStyle.Fill; Controls.Add(list); }
             Controls.Add(bottom);
             Controls.Add(top);
             ShowList(0);
-            UpdateNoticeButtons();
-        }
-
-        private Button NoticeButton(string text, string action, bool uac)
-        {
-            var button = MakeButton(text, primary: false, uac: uac);
-            button.Enabled = false;
-            button.Click += (_, _) =>
-            {
-                if (_selectedNotice >= 0 && _selectedNotice < _noticeData.Count)
-                    Choose(action + ":" + _noticeData[_selectedNotice].Id);
-            };
-            return button;
         }
 
         private readonly Dictionary<ListView, int[]> _widths = new();
@@ -181,7 +152,6 @@ namespace Fabx.Ui
         {
             _history.Visible = index == 0;
             _approvals.Visible = index == 1;
-            _notices.Visible = index == 2;
             for (var i = 0; i < _tabs.Length; i++)
             {
                 _tabs[i].BackColor = i == index ? Colors.Accent : Colors.ButtonBack;
@@ -189,40 +159,29 @@ namespace Fabx.Ui
             }
             _export.Visible = index == 0;
             _remove.Visible = index == 1;
-            _allowInternet.Visible = _allowFolder.Visible = _closeProgram.Visible = index == 2;
-            FitColumns(index == 0 ? _history : index == 1 ? _approvals : _notices);
+            FitColumns(index == 0 ? _history : _approvals);
         }
 
         /// <summary>The id of the approval selected in the list (null when none); the button "Quitar aprobación" acts on it.</summary>
         public string? SelectedApprovalId => _selectedApproval >= 0 && _selectedApproval < _approvalData.Count ? _approvalData[_selectedApproval].Id : null;
 
-        /// <summary>The id of the program without internet selected in the list (null when none).</summary>
-        public string? SelectedNoticeId => _selectedNotice >= 0 && _selectedNotice < _noticeData.Count ? _noticeData[_selectedNotice].Id : null;
-
         /// <summary>
         /// Replaces what the window shows. Entries come oldest first (as the service gives them); the newest is listed first.
-        /// The selected approval and program (by id) stay selected if they are still there, and the lists keep their scroll position.
+        /// The selected approval (by id) stays selected if it is still there, and the lists keep their scroll position.
         /// </summary>
-        public void SetData(IEnumerable<HistoryEntry> entries, IEnumerable<ApprovalView> approvals, IEnumerable<NetworkNoticeView> withoutInternet)
+        public void SetData(IEnumerable<HistoryEntry> entries, IEnumerable<ApprovalView> approvals)
         {
             var keepApproval = SelectedApprovalId;
-            var keepNotice = SelectedNoticeId;
-            var tops = new[] { TopIndex(_history), TopIndex(_approvals), TopIndex(_notices) };
+            var tops = new[] { TopIndex(_history), TopIndex(_approvals) };
             _entries = entries.ToList();
             _approvalData = approvals.ToList();
-            _noticeData = withoutInternet.ToList();
-            Fill(_history, Enumerable.Reverse(_entries).Select(HistoryRows.EntryForList).Select(r => (r.Cells, r.ToolTip)));
+            Fill(_history, Enumerable.Reverse(_entries).Select(e => HistoryRows.EntryForList(e, T)).Select(r => (r.Cells, r.ToolTip)));
             Fill(_approvals, _approvalData.Select(a => (HistoryRows.Approval(a, T), (string?)null)));
-            Fill(_notices, _noticeData.Select(n => (HistoryRows.Notice(n, T), string.IsNullOrWhiteSpace(n.ImagePath) ? null : Fmt.Visible(n.ImagePath))));
             SelectApprovalIndex(-1);
-            SelectNoticeIndex(-1);
             var a = keepApproval == null ? -1 : _approvalData.FindIndex(x => x.Id == keepApproval);
             if (a >= 0) { _approvals.Items[a].Selected = true; SelectApprovalIndex(a); }
-            var n = keepNotice == null ? -1 : _noticeData.FindIndex(x => x.Id == keepNotice);
-            if (n >= 0) { _notices.Items[n].Selected = true; SelectNoticeIndex(n); }
             RestoreTop(_history, tops[0]);
             RestoreTop(_approvals, tops[1]);
-            RestoreTop(_notices, tops[2]);
         }
 
         private static int TopIndex(ListView list) => list.IsHandleCreated && list.TopItem != null ? list.TopItem.Index : 0;
@@ -260,39 +219,10 @@ namespace Fabx.Ui
             SelectApprovalIndex(index);
         }
 
-        /// <summary>Shows the list of programs without internet.</summary>
-        public void ShowNotices() => ShowList(2);
-
-        /// <summary>Selects the program without internet at this position (the one the notice buttons act on) and shows that list.</summary>
-        public void SelectNotice(int index)
-        {
-            if (index < 0 || index >= _notices.Items.Count) return;
-            ShowList(2);
-            _notices.Items[index].Selected = true;
-            SelectNoticeIndex(index);
-        }
-
         private void SelectApprovalIndex(int index)
         {
             _selectedApproval = index;
             _remove.Enabled = index >= 0 && !_offline;
-        }
-
-        private void SelectNoticeIndex(int index)
-        {
-            _selectedNotice = index;
-            UpdateNoticeButtons();
-        }
-
-        /// <summary>The same buttons the toast offers for that program (dismissed ones too), minus "Mantener bloqueado".</summary>
-        private void UpdateNoticeButtons()
-        {
-            var ids = _selectedNotice >= 0 && _selectedNotice < _noticeData.Count
-                ? NoticeView.From(_noticeData[_selectedNotice], T).Actions.Select(a => a.Id).ToList()
-                : new List<string>();
-            _allowInternet.Enabled = !_offline && ids.Contains(Actions.AllowInternet);
-            _allowFolder.Enabled = !_offline && ids.Contains(Actions.AllowFolder);
-            _closeProgram.Enabled = !_offline && ids.Contains(Actions.Close);
         }
 
         private void ExportHistory()

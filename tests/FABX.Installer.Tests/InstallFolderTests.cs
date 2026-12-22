@@ -85,11 +85,11 @@ namespace Fabx.Installer.Tests
             {
                 FileExists = p => p.Equals(@"C:\Program Files\FABX\FABX.Service.exe", StringComparison.OrdinalIgnoreCase),
                 ProgramFilesFolder = ProgramFiles,
-                Run = (exe, args, _) => { runs.Add(exe + "|" + args); return new ProcessResult(true, 0, args == "--pending" ? "[]" : "ok", "", false); },
+                Run = (exe, args, _) => { runs.Add(exe + "|" + args); return new ProcessResult(true, 0, args.StartsWith("--pending") ? "[]" : "ok", "", false); },
                 EndHelpers = f => ended.Add(f),
             };
             UninstallCleanupRunner.Run(new CleanupData { InstallFolder = "", UiLevel = 2 }, env);
-            Assert.Equal(new[] { @"C:\Program Files\FABX\FABX.Service.exe|--pending", @"C:\Program Files\FABX\FABX.Service.exe|--uninstall-cleanup --close" }, runs);
+            Assert.Equal(new[] { @"C:\Program Files\FABX\FABX.Service.exe|--pending --lang es", @"C:\Program Files\FABX\FABX.Service.exe|--uninstall-cleanup --close --lang es" }, runs);
             Assert.Equal(new[] { @"C:\Program Files\FABX\" }, ended);
             Assert.All(runs, r => Assert.True(Path.IsPathRooted(r.Split('|')[0])));
         }

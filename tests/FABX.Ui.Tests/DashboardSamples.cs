@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Fabx.Core.Engine;
+using Fabx.Core.Localization;
 
 namespace Fabx.Ui.Tests
 {
@@ -12,11 +13,12 @@ namespace Fabx.Ui.Tests
 
         public static readonly string[] Names = { "protected", "attention", "offline" };
 
-        public static List<AlertView> Alerts(int count) => Enumerable.Range(0, count).Select(i => new AlertView
+        public static List<AlertView> Alerts(int count) => Enumerable.Range(0, count).Select(i =>
         {
-            Seq = i + 1,
-            TimeUtc = Now.AddMinutes(-(count - i) * 7),
-            Reason = i % 2 == 0 ? "Un programa firmado (Acme Backup) leyó contraseñas de Chrome; no se congela." : "Un programa firmado (Acme Backup) abrió un cebo: cartera Exodus; no se congela.",
+            var reason = i % 2 == 0
+                ? Reasons.SignedGuarded.With("Acme Backup", "contraseñas de Chrome")
+                : Reasons.SignedDecoy.With("Acme Backup", "cartera Exodus");
+            return new AlertView { Seq = i + 1, TimeUtc = Now.AddMinutes(-(count - i) * 7), Reason = reason.Es, Code = reason.Code, Args = reason.Args };
         }).ToList();
 
         public static EngineStatus Status(string name)
@@ -25,17 +27,8 @@ namespace Fabx.Ui.Tests
             {
                 Decoys = 9, GuardedFiles = 14, FreezingEnabled = true, RecentAlerts = Alerts(4),
             };
-            status.WithoutInternet.Add(new NetworkNoticeView { Id = "n0", ImagePath = @"C:\Users\ana\Downloads\Tool.exe", Enforced = true });
-            switch (name)
-            {
-                case "attention":
-                    status.Frozen.Add(new FrozenGroupView { Group = "g1", Culprit = new MemberView { ImagePath = @"C:\Users\ana\Downloads\Hack.exe" } });
-                    break;
-                case "protected":
-                    status.WithoutInternet[0].Dismissed = true;
-                    break;
-            }
-            if (name == "attention") status.WithoutInternet[0].Dismissed = false;
+            if (name == "attention")
+                status.Frozen.Add(new FrozenGroupView { Group = "g1", Culprit = new MemberView { ImagePath = @"C:\Users\ana\Downloads\Hack.exe" } });
             return status;
         }
 

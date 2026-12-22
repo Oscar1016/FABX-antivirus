@@ -103,7 +103,6 @@ namespace Fabx.Service.Tests
             using var rig = new Rig(withDecoy: false, oldNotice: true);   // as if 0.2.0 had left the stealer without internet
             var firewall = new WindowsFirewallQuarantine(rig.Group);
             Assert.DoesNotContain(rig.StealerExe, firewall.BlockedPaths()!, StringComparer.OrdinalIgnoreCase);
-            Assert.Empty(rig.Status().WithoutInternet);
             Assert.Empty(new StateStore(rig.State).Load().NetworkNotices);
             Assert.Contains("vuelve a tener internet", File.ReadAllText(Path.Combine(rig.State, "history.jsonl")));
         }
@@ -148,7 +147,6 @@ namespace Fabx.Service.Tests
             var answer = rig.Pipe(Rig.Approve, Ops.Status, null);   // a frozen helper never answers: the call gives up after 40 s
             Assert.True(answer.Response?.Ok == true, answer.Describe());
             Assert.Empty(rig.Status().Frozen);
-            Assert.Empty(rig.Status().WithoutInternet);
         }
 
         /// <summary>One console FABX with its clients and its stealer; everything it started is undone on dispose.</summary>

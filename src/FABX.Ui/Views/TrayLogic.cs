@@ -66,18 +66,14 @@ namespace Fabx.Ui
 
         /// <summary>
         /// Whether an id can travel as one quoted argv token: not empty, no quote, no control character and no trailing backslash (it
-        /// would escape the closing quote). Inner backslashes are fine: path-keyed notice ids have them. The tray and the helper share it.
+        /// would escape the closing quote). Inner backslashes are fine. The tray and the helper share it.
         /// </summary>
         public static bool IsSafeId(string id) => id.Length > 0 && id[id.Length - 1] != '\\' && !id.Any(c => c == '"' || char.IsControl(c));
 
         /// <summary>
-        /// The arguments for <c>FABX.Approve.exe</c>: the verb, the id as one quoted token and optionally <c>--folder</c>. Null when the
+        /// The arguments for <c>FABX.Approve.exe</c>: <c>release</c> and the id as one quoted token. Null when the
         /// id could not be one single safe token (see <see cref="IsSafeId"/>: empty, a quote, a trailing backslash or a control character).
         /// </summary>
-        public static string? ApproveArguments(string verb, string id, bool folder)
-        {
-            if (!IsSafeId(id)) return null;
-            return verb + " \"" + id + "\"" + (folder ? " --folder" : "");
-        }
+        public static string? ApproveArguments(string id) => IsSafeId(id) ? "release \"" + id + "\"" : null;
     }
 }

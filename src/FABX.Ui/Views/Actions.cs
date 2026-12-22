@@ -5,9 +5,6 @@ namespace Fabx.Ui
     {
         public const string Close = "close";
         public const string Allow = "allow";
-        public const string AllowInternet = "allowInternet";
-        public const string AllowFolder = "allowFolder";
-        public const string KeepBlocked = "keepBlocked";
         public const string Yes = "yes";
         public const string Cancel = "cancel";
         /// <summary>Followed by ":" and the approval id.</summary>

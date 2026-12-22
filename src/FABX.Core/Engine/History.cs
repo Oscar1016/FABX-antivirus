@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using Fabx.Core.Identity;
 
 namespace Fabx.Core.Engine
 {
@@ -46,18 +47,6 @@ namespace Fabx.Core.Engine
                 if (current.Exists && current.Length + bytes.Length > _maxFileBytes) Rotate();
                 using var stream = new FileStream(FilePath(0), FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
                 stream.Write(bytes, 0, bytes.Length);
-            }
-        }
-
-        /// <summary>The last <paramref name="n"/> lines, oldest first (reaching into older files if needed).</summary>
-        public IReadOnlyList<string> ReadLast(int n)
-        {
-            lock (_gate)
-            {
-                var lines = new List<string>();
-                for (var i = 0; i < KeptFiles && lines.Count < n; i++)
-                    lines.InsertRange(0, ReadLines(FilePath(i)));
-                return lines.Skip(Math.Max(0, lines.Count - n)).ToList();
             }
         }
 
@@ -147,14 +136,6 @@ namespace Fabx.Core.Engine
                 if (File.Exists(FilePath(i))) File.Move(FilePath(i), FilePath(i + 1));
         }
 
-        private static IEnumerable<string> ReadLines(string path)
-        {
-            if (!File.Exists(path)) return Array.Empty<string>();
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream, Utf8);
-            return reader.ReadToEnd().Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
-        }
-
         private static string ToJson(EngineAlert a)
         {
             var line = new HistoryEntry
@@ -165,9 +146,11 @@ namespace Fabx.Core.Engine
                 Pid = a.Who?.Pid,
                 ImagePath = a.Who?.ImagePath,
                 Sha256 = a.Who?.Sha256,
-                Signature = a.Who?.Signature.State.ToString(),
+                Signature = a.Who?.Signature.State,
                 Signer = a.Who?.Signature.Signer,
                 Resource = a.Resource,
+                Code = a.Code,
+                Args = a.Args,
             };
             using var stream = new MemoryStream();
             Serializer.WriteObject(stream, line);
@@ -185,8 +168,12 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "pid", Order = 3, EmitDefaultValue = false)] public int? Pid { get; set; }
         [DataMember(Name = "imagePath", Order = 4, EmitDefaultValue = false)] public string? ImagePath { get; set; }
         [DataMember(Name = "sha256", Order = 5, EmitDefaultValue = false)] public string? Sha256 { get; set; }
-        [DataMember(Name = "signature", Order = 6, EmitDefaultValue = false)] public string? Signature { get; set; }
+        [DataMember(Name = "signature", Order = 6, EmitDefaultValue = false)] private string? _signature;
+        public SignatureState? Signature { get => SignatureStates.Parse(_signature); set => _signature = value?.ToString(); }
         [DataMember(Name = "signer", Order = 7, EmitDefaultValue = false)] public string? Signer { get; set; }
         [DataMember(Name = "resource", Order = 8, EmitDefaultValue = false)] public string? Resource { get; set; }
+        /// <summary>The message of <see cref="Reason"/> in the catalog (<see cref="Localization.Reasons"/>); null in lines written before there was one.</summary>
+        [DataMember(Name = "code", Order = 9, EmitDefaultValue = false)] public string? Code { get; set; }
+        [DataMember(Name = "args", Order = 10, EmitDefaultValue = false)] public string[]? Args { get; set; }
     }
 }

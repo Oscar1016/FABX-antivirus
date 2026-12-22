@@ -10,8 +10,7 @@ namespace Fabx.Core.State
     {
         /// <summary>
         /// A validly signed program is approved by signer + exe name (it survives updates); an unsigned or
-        /// invalidly signed one only by its exact hash (an updated file is asked about again). Network
-        /// approvals also cover every program inside an approved folder.
+        /// invalidly signed one only by its exact hash (an updated file is asked about again).
         /// </summary>
         public static bool IsApproved(FabxState state, ApprovalKind kind, ProcessIdentity who, string? resource) =>
             Find(state, kind, who, resource) != null;
@@ -25,8 +24,7 @@ namespace Fabx.Core.State
                 a.Kind == kind
                 && (resource is null || Same(a.Resource, resource))
                 && ((signed && Same(a.Signer, who.Signature.Signer) && Same(a.ExeName, exe))
-                    || (!signed && Same(a.Sha256, who.Sha256))
-                    || (kind == ApprovalKind.Network && (a.Folder is { Length: > 0 } folder && PathRules.IsInsideFolder(who.ImagePath, folder)))));
+                    || (!signed && Same(a.Sha256, who.Sha256))));
         }
 
         /// <summary>The approval that matches this program from now on, chosen by its signature.</summary>

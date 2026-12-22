@@ -65,6 +65,7 @@ namespace Fabx.Installer.Actions
                     InstallFolder = session["InstallFolder"],
                     PendingProperty = session["FABX_PENDING"],
                     UiLevel = level,
+                    Language = CleanupData.LanguageOf(session["ProductLanguage"]),
                     Texts = texts,
                 };
                 var custom = new CustomActionData();

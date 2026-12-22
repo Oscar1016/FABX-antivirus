@@ -4,6 +4,8 @@ using Fabx.Core.Identity;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Session;
 
+using Fabx.Core.Localization;
+
 namespace Fabx.Core.Processes
 {
     /// <param name="Pid">The new process.</param>
@@ -78,7 +80,7 @@ namespace Fabx.Core.Processes
                     // Process() returns when the session stops: fine on Dispose, a problem otherwise.
                     bool stopping;
                     lock (_gate) stopping = !ReferenceEquals(_session, session);
-                    if (!stopping) Report(new InvalidOperationException($"La sesión ETW {_sessionName} se detuvo."));
+                    if (!stopping) Report(Reasons.Attach(new InvalidOperationException(Reasons.EtwStopped.With(_sessionName).Es), Reasons.EtwStopped.With(_sessionName)));
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
                 finally { _alive = false; }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.Serialization;
+using Fabx.Core.Identity;
 
 namespace Fabx.Core.State
 {
@@ -9,9 +10,9 @@ namespace Fabx.Core.State
     {
         /// <summary>May read this decoy or guarded file.</summary>
         [EnumMember] Resource,
-        /// <summary>May use the internet (layer 3).</summary>
+        /// <summary>Kept so approvals made by 0.2.x load and can be removed: nothing asks for it any more.</summary>
         [EnumMember] Network,
-        /// <summary>May run elevated without a valid signature.</summary>
+        /// <summary>Kept so approvals made by 0.2.x load and can be removed: nothing asks for it any more.</summary>
         [EnumMember] AdminRun,
     }
 
@@ -26,7 +27,7 @@ namespace Fabx.Core.State
         [DataMember(Name = "sha256")] public string? Sha256 { get; set; }
         [DataMember(Name = "signer")] public string? Signer { get; set; }
         [DataMember(Name = "exeName")] public string? ExeName { get; set; }
-        /// <summary>Network approvals only: every program inside this folder.</summary>
+        /// <summary>Network approvals of 0.2.x only: every program inside this folder.</summary>
         [DataMember(Name = "folder")] public string? Folder { get; set; }
         [DataMember(Name = "createdUtc")] public DateTime CreatedUtc { get; set; }
     }
@@ -66,6 +67,9 @@ namespace Fabx.Core.State
         [DataMember(Name = "startTimeUtc")] public DateTime StartTimeUtc { get; set; }
         [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+        /// <summary><see cref="Reason"/> in the message catalog; null in state files written before there was one.</summary>
+        [DataMember(Name = "code", EmitDefaultValue = false)] public string? Code { get; set; }
+        [DataMember(Name = "args", EmitDefaultValue = false)] public string[]? Args { get; set; }
         [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get; set; }
         /// <summary>"pid-start ticks (UTC)" of the culprit. Empty in Plan 3 state files: each member is its own group.</summary>
         [DataMember(Name = "group")] public string Group { get; set; } = "";
@@ -76,7 +80,8 @@ namespace Fabx.Core.State
         [DataMember(Name = "resourceLabel")] public string? ResourceLabel { get; set; }
         [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
         [DataMember(Name = "signer")] public string? Signer { get; set; }
-        [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
+        [DataMember(Name = "signatureState")] private string? _signatureState;
+        public SignatureState? SignatureState { get => SignatureStates.Parse(_signatureState); set => _signatureState = SignatureStates.TextOf(value); }
         /// <summary>-1 when it could not be read.</summary>
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
 
@@ -86,7 +91,8 @@ namespace Fabx.Core.State
         [DataMember(Name = "parentImagePath")] public string ParentImagePath { get; set; } = "";
         [DataMember(Name = "parentSha256")] public string ParentSha256 { get; set; } = "";
         [DataMember(Name = "parentSigner")] public string? ParentSigner { get; set; }
-        [DataMember(Name = "parentSignatureState")] public string ParentSignatureState { get; set; } = "";
+        [DataMember(Name = "parentSignatureState")] private string? _parentSignatureState;
+        public SignatureState? ParentSignatureState { get => SignatureStates.Parse(_parentSignatureState); set => _parentSignatureState = SignatureStates.TextOf(value); }
 
         /// <summary>FABX cut this member's program off the internet (a firewall rule for <see cref="ImagePath"/>) when it froze it: the rule goes when the group ends.</summary>
         [DataMember(Name = "networkBlocked")] public bool NetworkBlocked { get; set; }
@@ -101,8 +107,8 @@ namespace Fabx.Core.State
         [OnDeserializing]
         private void SetDefaults(StreamingContext _)
         {
-            ImagePath = Reason = Group = Sha256 = SignatureState = "";
-            ParentImagePath = ParentSha256 = ParentSignatureState = "";
+            ImagePath = Reason = Group = Sha256 = "";
+            ParentImagePath = ParentSha256 = "";
             SessionId = -1;
         }
     }
@@ -153,7 +159,8 @@ namespace Fabx.Core.State
         private List<string>? _paths;
         [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
         [DataMember(Name = "signer")] public string? Signer { get; set; }
-        [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
+        [DataMember(Name = "signatureState")] private string? _signatureState;
+        public SignatureState? SignatureState { get => SignatureStates.Parse(_signatureState); set => _signatureState = SignatureStates.TextOf(value); }
         /// <summary>The user chose "Mantener bloqueado": still listed, no new warning.</summary>
         [DataMember(Name = "dismissed")] public bool Dismissed { get; set; }
         /// <summary>False when the rule exists but does not apply (the firewall is off): the program still has internet.</summary>
@@ -166,12 +173,12 @@ namespace Fabx.Core.State
         [OnDeserializing]
         private void SetDefaults(StreamingContext _)
         {
-            Id = ImagePath = Sha256 = SignatureState = Reason = "";
+            Id = ImagePath = Sha256 = Reason = "";
             SessionId = -1;
         }
     }
 
-    /// <summary>A firewall rule that "Permitir internet" meant to remove but could not: the self-check retries exactly this path.</summary>
+    /// <summary>A firewall rule that FABX meant to remove but could not: the self-check retries exactly this path.</summary>
     [DataContract]
     public sealed class PendingUnblock
     {

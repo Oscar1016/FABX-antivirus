@@ -7,6 +7,8 @@ using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Parsers.Kernel;
 using Microsoft.Diagnostics.Tracing.Session;
 
+using Fabx.Core.Localization;
+
 namespace Fabx.Core.Watching
 {
     /// <param name="Pid">The process that opened the file.</param>
@@ -126,7 +128,7 @@ namespace Fabx.Core.Watching
                 // Process() returns when the session stops: fine on Dispose, a problem otherwise.
                 bool stopping;
                 lock (_gate) stopping = !ReferenceEquals(_session, session);
-                if (!stopping) Report(new InvalidOperationException($"La sesión ETW {_sessionName} se detuvo."));
+                if (!stopping) Report(Reasons.Attach(new InvalidOperationException(Reasons.EtwStopped.With(_sessionName).Es), Reasons.EtwStopped.With(_sessionName)));
             }
             catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
             finally { _alive = false; }

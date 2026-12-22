@@ -35,7 +35,7 @@ namespace Fabx.Installer.Tests
                 {
                     Runs.Add(exe + "|" + args);
                     Order.Add(args.Split(' ')[0]);
-                    return args == "--pending" ? Pending : Cleanup;
+                    return args.StartsWith("--pending") ? Pending : Cleanup;
                 },
             };
         }
@@ -62,7 +62,7 @@ namespace Fabx.Installer.Tests
             UninstallCleanupRunner.Run(Data(), f.Env());
             Assert.Empty(f.Messages);
             Assert.Equal(new[] { "--pending", "end", "--uninstall-cleanup" }, f.Order);
-            Assert.Equal(new[] { Folder + "FABX.Service.exe|--pending", Folder + "FABX.Service.exe|--uninstall-cleanup --close" }, f.Runs);
+            Assert.Equal(new[] { Folder + "FABX.Service.exe|--pending --lang es", Folder + "FABX.Service.exe|--uninstall-cleanup --close --lang es" }, f.Runs);
             Assert.Equal(new[] { Folder }, f.Ended);
         }
 
@@ -76,7 +76,7 @@ namespace Fabx.Installer.Tests
                 var question = Assert.Single(f.Messages);
                 Assert.Equal(MessageKind.Question, question.Kind);
                 Assert.Equal("many 2 a.exe, b.exe", question.Text);
-                Assert.Equal(Folder + "FABX.Service.exe|--uninstall-cleanup " + verb, f.Runs.Last());
+                Assert.Equal(Folder + "FABX.Service.exe|--uninstall-cleanup " + verb + " --lang es", f.Runs.Last());
                 // the question comes before the helpers are ended and before the cleanup
                 Assert.Equal(new[] { "--pending", "message", "end", "--uninstall-cleanup" }, f.Order);
             }
@@ -109,7 +109,7 @@ namespace Fabx.Installer.Tests
             var f = new Fake { Pending = new ProcessResult(true, exit, "[{\"name\":\"a.exe\"}]", "No se puede saber", false) };
             UninstallCleanupRunner.Run(Data(), f.Env());
             Assert.Empty(f.Messages);
-            Assert.EndsWith("--uninstall-cleanup --close", f.Runs.Last());
+            Assert.EndsWith("--uninstall-cleanup --close --lang es", f.Runs.Last());
         }
 
         [Fact]
@@ -120,7 +120,7 @@ namespace Fabx.Installer.Tests
                 var f = new Fake { Pending = r };
                 UninstallCleanupRunner.Run(Data(), f.Env());
                 Assert.Empty(f.Messages);
-                Assert.EndsWith("--close", f.Runs.Last());
+                Assert.EndsWith("--close --lang es", f.Runs.Last());
             }
         }
 
@@ -130,7 +130,7 @@ namespace Fabx.Installer.Tests
             var f = new Fake { Pending = Json("a.exe"), Quarantine = 3 };
             UninstallCleanupRunner.Run(Data("resume"), f.Env());
             Assert.Empty(f.Messages);
-            Assert.EndsWith("--uninstall-cleanup --resume", f.Runs.Last());
+            Assert.EndsWith("--uninstall-cleanup --resume --lang es", f.Runs.Last());
         }
 
         [Fact]
@@ -139,7 +139,7 @@ namespace Fabx.Installer.Tests
             var f = new Fake { Pending = Json("a.exe"), Quarantine = 3 };
             UninstallCleanupRunner.Run(Data(ui: 2), f.Env());
             Assert.Empty(f.Messages);
-            Assert.EndsWith("--uninstall-cleanup --close", f.Runs.Last());
+            Assert.EndsWith("--uninstall-cleanup --close --lang es", f.Runs.Last());
         }
 
         [Fact]

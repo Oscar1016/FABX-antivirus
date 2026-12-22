@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using Fabx.Core.Ipc;
+using Fabx.Core.Localization;
 
 namespace Fabx.Service
 {
@@ -17,14 +18,14 @@ namespace Fabx.Service
 
         private readonly string _folder;
         private readonly bool _checkAccess;
-        private readonly Action<string>? _report;
+        private readonly Action<ReasonText>? _report;
         private readonly object _gate = new();
         private readonly Stopwatch _clock = Stopwatch.StartNew();   // monotonic: a changed system clock never keeps an old check alive
         private TimeSpan? _checkedAt;
         private bool _safe;
         private bool _said;
 
-        private TrustedFolder(string folder, bool checkAccess, Action<string>? report)
+        private TrustedFolder(string folder, bool checkAccess, Action<ReasonText>? report)
         {
             // Windows reports image paths with long names: a folder given with 8.3 names would never match.
             _folder = FolderAccess.LongPath(Path.GetFullPath(folder)).TrimEnd('\\', '/');
@@ -33,7 +34,7 @@ namespace Fabx.Service
         }
 
         /// <summary>The folder of the running service: it must be writable by administrators only, and if it is not, it is said once.</summary>
-        public static TrustedFolder OfService(string? directory = null, Action<string>? report = null) =>
+        public static TrustedFolder OfService(string? directory = null, Action<ReasonText>? report = null) =>
             new(directory ?? AppDomain.CurrentDomain.BaseDirectory, true, report);
 
         /// <summary>Tests only: the folder is trusted as it is.</summary>
@@ -48,7 +49,7 @@ namespace Fabx.Service
                 if (!safe && !_said)
                 {
                     _said = true;
-                    _report?.Invoke("la bandeja solo se conecta a un FABX instalado en Program Files");
+                    _report?.Invoke(Reasons.OnlyProgramFiles.With());
                 }
                 return safe ? Authorization.LevelOf(peer, _folder) : PeerLevel.Refused;
             }

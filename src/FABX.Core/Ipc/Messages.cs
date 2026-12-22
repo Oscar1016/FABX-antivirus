@@ -5,6 +5,7 @@ using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using Fabx.Core.Engine;
+using Fabx.Core.Localization;
 
 namespace Fabx.Core.Ipc
 {
@@ -14,8 +15,7 @@ namespace Fabx.Core.Ipc
     {
         [DataMember(Name = "op")] public string Op { get; set; } = "";
         [DataMember(Name = "id", EmitDefaultValue = false)] public string? Id { get; set; }
-        [DataMember(Name = "wholeFolder")] public bool WholeFolder { get; set; }
-        /// <summary>For <c>allow-network</c>: the program path the confirmation showed; the engine refuses if the notice changed since.</summary>
+        /// <summary>For <c>release-group</c>: the program path the confirmation showed; the engine refuses if the group's subject changed since.</summary>
         [DataMember(Name = "expectedPath", EmitDefaultValue = false)] public string? ExpectedPath { get; set; }
         /// <summary>-1 (the default): answer now. Otherwise <c>status</c> waits (up to 25 s) for a version newer than this.</summary>
         [DataMember(Name = "afterVersion")] public long AfterVersion { get; set; } = -1;
@@ -42,20 +42,14 @@ namespace Fabx.Core.Ipc
         public const string Status = "status";
         public const string History = "history";
         public const string CloseGroup = "close-group";
-        public const string KeepBlocked = "keep-blocked";
-        public const string CloseProgram = "close-program";
         public const string RemoveApproval = "remove-approval";
         public const string ReleaseGroup = "release-group";
-        public const string AllowNetwork = "allow-network";
 
         /// <summary>The service's answer to a client it does not accept (not run from FABX's own protected folder): the tray words it apart from "not running".</summary>
-        public const string NotRecognizedError = "cliente no reconocido";
+        public const string NotRecognizedError = Reasons.NotRecognizedEs;
 
-        /// <summary>The error of <c>allow-network</c> when the notice is no longer the path the confirmation showed; the helper compares it.</summary>
-        public const string ChangedError = "ha cambiado";
-
-        /// <summary>The error of <c>allow-network</c> when the approval is saved but a firewall rule could not be removed now (the self-check removes it later); the helper words it.</summary>
-        public const string RuleLeftError = "aprobado; regla pendiente";
+        /// <summary>The error of <c>release-group</c> when the group's subject is no longer the path the confirmation showed; the helper compares it.</summary>
+        public const string ChangedError = Reasons.ChangedEs;
 
         /// <summary>The lowest level that may do <paramref name="op"/>; null when the operation does not exist.</summary>
         public static PeerLevel? MinLevel(string? op)
@@ -65,21 +59,18 @@ namespace Fabx.Core.Ipc
                 case Status:
                 case History:
                 case CloseGroup:
-                case KeepBlocked:
-                case CloseProgram:
                 case RemoveApproval:
                     return PeerLevel.Tray;
                 case ReleaseGroup:
-                case AllowNetwork:
                     return PeerLevel.Elevated;
                 default:
                     return null;
             }
         }
 
-        /// <summary>Whether the operation names a group, a notice or an approval.</summary>
+        /// <summary>Whether the operation names a group or an approval.</summary>
         public static bool NeedsId(string op) =>
-            op == CloseGroup || op == KeepBlocked || op == CloseProgram || op == RemoveApproval || op == ReleaseGroup || op == AllowNetwork;
+            op == CloseGroup || op == RemoveApproval || op == ReleaseGroup;
     }
 
     public enum PeerLevel { Refused = 0, Tray = 1, Elevated = 2 }

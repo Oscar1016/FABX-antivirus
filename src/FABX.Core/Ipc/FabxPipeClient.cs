@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using Fabx.Core.Localization;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.ExceptionServices;
@@ -63,12 +65,12 @@ namespace Fabx.Core.Ipc
 
             var image = PipePeers.ServerImageOf(pipe);
             if (image == null || !string.Equals(image, _expectedServerImage, StringComparison.OrdinalIgnoreCase))
-                throw new UntrustedServerException("el canal de FABX lo sirve otro programa: " + (image ?? "desconocido"));
+                throw new UntrustedServerException(Local(Reasons.ServedByOther.With((object?)image ?? Reasons.UnknownName.With())));
 
             // The server's owner: the service (SYSTEM) or an elevated console run (Administrators) creates the pipe, nobody else.
             var owner = PipePeers.ServerOwnerOf(pipe);
             if (owner == null || !(owner == "S-1-5-18" || owner == "S-1-5-32-544" || (_extraTrustedOwner != null && owner == _extraTrustedOwner)))
-                throw new UntrustedServerException("el canal de FABX es de otro usuario: " + (owner ?? "desconocido"));
+                throw new UntrustedServerException(Local(Reasons.ChannelOfOtherUser.With((object?)owner ?? Reasons.UnknownName.With())));
 
             BeforeWrite?.Invoke(pipe);
             // The server may answer and close before reading anything (a client it refuses, or one over its connection limit): then the
@@ -87,8 +89,11 @@ namespace Fabx.Core.Ipc
             {
                 throw new AnswerLostException(e.Message, e);   // the write finished: the server had the request
             }
-            return Messages.ParseResponse(bytes) ?? throw new AnswerLostException("respuesta no válida", new IOException("respuesta no válida"));
+            return Messages.ParseResponse(bytes) ?? throw new AnswerLostException(Local(Reasons.BadAnswer.With()), new IOException(Local(Reasons.BadAnswer.With())));
         }
+
+        // These are read by the tray and the helper on their own side: in the user's language from the start.
+        private static string Local(ReasonText reason) => reason.In(CultureInfo.CurrentUICulture);
 
         private static TimeSpan Left(DateTime deadline)
         {

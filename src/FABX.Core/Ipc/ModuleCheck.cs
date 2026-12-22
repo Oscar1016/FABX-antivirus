@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using Fabx.Core.Localization;
 using Fabx.Core.Native;
 using Fabx.Core.Rules;
 
@@ -14,7 +15,7 @@ namespace Fabx.Core.Ipc
     /// </summary>
     public static class ModuleCheck
     {
-        public const string Refusal = "el ayudante tiene cargado código de fuera de Windows y de FABX";
+        public const string Refusal = Reasons.ForeignCodeEs;
 
         /// <summary>
         /// The module paths that are not acceptable: a path a standard user can write (<see cref="PathRules.IsUserWritable"/>) and that
@@ -86,7 +87,7 @@ namespace Fabx.Core.Ipc
         public static IReadOnlyList<string> Offenders(int pid, string trustedFolder, DateTime? acceptedUtc = null)
         {
             var modules = ModulesOf(pid, acceptedUtc);
-            if (modules == null) return new[] { "(no se pueden leer los módulos del proceso)" };
+            if (modules == null) return new[] { Reasons.ModulesUnreadable.With().Es };
             return ForeignModules(modules, trustedFolder);
         }
 

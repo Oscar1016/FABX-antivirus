@@ -7,6 +7,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using Fabx.Core.Config;
+using Fabx.Core.Localization;
 
 namespace Fabx.FakeStealer
 {
@@ -30,25 +31,24 @@ namespace Fabx.FakeStealer
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FABX", "config", "fabx.json");
             var testFile = ArgValue(args, "--test-file")
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FABX-Prueba", "archivo-vigilado.txt");
+            // The Windows UI language; --lang es|en overrides it (tests read the Spanish lines on an English CI).
+            var language = ArgValue(args, "--lang");
+            _culture = language is null ? CultureInfo.CurrentUICulture : new CultureInfo(language == "es" ? "es" : "en");
             var waitMs = int.TryParse(ArgValue(args, "--wait-ms"), NumberStyles.None, CultureInfo.InvariantCulture, out var w) ? w : 2000;
 
-            Say("Ladrón falso de FABX: inofensivo. No lee ni envía datos reales.");
-            Say("Reuniendo datos…");
+            Say(Reasons.FakeHarmless.With());
+            Say(Reasons.FakeGathering.With());
             Thread.Sleep(waitMs);
 
             // FABX does not cut a new program's internet by precaution: what stops a thief is the freeze when it touches a secret.
             var code = TryConnect();
-            Say(code == 0
-                ? "Internet: la conexión de prueba se abrió (no envío nada). FABX no corta el internet a los programas nuevos por precaución."
-                : code == WsaeAccess
-                    ? "Internet: el firewall de Windows rechazó la conexión de prueba (ninguna regla de FABX: ya no corta el internet por precaución)."
-                    : $"Internet: la conexión de prueba no llegó a ningún sitio ({code}), como era de esperar. FABX no corta el internet a los programas nuevos por precaución.");
-            Say("Lo que me para es tocar tus secretos: un archivo protegido o un cebo. FABX me congela desde el primer día, sin periodo de aprendizaje.");
+            Say(code == 0 ? Reasons.FakeConnected.With() : code == WsaeAccess ? Reasons.FakeRefused.With() : Reasons.FakeNowhere.With(code));
+            Say(Reasons.FakeWhatStops.With());
 
             ReadOwnTestFile(testFile);
-            Say("Capa 2: he leído el archivo vigilado de prueba; FABX debería congelarme ahora (soy un programa sin firma).");
+            Say(Reasons.FakeReadFile.With());
             Thread.Sleep(3000);
-            Say("Capa 2: sigo funcionando: FABX no me congeló.");
+            Say(Reasons.FakeStillRunning.With());
 
             OpenFirstDecoy(configPath);
             return 0;
@@ -79,7 +79,7 @@ namespace Fabx.FakeStealer
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                Say($"Capa 2: no pude usar el archivo de prueba ({e.Message}).");
+                Say(Reasons.FakeNoTestFile.With(e.Message));
             }
         }
 
@@ -94,26 +94,28 @@ namespace Fabx.FakeStealer
                 foreach (var path in PathPattern.Expand(decoy.Path, profile))
                 {
                     if (!File.Exists(path)) continue;
-                    Say($"Capa 1: abriendo el cebo {decoy.Label}…");
+                    Say(Reasons.FakeOpeningDecoy.With(decoy.Label));
                     try
                     {
                         // FABX holds this open until it has frozen us: opening is enough, nothing is read.
                         using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { }
-                        Say("Capa 1: he podido abrir el cebo (FABX no me congeló).");
+                        Say(Reasons.FakeOpenedDecoy.With());
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
-                        Say($"Capa 1: no pude abrir el cebo ({e.Message}).");
+                        Say(Reasons.FakeCannotOpenDecoy.With(e.Message));
                     }
                     return;
                 }
             }
-            Say("Capa 1: no encontré ningún cebo (¿está FABX instalado?)");
+            Say(Reasons.FakeNoDecoy.With());
         }
 
-        private static void Say(string line)
+        private static CultureInfo _culture = CultureInfo.CurrentUICulture;
+
+        private static void Say(ReasonText line)
         {
-            Console.WriteLine(line);
+            Console.WriteLine(line.In(_culture));
             Console.Out.Flush();
         }
 

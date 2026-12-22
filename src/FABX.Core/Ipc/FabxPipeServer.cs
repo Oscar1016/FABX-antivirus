@@ -8,6 +8,8 @@ using System.Threading;
 using Fabx.Core.Native;
 using Microsoft.Win32.SafeHandles;
 
+using Fabx.Core.Localization;
+
 namespace Fabx.Core.Ipc
 {
     /// <summary>
@@ -50,7 +52,7 @@ namespace Fabx.Core.Ipc
         private readonly string _name;
         private readonly Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> _handle;
         private readonly Func<PeerInfo, PeerLevel> _level;
-        private readonly Action<string> _report;
+        private readonly Action<ReasonText> _report;
         /// <summary>For an Elevated client about to do something only Elevated may: null to go on, or the text of the refusal. Checked on every such request, never cached.</summary>
         private readonly Func<PeerInfo, DateTime, string?>? _elevatedCheck;
         private readonly TimeSpan _retry;
@@ -68,17 +70,17 @@ namespace Fabx.Core.Ipc
         private readonly object _connectionsLock = new();
         private readonly System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<Connection>> _connections = new();
         private readonly Thread _acceptor;
-        private string _lastReport = "";
+        private ReasonText? _lastReport;
         private DateTime _lastReportUtc = DateTime.MinValue;
         private int _disposed;
 
         public FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
-            Func<PeerInfo, PeerLevel> level, Action<string> report)
+            Func<PeerInfo, PeerLevel> level, Action<ReasonText> report)
             : this(pipeName, handle, level, report, null, null) { }
 
         /// <summary>As above, with a check run when an Elevated client asks for something only Elevated may do (the service checks the helper's modules).</summary>
         public FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
-            Func<PeerInfo, PeerLevel> level, Action<string> report, Func<PeerInfo, DateTime, string?> elevatedCheck)
+            Func<PeerInfo, PeerLevel> level, Action<ReasonText> report, Func<PeerInfo, DateTime, string?> elevatedCheck)
             : this(pipeName, handle, level, report, null, null, null, elevatedCheck) { }
 
         /// <summary>
@@ -87,7 +89,7 @@ namespace Fabx.Core.Ipc
         /// <paramref name="beforeWaitForConnection"/> is set before the acceptor starts, so it sees every wait from the first.
         /// </summary>
         internal FabxPipeServer(string pipeName, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
-            Func<PeerInfo, PeerLevel> level, Action<string> report, TimeSpan? retryInterval, string? sddl, Action? beforeWaitForConnection = null,
+            Func<PeerInfo, PeerLevel> level, Action<ReasonText> report, TimeSpan? retryInterval, string? sddl, Action? beforeWaitForConnection = null,
             Func<PeerInfo, DateTime, string?>? elevatedCheck = null)
         {
             _elevatedCheck = elevatedCheck;
@@ -164,7 +166,7 @@ namespace Fabx.Core.Ipc
                     }
                     catch (Exception e)
                     {
-                        Report("error en el canal de FABX: " + e.GetType().Name + ": " + e.Message);
+                        Report(Reasons.PipeError.With(e.GetType().Name, e.Message));
                         if (listener != null) { Close(listener); listener = null; }
                         _stop.Wait(TimeSpan.FromSeconds(1));
                     }
@@ -196,12 +198,12 @@ namespace Fabx.Core.Ipc
                 }
                 else if (first && (native == NativeMethods.ERROR_ACCESS_DENIED || native == NativeMethods.ERROR_PIPE_BUSY))
                 {
-                    Report("otro programa ocupa el canal de FABX (\\\\.\\pipe\\" + _name + "): FABX no puede hablar con la bandeja; se reintenta cada minuto");
+                    Report(Reasons.PipeNameTaken.With(_name));
                     wait = _retry;
                 }
                 else
                 {
-                    Report("no se puede crear el canal de FABX: " + e.GetType().Name + ": " + e.Message);
+                    Report(Reasons.PipeCannotCreate.With(e.GetType().Name, e.Message));
                     wait = _retry < TimeSpan.FromSeconds(5) ? _retry : TimeSpan.FromSeconds(5);
                 }
                 return null;
@@ -251,7 +253,7 @@ namespace Fabx.Core.Ipc
             }
             catch (Exception e)
             {
-                Report("no se puede atender una conexión del canal de FABX: " + e.GetType().Name + ": " + e.Message);
+                Report(Reasons.PipeCannotServe.With(e.GetType().Name, e.Message));
                 Close(pipe);
                 ReleaseSlot();
             }
@@ -275,7 +277,7 @@ namespace Fabx.Core.Ipc
                 counted = OpenConnection(client.Pid, pipe);
                 if (counted == null)
                 {
-                    Send(pipe, PipeResponse.Fail("demasiadas conexiones"));
+                    Send(pipe, PipeResponse.Fail(Reasons.TooManyConnectionsEs));
                     return;
                 }
 
@@ -295,7 +297,7 @@ namespace Fabx.Core.Ipc
             }
             catch (Exception e)
             {
-                Report("error en el canal de FABX: " + e.GetType().Name + ": " + e.Message);
+                Report(Reasons.PipeError.With(e.GetType().Name, e.Message));
             }
             finally
             {
@@ -399,12 +401,12 @@ namespace Fabx.Core.Ipc
             fromHandler = false;
             byte[] data;
             try { data = PipeFraming.Read(pipe, ReadDeadline); }
-            catch (InvalidDataException) { return PipeResponse.Fail("mensaje no válido"); }
+            catch (InvalidDataException) { return PipeResponse.Fail(Reasons.BadMessageEs); }
             catch (EndOfStreamException) { return null; }
             // A TimeoutException (or an I/O error) is handled by the caller: it only closes.
 
             var request = Messages.ParseRequest(data);
-            if (request == null || !Valid(request)) return PipeResponse.Fail("mensaje no válido");
+            if (request == null || !Valid(request)) return PipeResponse.Fail(Reasons.BadMessageEs);
 
             PeerInfo? peer;
             try { peer = PipePeers.ClientOf(pipe, client); }
@@ -413,7 +415,7 @@ namespace Fabx.Core.Ipc
 
             var level = _level(peer);
             if (level == PeerLevel.Refused) return PipeResponse.Fail(Ops.NotRecognizedError);
-            if (!Authorization.Allows(level, request.Op)) return PipeResponse.Fail("necesita confirmación de Windows");
+            if (!Authorization.Allows(level, request.Op)) return PipeResponse.Fail(Reasons.NeedsConfirmationEs);
             if (level == PeerLevel.Elevated && Ops.MinLevel(request.Op) == PeerLevel.Elevated && _elevatedCheck?.Invoke(peer, acceptedUtc) is { } refusal)
                 return PipeResponse.Fail(refusal);
 
@@ -427,14 +429,14 @@ namespace Fabx.Core.Ipc
             try
             {
                 var answer = _handle(request, peer, level);
-                if (answer == null) return PipeResponse.Fail("error interno");
+                if (answer == null) return PipeResponse.Fail(Reasons.InternalErrorEs);
                 fromHandler = true;
                 return answer;
             }
             catch (Exception e)
             {
-                Report("error al atender «" + request.Op + "»: " + e.GetType().Name + ": " + e.Message);
-                return PipeResponse.Fail("error interno");
+                Report(Reasons.PipeRequestFailed.With(request.Op, e.GetType().Name, e.Message));
+                return PipeResponse.Fail(Reasons.InternalErrorEs);
             }
             finally { if (polling) LeavePoll(peer.Pid); }
         }
@@ -475,10 +477,10 @@ namespace Fabx.Core.Ipc
             try { bytes = Messages.Serialize(response); }
             catch (System.Runtime.Serialization.SerializationException e)
             {
-                Report("no se puede escribir la respuesta: " + e.Message);
-                bytes = Messages.Serialize(PipeResponse.Fail("error interno"));
+                Report(Reasons.PipeCannotAnswer.With(e.Message));
+                bytes = Messages.Serialize(PipeResponse.Fail(Reasons.InternalErrorEs));
             }
-            if (bytes.Length > PipeFraming.MaxMessageBytes) bytes = Messages.Serialize(PipeResponse.Fail("respuesta demasiado grande"));
+            if (bytes.Length > PipeFraming.MaxMessageBytes) bytes = Messages.Serialize(PipeResponse.Fail(Reasons.AnswerTooBigEs));
             // The reply (at most 1 MiB) fits in the outbound buffer, so this never waits for the client; the caller then closes the handle
             // and the client can still read what was written.
             PipeFraming.Write(pipe, bytes, WriteDeadline);
@@ -495,12 +497,12 @@ namespace Fabx.Core.Ipc
         }
 
         /// <summary>The same message is reported at most once a minute.</summary>
-        private void Report(string message)
+        private void Report(ReasonText message)
         {
             lock (_pollsLock)
             {
                 var now = DateTime.UtcNow;
-                if (message == _lastReport && now - _lastReportUtc < TimeSpan.FromMinutes(1)) return;
+                if (message.Equals(_lastReport) && now - _lastReportUtc < TimeSpan.FromMinutes(1)) return;
                 _lastReport = message;
                 _lastReportUtc = now;
             }

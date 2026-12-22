@@ -32,7 +32,7 @@ namespace Fabx.TestHelper
             }
         }
 
-        // pipe <expectedServerImage> <op> [id] [--folder] [--expected <path>]: one request on FABX's pipe, as this program's image
+        // pipe <expectedServerImage> <op> [id] [--expected <path>]: one request on FABX's pipe, as this program's image
         // (a test copies it as FABX.Tray.exe or FABX.Approve.exe). Prints the response JSON; exit 0 if Ok, 1 if not, 2 on an exception, 3 on a usage error.
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr LoadLibraryW(string path);
@@ -45,8 +45,7 @@ namespace Fabx.TestHelper
                 string? loadDll = null;
                 for (var i = 3; i < args.Length; i++)
                 {
-                    if (args[i] == "--folder") request.WholeFolder = true;
-                    else if (args[i] == "--expected")
+                    if (args[i] == "--expected")
                     {
                         if (i + 1 >= args.Length) return UsageError("--expected needs a path");
                         request.ExpectedPath = args[++i];
@@ -195,7 +194,7 @@ namespace Fabx.TestHelper
 
         private static int Usage()
         {
-            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | resume <pid> | pipe <serverExe> <op> [id] [--folder] [--expected <path>] | single-instance");
+            Console.Error.WriteLine("usage: FABX.TestHelper tick <file> | open <path> <resultFile> | wait | connect <ip> <port> <resultFile> | hold <port> <resultFile> | resume <pid> | pipe <serverExe> <op> [id] [--expected <path>] | single-instance");
             return 1;
         }
     }

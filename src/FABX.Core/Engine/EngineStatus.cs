@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.Serialization;
+using Fabx.Core.Identity;
 using Fabx.Core.State;
 
 namespace Fabx.Core.Engine
@@ -12,7 +13,7 @@ namespace Fabx.Core.Engine
     [DataContract]
     public sealed class EngineStatus
     {
-        /// <summary>Grows with every change (pendings, notices, approvals, freezing, alerts); see <see cref="FabxEngine.WaitForChange"/>.</summary>
+        /// <summary>Grows with every change (pendings, approvals, freezing, alerts); see <see cref="FabxEngine.WaitForChange"/>.</summary>
         [DataMember(Name = "version")] public long Version { get; set; }
         /// <summary>Different for every engine instance (every service start): alert numbers (<see cref="AlertView.Seq"/>) restart with it.</summary>
         [DataMember(Name = "engineId")] public string EngineId { get; set; } = "";
@@ -27,14 +28,12 @@ namespace Fabx.Core.Engine
         /// <summary>How many real files FABX guards by exact path and that exist now (an older service leaves it 0).</summary>
         [DataMember(Name = "guardedFiles")] public int GuardedFiles { get; set; }
         [DataMember(Name = "frozen")] public List<FrozenGroupView> Frozen { get; set; } = new();
-        [DataMember(Name = "withoutInternet")] public List<NetworkNoticeView> WithoutInternet { get; set; } = new();
         [DataMember(Name = "approvals")] public List<ApprovalView> Approvals { get; set; } = new();
         /// <summary>The last 50 alerts that did not freeze anything, oldest first.</summary>
         [DataMember(Name = "recentAlerts")] public List<AlertView> RecentAlerts { get; set; } = new();
         // A status has to fit in one pipe message: the lists keep the newest items, and these say how many older ones were left out
         // (they are in the history). 0 when nothing was left out.
         [DataMember(Name = "omittedFrozen")] public int OmittedFrozen { get; set; }
-        [DataMember(Name = "omittedNotices")] public int OmittedNotices { get; set; }
         [DataMember(Name = "omittedApprovals")] public int OmittedApprovals { get; set; }
     }
 
@@ -46,9 +45,14 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
         [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
         [DataMember(Name = "signer")] public string? Signer { get; set; }
-        [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
+        /// <summary>Null when unknown (a child of a frozen program). The signer is real only when <see cref="Identity.SignatureState.Valid"/>.</summary>
+        [DataMember(Name = "signatureState")] private string? _signatureState;
+        public SignatureState? SignatureState { get => SignatureStates.Parse(_signatureState); set => _signatureState = SignatureStates.TextOf(value); }
         [DataMember(Name = "role")] public MemberRole Role { get; set; }
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+        /// <summary><see cref="Reason"/> in the message catalog, for the tray to translate.</summary>
+        [DataMember(Name = "code", EmitDefaultValue = false)] public string? Code { get; set; }
+        [DataMember(Name = "args", EmitDefaultValue = false)] public string[]? Args { get; set; }
     }
 
     /// <summary>A group of frozen programs waiting for "Es mío" or "Cerrar".</summary>
@@ -67,11 +71,9 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "omittedMembers")] public int OmittedMembers { get; set; }
         /// <summary>Whether "Es mío" is remembered for this program (it has a valid signer or a hash); false: it only goes on, and FABX asks again.</summary>
         [DataMember(Name = "canRemember")] public bool CanRemember { get; set; }
-        /// <summary>An administrator-run program whose block really applies (its rule exists and the firewall enforces it): trusting it does not give it internet.</summary>
-        [DataMember(Name = "staysWithoutInternet")] public bool StaysWithoutInternet { get; set; }
-        /// <summary>An administrator-run program FABX meant to cut off whose block does not apply (no rule, or the firewall ignores it): it keeps its internet.</summary>
-        [DataMember(Name = "keepsInternet")] public bool KeepsInternet { get; set; }
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+        [DataMember(Name = "code", EmitDefaultValue = false)] public string? Code { get; set; }
+        [DataMember(Name = "args", EmitDefaultValue = false)] public string[]? Args { get; set; }
         [DataMember(Name = "resourceLabel", EmitDefaultValue = false)] public string? ResourceLabel { get; set; }
         [DataMember(Name = "frozenUtc")] public DateTime FrozenUtc { get => _FrozenUtc; set => _FrozenUtc = UtcTime.Of(value); } private DateTime _FrozenUtc = UtcTime.Min;
         [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
@@ -79,29 +81,6 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "quarantinesFile")] public bool QuarantinesFile { get; set; }
         /// <summary>True when the culprit's row is gone: there is no program to show, so the helper must not release the group.</summary>
         [DataMember(Name = "subjectMissing")] public bool SubjectMissing { get; set; }
-    }
-
-    /// <summary>A program without internet that the user has not decided about.</summary>
-    [DataContract]
-    public sealed class NetworkNoticeView
-    {
-        [DataMember(Name = "id")] public string Id { get; set; } = "";
-        [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
-        [DataMember(Name = "signer", EmitDefaultValue = false)] public string? Signer { get; set; }
-        /// <summary>"Valid", "Invalid" or "Unsigned": the signer is real only when Valid.</summary>
-        [DataMember(Name = "signatureState")] public string SignatureState { get; set; } = "";
-        [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
-        /// <summary>False: the rule exists but the firewall does not apply it, so the program still has internet.</summary>
-        [DataMember(Name = "enforced")] public bool Enforced { get; set; }
-        [DataMember(Name = "reason")] public string Reason { get; set; } = "";
-        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get => _TimeUtc; set => _TimeUtc = UtcTime.Of(value); } private DateTime _TimeUtc = UtcTime.Min;
-        [DataMember(Name = "sessionId")] public int SessionId { get; set; } = -1;
-        /// <summary>Whether "Permitir siempre esta carpeta" is offered (the folder is not too general).</summary>
-        [DataMember(Name = "folderApprovable")] public bool FolderApprovable { get; set; }
-        /// <summary>Whether "Permitir internet" can be remembered for this program (it has a hash or a valid signer).</summary>
-        [DataMember(Name = "programApprovable")] public bool ProgramApprovable { get; set; }
-        /// <summary>The user kept it blocked: listed, but no new warning.</summary>
-        [DataMember(Name = "dismissed")] public bool Dismissed { get; set; }
     }
 
     [DataContract]
@@ -124,6 +103,8 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "seq")] public long Seq { get; set; }
         [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get => _TimeUtc; set => _TimeUtc = UtcTime.Of(value); } private DateTime _TimeUtc = UtcTime.Min;
         [DataMember(Name = "reason")] public string Reason { get; set; } = "";
+        [DataMember(Name = "code", EmitDefaultValue = false)] public string? Code { get; set; }
+        [DataMember(Name = "args", EmitDefaultValue = false)] public string[]? Args { get; set; }
         /// <summary>Who did it; null for FABX's own problems.</summary>
         [DataMember(Name = "imagePath", EmitDefaultValue = false)] public string? ImagePath { get; set; }
         [DataMember(Name = "resource", EmitDefaultValue = false)] public string? Resource { get; set; }

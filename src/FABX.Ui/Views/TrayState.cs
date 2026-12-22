@@ -13,7 +13,6 @@ namespace Fabx.Ui
     {
         public TrayIconState Icon { get; init; }
         public IReadOnlyList<FrozenGroupView> NewGroups { get; init; } = Array.Empty<FrozenGroupView>();
-        public IReadOnlyList<NetworkNoticeView> NewNotices { get; init; } = Array.Empty<NetworkNoticeView>();
         public IReadOnlyList<EngineAlert> NewAlerts { get; init; } = Array.Empty<EngineAlert>();
     }
 
@@ -22,9 +21,9 @@ namespace Fabx.Ui
     {
         /// <summary>
         /// <paramref name="previous"/> is the last status that was seen (null before the first one); <paramref name="current"/> is null
-        /// when the service cannot be reached. Items are new by id (groups; notices that are not dismissed) and alerts by
-        /// <see cref="EngineAlert.Seq"/> above the last seen one. On the first status, pending groups and notices count as new
-        /// (they wait for a decision) but old alerts do not. A notice that turns dismissed is never new again. With a
+        /// when the service cannot be reached. Groups are new by id and alerts by
+        /// <see cref="EngineAlert.Seq"/> above the last seen one. On the first status, pending groups count as new
+        /// (they wait for a decision) but old alerts do not. With a
         /// <paramref name="sessionId"/>, items of another Windows session are left to that session's tray (items of unknown
         /// session, -1, and of session 0, the services' and SYSTEM's, such as an installer's custom action, are shown everywhere). A new <see cref="EngineStatus.EngineId"/> means the service restarted: its alert
         /// numbers start again, so every alert it lists is new.
@@ -36,14 +35,12 @@ namespace Fabx.Ui
             // Another engine (the service restarted): what it lists is new to this tray even if an id was seen before (a closed alert reopens).
             var seen = previous != null && previous.EngineId == current.EngineId ? previous : null;
             var knownGroups = new HashSet<string>(seen?.Frozen.Select(g => g.Group) ?? Enumerable.Empty<string>());
-            var knownNotices = new HashSet<string>(seen?.WithoutInternet.Select(n => n.Id) ?? Enumerable.Empty<string>());
-            var attention = current.Frozen.Count > 0 || current.WithoutInternet.Any(n => !n.Dismissed);
+            var attention = current.Frozen.Count > 0;
 
             return new TrayUpdate
             {
                 Icon = attention ? TrayIconState.Attention : TrayIconState.Normal,
                 NewGroups = current.Frozen.Where(g => !knownGroups.Contains(g.Group) && Mine(g.SessionId, sessionId)).ToList(),
-                NewNotices = current.WithoutInternet.Where(n => !n.Dismissed && !knownNotices.Contains(n.Id) && Mine(n.SessionId, sessionId)).ToList(),
                 NewAlerts = NewAlertsOf(previous, current).Where(a => Mine(a.SessionId, sessionId)).ToList(),
             };
         }
@@ -68,7 +65,11 @@ namespace Fabx.Ui
         public EngineAlert Alert { get; }
         public int More { get; }
 
-        public string Text(Texts t) => More > 0 ? Fmt.Visible(Alert.Reason) + "\n" + t.MoreAlerts(More) : Fmt.Visible(Alert.Reason);
+        public string Text(Texts t)
+        {
+            var reason = Fmt.Visible(t.Reason(Alert.Code, Alert.Args, Alert.Reason));
+            return More > 0 ? reason + "\n" + t.MoreAlerts(More) : reason;
+        }
 
         /// <summary>The file name of the program that did it (safe to show); empty when the alert has none.</summary>
         public string ProgramName => string.IsNullOrWhiteSpace(Alert.ImagePath) ? "" : Fmt.FileName(Alert.ImagePath);

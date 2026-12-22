@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Fabx.Core.Engine;
 using Fabx.Core.State;
+using Fabx.Core.Identity;
 using Xunit;
 using EngineAlert = Fabx.Core.Engine.AlertView;
 
@@ -15,7 +16,7 @@ namespace Fabx.Ui.Tests
         private static readonly Texts Es = Texts.For(new CultureInfo("es"));
         private static readonly Texts En = Texts.For(new CultureInfo("en"));
 
-        private static MemberView Member(string path, string? signer = null) => new() { Pid = 10, ImagePath = path, Signer = signer, Sha256 = "AB12", SignatureState = "Unsigned" };
+        private static MemberView Member(string path, string? signer = null) => new() { Pid = 10, ImagePath = path, Signer = signer, Sha256 = "AB12", SignatureState = SignatureState.Unsigned };
 
         /// <summary>A group shaped like the engine's: <c>Members</c> holds every member, the culprit and the launcher included; a QuarantinedChild group has a Parent and no Launcher.</summary>
         private static FrozenGroupView Group(FreezeKind kind, string id = "g1", bool quarantines = true)
@@ -32,7 +33,6 @@ namespace Fabx.Ui.Tests
                 FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
                 QuarantinesFile = quarantines,
                 CanRemember = true,
-                StaysWithoutInternet = kind == FreezeKind.AdminRun,
             };
             g.Culprit.Role = MemberRole.Culprit;
             g.Members.Add(g.Culprit);
@@ -159,48 +159,6 @@ namespace Fabx.Ui.Tests
             Assert.DoesNotContain(v.Lines, l => l.Contains("Intentó abrir"));
         }
 
-        private static NetworkNoticeView Notice(bool enforced = true, bool program = true, bool folder = true, bool dismissed = false, string id = "n1") => new()
-        {
-            Id = id,
-            ImagePath = @"C:\Users\Test\Downloads\Tool.exe",
-            Enforced = enforced,
-            ProgramApprovable = program,
-            FolderApprovable = folder,
-            Dismissed = dismissed,
-            Reason = "El cortafuegos está apagado",
-        };
-
-        [Fact]
-        public void Notice_view_offers_the_designed_buttons()
-        {
-            var v = NoticeView.From(Notice(), Es);
-            Assert.Equal("Tool.exe es nuevo y no está firmado. Lo he dejado sin internet.", v.Text);
-            Assert.Equal(new[] { Actions.AllowInternet, Actions.AllowFolder, Actions.KeepBlocked, Actions.Close }, v.Actions.Select(a => a.Id));
-            Assert.Equal(new[] { true, true, false, false }, v.Actions.Select(a => a.NeedsUac));
-            Assert.Equal(new[] { "Permitir internet", "Permitir siempre esta carpeta", "Mantener bloqueado", "Cerrar programa" }, v.Actions.Select(a => a.Text));
-        }
-
-        [Fact]
-        public void Notice_not_approvable_hides_the_buttons()
-        {
-            var v = NoticeView.From(Notice(program: false, folder: false), Es);
-            Assert.DoesNotContain(v.Actions, a => a.Id == Actions.AllowInternet || a.Id == Actions.AllowFolder);
-            v = NoticeView.From(Notice(folder: false), Es);
-            Assert.Contains(v.Actions, a => a.Id == Actions.AllowInternet);
-            Assert.DoesNotContain(v.Actions, a => a.Id == Actions.AllowFolder);
-        }
-
-        [Fact]
-        public void Notice_not_enforced_does_not_offer_internet()
-        {
-            var v = NoticeView.From(Notice(enforced: false), Es);
-            Assert.DoesNotContain(v.Actions, a => a.Id == Actions.AllowInternet || a.Id == Actions.AllowFolder || a.Id == Actions.KeepBlocked);
-            Assert.Contains("sigue con internet", v.Text);
-            Assert.Contains("El cortafuegos está apagado", v.Text);
-            Assert.DoesNotContain("sin internet", v.Text);
-            Assert.Contains(v.Actions, a => a.Id == Actions.Close);
-        }
-
         private static string Csv(IEnumerable<HistoryEntry> entries, string user = "lucia", string root = @"C:\Users", string? leaf = null, Func<string, string?>? shortName = null, string[]? others = null)
         {
             var writer = new StringWriter();
@@ -305,15 +263,14 @@ namespace Fabx.Ui.Tests
             };
             var lines = Csv(entries).TrimEnd().Split(new[] { "\r\n" }, StringSplitOptions.None);
             foreach (var (entry, line) in entries.Zip(lines.Skip(1), (e, l) => (e, l)))
-                Assert.Equal(string.Join(",", HistoryRows.Entry(entry)), line);
+                Assert.Equal(string.Join(",", HistoryRows.Entry(entry, Es)), line);
             Assert.Contains("LogOnly", lines[1]);
         }
 
-        private static EngineStatus Status(long version, FrozenGroupView[]? groups = null, NetworkNoticeView[]? notices = null, EngineAlert[]? alerts = null, string engine = "e1")
+        private static EngineStatus Status(long version, FrozenGroupView[]? groups = null, EngineAlert[]? alerts = null, string engine = "e1")
         {
             var s = new EngineStatus { Version = version, EngineId = engine };
             if (groups != null) s.Frozen.AddRange(groups);
-            if (notices != null) s.WithoutInternet.AddRange(notices);
             if (alerts != null) s.RecentAlerts.AddRange(alerts);
             return s;
         }
@@ -331,26 +288,22 @@ namespace Fabx.Ui.Tests
             Assert.Equal(TrayIconState.Normal, TrayState.Next(null, quiet).Icon);
 
             var g1 = Group(FreezeKind.Decoy, "g1");
-            var n1 = Notice(id: "n1");
-            var s2 = Status(2, new[] { g1 }, new[] { n1 }, new[] { A(1), A(2) });
+            var s2 = Status(2, new[] { g1 }, new[] { A(1), A(2) });
             var first = TrayState.Next(quiet, s2);
             Assert.Equal(TrayIconState.Attention, first.Icon);
             Assert.Equal(new[] { "g1" }, first.NewGroups.Select(g => g.Group));
-            Assert.Equal(new[] { "n1" }, first.NewNotices.Select(n => n.Id));
             Assert.Equal(new long[] { 1, 2 }, first.NewAlerts.Select(a => a.Seq));
 
             // The same items again: nothing is new.
-            var again = TrayState.Next(s2, Status(3, new[] { g1 }, new[] { n1 }, new[] { A(1), A(2) }));
-            Assert.Empty(again.NewGroups); Assert.Empty(again.NewNotices); Assert.Empty(again.NewAlerts);
+            var again = TrayState.Next(s2, Status(3, new[] { g1 }, new[] { A(1), A(2) }));
+            Assert.Empty(again.NewGroups); Assert.Empty(again.NewAlerts);
             Assert.Equal(TrayIconState.Attention, again.Icon);
 
-            // Only the new group, the new notice and the alerts after the last seen one.
+            // Only the new group and the alerts after the last seen one.
             var g2 = Group(FreezeKind.Other, "g2");
-            var n2 = Notice(id: "n2");
-            var s4 = Status(4, new[] { g1, g2 }, new[] { n1, n2 }, new[] { A(2), A(3) });
+            var s4 = Status(4, new[] { g1, g2 }, new[] { A(2), A(3) });
             var next = TrayState.Next(s2, s4);
             Assert.Equal(new[] { "g2" }, next.NewGroups.Select(g => g.Group));
-            Assert.Equal(new[] { "n2" }, next.NewNotices.Select(n => n.Id));
             Assert.Equal(new long[] { 3 }, next.NewAlerts.Select(a => a.Seq));
 
             // Decided: nothing left, back to normal.
@@ -360,35 +313,19 @@ namespace Fabx.Ui.Tests
         [Fact]
         public void TrayState_first_status_shows_pending_items_but_not_old_alerts()
         {
-            var r = TrayState.Next(null, Status(7, new[] { Group(FreezeKind.Decoy) }, new[] { Notice() }, new[] { A(1), A(2) }));
+            var r = TrayState.Next(null, Status(7, new[] { Group(FreezeKind.Decoy) }, new[] { A(1), A(2) }));
             Assert.Single(r.NewGroups);
-            Assert.Single(r.NewNotices);
             Assert.Empty(r.NewAlerts);
-        }
-
-        [Fact]
-        public void TrayState_dismissed_notices_are_listed_but_never_new()
-        {
-            var shown = Status(1, notices: new[] { Notice(id: "n1") });
-            var dismissed = Status(2, notices: new[] { Notice(id: "n1", dismissed: true) });
-            var r = TrayState.Next(shown, dismissed);
-            Assert.Empty(r.NewNotices);
-            Assert.Equal(TrayIconState.Normal, r.Icon);
-            // A dismissed notice that appears for the first time (service restart) is not toasted either.
-            Assert.Empty(TrayState.Next(Status(1), Status(2, notices: new[] { Notice(id: "n9", dismissed: true) })).NewNotices);
-            Assert.Empty(TrayState.Next(null, dismissed).NewNotices);
         }
 
         [Fact]
         public void A_session_0_item_is_shown_by_a_session_1_tray_and_by_every_other()
         {
-            var notice = Notice(id: "svc"); notice.SessionId = 0;
             var group = Group(FreezeKind.Decoy, "svc-group"); group.SessionId = 0;
             foreach (var session in new[] { 1, 2, 7 })
             {
-                var r = TrayState.Next(Status(1), Status(2, new[] { group }, new[] { notice }, new[] { A(1, 0) }), sessionId: session);
+                var r = TrayState.Next(Status(1), Status(2, new[] { group }, new[] { A(1, 0) }), sessionId: session);
                 Assert.Equal(new[] { "svc-group" }, r.NewGroups.Select(g => g.Group));
-                Assert.Equal(new[] { "svc" }, r.NewNotices.Select(n => n.Id));
                 Assert.Equal(new long[] { 1 }, r.NewAlerts.Select(a => a.Seq));
             }
             // An item of another real session is still left to that session's tray.
@@ -484,7 +421,7 @@ namespace Fabx.Ui.Tests
             new object[] { FreezeKind.Decoy, "retira este cebo", "removes this decoy", "No se recuerda nada más", "Nothing else is remembered" },
             new object[] { FreezeKind.GuardedFile, "permitido para este archivo", "allowed for this file", "se recuerda", "remembered" },
             new object[] { FreezeKind.BrowserDebug, "navegadores en modo depuración", "browsers in debugging mode", "Parent.exe", "Parent.exe" },
-            new object[] { FreezeKind.AdminRun, "ejecutarse como administrador", "run as administrator", "sin internet", "without internet" },
+            new object[] { FreezeKind.AdminRun, "ejecutarse como administrador", "run as administrator", "permisos de administrador", "administrator rights" },
             new object[] { FreezeKind.QuarantinedChild, "CON internet", "WITH internet", "No se recuerda nada.", "Nothing is remembered." },
             new object[] { FreezeKind.Other, "No se recuerda nada", "Nothing is remembered", "volverá a avisarte", "warn you again" },
         };
@@ -515,19 +452,6 @@ namespace Fabx.Ui.Tests
             }
         }
 
-        [Fact] // N6: "stays without internet" only when it really has none
-        public void An_admin_program_that_is_not_quarantined_is_not_said_to_stay_without_internet()
-        {
-            var quarantined = Group(FreezeKind.AdminRun);
-            Assert.Contains("sin internet", ConfirmView.ForRelease(quarantined, Es).Consequence);
-            Assert.Contains("without internet", ConfirmView.ForRelease(quarantined, En).Consequence);
-            var free = Group(FreezeKind.AdminRun);
-            free.StaysWithoutInternet = false;
-            Assert.DoesNotContain("sin internet", ConfirmView.ForRelease(free, Es).Consequence);
-            Assert.DoesNotContain("without internet", ConfirmView.ForRelease(free, En).Consequence);
-            Assert.Contains("administrador", ConfirmView.ForRelease(free, Es).Consequence);   // the rest is still said
-        }
-
         [Fact] // nits: a missing parent is named in words, and several shells are counted
         public void The_quarantined_child_confirmation_names_the_parent_in_words_and_counts_the_shells()
         {
@@ -545,19 +469,6 @@ namespace Fabx.Ui.Tests
             many.OmittedMembers = 40;   // the view lists 50 at most: the count is of the whole group
             Assert.Contains("43 procesos de este grupo", ConfirmView.ForRelease(many, Es).Consequence);
             Assert.Contains("43 processes of this group", ConfirmView.ForRelease(many, En).Consequence);
-        }
-
-        [Fact] // item 3: the true wording when the rule does not apply
-        public void An_admin_program_whose_block_does_not_apply_is_said_to_keep_its_internet()
-        {
-            var g = Group(FreezeKind.AdminRun);
-            g.StaysWithoutInternet = false;
-            g.KeepsInternet = true;
-            var es = ConfirmView.ForRelease(g, Es).Consequence;
-            Assert.Contains("seguirá con internet", es);
-            Assert.Contains("firewall", es);
-            Assert.DoesNotContain("Seguirá sin internet", es);
-            Assert.Contains("keeps its internet", ConfirmView.ForRelease(g, En).Consequence);
         }
 
         [Fact] // nit: a browser with no launcher is not approved through a launcher that is not there
@@ -624,35 +535,20 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
-        public void Confirm_view_for_network_program_and_folder()
+        public void History_rows_show_entries_and_approvals()
         {
-            var program = ConfirmView.ForNetwork(Notice(), wholeFolder: false, Es);
-            Assert.Equal("Tool.exe", program.ProgramName);
-            Assert.Contains("enviar tus datos", program.Consequence);
-            Assert.Equal("—", program.Sha256);
-            var folder = ConfirmView.ForNetwork(Notice(), wholeFolder: true, Es);
-            Assert.Contains(@"C:\Users\Test\Downloads", folder.Consequence);
-            Assert.Contains("cada programa", folder.Consequence);
-            Assert.NotEqual(program.Title, folder.Title);
-        }
-
-        [Fact]
-        public void History_rows_show_entries_approvals_and_notices()
-        {
-            var row = HistoryRows.Entry(new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 0, 0, DateTimeKind.Utc), Verdict = "Freeze", Reason = "motivo" });
+            var row = HistoryRows.Entry(new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 0, 0, DateTimeKind.Utc), Verdict = "Freeze", Reason = "motivo" }, Es);
             Assert.Equal(4, row.Length);
             Assert.Equal("motivo", row[1]);
             Assert.Equal("—", row[2]);
-            var forList = HistoryRows.EntryForList(new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "r", ImagePath = @"C:\Users\ana\Downloads\Hack.exe", Resource = @"C:\x\y.txt" });
+            var forList = HistoryRows.EntryForList(new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "r", ImagePath = @"C:\Users\ana\Downloads\Hack.exe", Resource = @"C:\x\y.txt" }, Es);
             Assert.Equal("Hack.exe", forList.Cells[2]);
             Assert.Equal(@"C:\Users\ana\Downloads\Hack.exe", forList.ToolTip);
             Assert.Equal(@"C:\x\y.txt", forList.Cells[3]);   // the resource keeps its whole path
-            Assert.Equal(Texts.Dash, HistoryRows.EntryForList(new HistoryEntry { Verdict = "x" }).Cells[2]);
+            Assert.Equal(Texts.Dash, HistoryRows.EntryForList(new HistoryEntry { Verdict = "x" }, Es).Cells[2]);
             var approval = HistoryRows.Approval(new ApprovalView { Id = "a", Kind = ApprovalKind.Network, Signer = "Acme", ExeName = "tool.exe", CreatedUtc = DateTime.UtcNow }, Es);
             Assert.Contains("Internet", approval[0]);
             Assert.Contains("tool.exe", approval[1]);
-            var n = HistoryRows.Notice(Notice(dismissed: true), Es);
-            Assert.Contains("(bloqueado)", n[1]);
         }
     }
 }

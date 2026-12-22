@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Fabx.Core.Engine;
 using Fabx.Core.State;
+using Fabx.Core.Identity;
 using Xunit;
 using EngineAlert = Fabx.Core.Engine.AlertView;
 
@@ -30,7 +31,7 @@ namespace Fabx.Ui.Tests
 
         private static void AssertDoesNotContain(string text, Func<char, bool> pred) => Assert.DoesNotContain(text, c => pred(c));
 
-        private static MemberView Fake(string state = "Invalid", string path = @"C:\Users\ana\Downloads\Tool.exe") =>
+        private static MemberView Fake(SignatureState? state = SignatureState.Invalid, string path = @"C:\Users\ana\Downloads\Tool.exe") =>
             new() { Pid = 7, ImagePath = path, Signer = "Google LLC", SignatureState = state, Sha256 = "AB12" };
 
         // ---- signer ----
@@ -50,19 +51,14 @@ namespace Fabx.Ui.Tests
             var confirm = ConfirmView.ForRelease(group, t);
             Assert.Equal(expected, confirm.Signer);
 
-            var notice = new NetworkNoticeView { Id = "n", ImagePath = @"C:\Users\ana\Downloads\Tool.exe", Signer = "Google LLC", SignatureState = "Invalid", Sha256 = "CD34", Enforced = true, ProgramApprovable = true };
-            Assert.Equal(expected, ConfirmView.ForNetwork(notice, false, t).Signer);
-            var toast = NoticeView.From(notice, t);
-            Assert.DoesNotContain("Google LLC", toast.Details);
-            Assert.Contains(expected, toast.Details);
         }
 
         [Fact]
         public void A_valid_signature_shows_its_signer_and_anything_else_says_unsigned()
         {
-            var valid = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = Fake("Valid") }, Es);
+            var valid = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = Fake(SignatureState.Valid) }, Es);
             Assert.Equal("Google LLC", valid.Signer);
-            foreach (var state in new[] { "Unsigned", "", "garbage" })
+            foreach (var state in new SignatureState?[] { SignatureState.Unsigned, null })
                 Assert.Equal("sin firmar", ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = Fake(state) }, Es).Signer);
             Assert.Equal("—", ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Other }, Es).Signer);
         }
@@ -70,9 +66,9 @@ namespace Fabx.Ui.Tests
         [Fact]
         public void A_valid_signature_without_a_name_is_not_called_unsigned()
         {
-            var view = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\a.exe", SignatureState = "Valid", Signer = "" } }, Es);
+            var view = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\a.exe", SignatureState = SignatureState.Valid, Signer = "" } }, Es);
             Assert.Equal("firma válida (sin nombre)", view.Signer);
-            var en = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\a.exe", SignatureState = "Valid", Signer = null } }, En);
+            var en = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\a.exe", SignatureState = SignatureState.Valid, Signer = null } }, En);
             Assert.Equal("valid signature (no name)", en.Signer);
         }
 
@@ -81,14 +77,6 @@ namespace Fabx.Ui.Tests
         {
             Assert.Equal("CreatePrivateNamespace falló (código 5)", Es.ApiFailed("CreatePrivateNamespace", 5));
             Assert.Equal("CreatePrivateNamespace failed (code 5)", En.ApiFailed("CreatePrivateNamespace", 5));
-        }
-
-        [Fact]
-        public void The_network_confirmation_shows_the_real_hash()
-        {
-            var notice = new NetworkNoticeView { Id = "n", ImagePath = @"C:\a\b.exe", Sha256 = "9F2C41D7", SignatureState = "Unsigned", ProgramApprovable = true };
-            Assert.Equal("9F2C41D7", ConfirmView.ForNetwork(notice, false, Es).Sha256);
-            Assert.Equal("—", ConfirmView.ForNetwork(new NetworkNoticeView { Id = "n", ImagePath = @"C:\a\b.exe" }, false, Es).Sha256);
         }
 
         // ---- hidden characters ----
@@ -108,7 +96,7 @@ namespace Fabx.Ui.Tests
         public void Every_view_hides_nothing_of_what_the_service_sends()
         {
             var evilPath = @"C:\Users\ana\Downloads\" + Evil;
-            var member = new MemberView { Pid = 1, ImagePath = evilPath, Signer = "Acme\u202E", SignatureState = "Valid", Sha256 = "AB\u200B12", Reason = "r\u202Ex\nz" };
+            var member = new MemberView { Pid = 1, ImagePath = evilPath, Signer = "Acme\u202E", SignatureState = SignatureState.Valid, Sha256 = "AB\u200B12", Reason = "r\u202Ex\nz" };
             foreach (var kind in Enum.GetValues(typeof(FreezeKind)).Cast<FreezeKind>())
             {
                 var group = new FrozenGroupView
@@ -122,26 +110,10 @@ namespace Fabx.Ui.Tests
                 var confirm = ConfirmView.ForRelease(group, Es);
                 AssertVisible(new[] { confirm.ProgramName, confirm.ImagePath, confirm.Signer, confirm.Sha256, confirm.Consequence, confirm.Title });
             }
-            var notice = new NetworkNoticeView { Id = "n", ImagePath = evilPath, Signer = "Acme\u202E", SignatureState = "Valid", Sha256 = "AB\u200B", Reason = "rr\u202E", Enforced = true, ProgramApprovable = true, FolderApprovable = true };
-            foreach (var enforced in new[] { true, false })
-            {
-                notice.Enforced = enforced;
-                var toast = NoticeView.From(notice, Es);
-                AssertVisible(new[] { toast.ProgramName, toast.Text, toast.Details });
-            }
-            foreach (var whole in new[] { false, true })
-            {
-                var c = ConfirmView.ForNetwork(notice, whole, Es);
-                AssertVisible(new[] { c.ProgramName, c.ImagePath, c.Signer, c.Sha256, c.Consequence });
-            }
-            Assert.Equal("[U+202E]exe.emorhc", ConfirmView.ForNetwork(notice, false, Es).ProgramName);
-            Assert.Contains("[U+202E]", ConfirmView.ForNetwork(notice, false, Es).ImagePath);
-
             var entry = new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "r\u202E", ImagePath = evilPath, Resource = "x\u200Fy" };
-            var list = HistoryRows.EntryForList(entry);
+            var list = HistoryRows.EntryForList(entry, Es);
             AssertVisible(list.Cells);
             AssertVisible(list.ToolTip!);
-            AssertVisible(HistoryRows.Notice(notice, Es));
             AssertVisible(HistoryRows.Approval(new ApprovalView { Kind = ApprovalKind.Network, ExeName = "a\u202E.exe", Signer = "S\u202E", Folder = null }, Es));
             AssertVisible(HistoryRows.Approval(new ApprovalView { Kind = ApprovalKind.Network, Folder = @"C:\a\u202E", Resource = "r\u202E" }, Es));
 
@@ -181,7 +153,7 @@ namespace Fabx.Ui.Tests
         [Fact]
         public void Yes_starts_disabled_in_the_window_and_follows_the_gate() => WindowsSmokeTests.Sta("es", t =>
         {
-            var view = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = Fake("Unsigned") }, t);
+            var view = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = Fake(SignatureState.Unsigned) }, t);
             using var form = new ConfirmWindow(view, t);
             _ = form.Handle;
             var yes = form.Descendants<System.Windows.Forms.Button>().Single(b => b.Text == view.YesText);

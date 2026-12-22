@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using Fabx.Core.Engine;
+using Fabx.Core.Identity;
 
 namespace Fabx.Ui
 {
@@ -53,11 +54,11 @@ namespace Fabx.Ui
         /// The signer, only when the signature is valid. A signature that does not check ("Invalid") keeps the name it claims, which
         /// anyone can forge, so it is never shown as the signer. A dash when nothing is known about the program.
         /// </summary>
-        public static string Signer(string? signer, string? signatureState, string? imagePath, Texts t)
+        public static string Signer(string? signer, SignatureState? signatureState, string? imagePath, Texts t)
         {
-            if (string.IsNullOrWhiteSpace(signatureState) && string.IsNullOrWhiteSpace(signer) && string.IsNullOrWhiteSpace(imagePath)) return Texts.Dash;
-            if (signatureState == "Valid") return string.IsNullOrWhiteSpace(signer) ? t.ValidSignatureNoName : Visible(signer);
-            if (signatureState == "Invalid") return t.InvalidSignature;
+            if (signatureState == null && string.IsNullOrWhiteSpace(signer) && string.IsNullOrWhiteSpace(imagePath)) return Texts.Dash;
+            if (signatureState == SignatureState.Valid) return string.IsNullOrWhiteSpace(signer) ? t.ValidSignatureNoName : Visible(signer);
+            if (signatureState == SignatureState.Invalid) return t.InvalidSignature;
             return string.IsNullOrWhiteSpace(imagePath) ? Texts.Dash : t.NotSigned;
         }
 

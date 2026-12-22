@@ -70,7 +70,7 @@ namespace Fabx.Ui
         private static string DetailsOf(FrozenGroupView g, Texts t)
         {
             var sb = new StringBuilder();
-            sb.Append(t.ReasonLabel).Append(": ").Append(Fmt.OrDash(g.Reason)).Append("\r\n");
+            sb.Append(t.ReasonLabel).Append(": ").Append(Fmt.OrDash(t.Reason(g.Code, g.Args, g.Reason))).Append("\r\n");
             if (g.Parent != null)
             {
                 sb.Append("\r\n").Append(t.ParentLabel).Append(":\r\n");
@@ -93,7 +93,7 @@ namespace Fabx.Ui
             sb.Append("    ").Append(t.LabelPath).Append(": ").Append(Fmt.OrDash(m.ImagePath)).Append("\r\n");
             sb.Append("    ").Append(t.LabelSigner).Append(": ").Append(Fmt.Signer(m, t)).Append("\r\n");
             sb.Append("    ").Append(t.LabelHash).Append(": ").Append(Fmt.OrDash(m.Sha256)).Append("\r\n");
-            if (!string.IsNullOrWhiteSpace(m.Reason)) sb.Append("    ").Append(t.ReasonLabel).Append(": ").Append(Fmt.Visible(m.Reason)).Append("\r\n");
+            if (!string.IsNullOrWhiteSpace(m.Reason)) sb.Append("    ").Append(t.ReasonLabel).Append(": ").Append(Fmt.Visible(t.Reason(m.Code, m.Args, m.Reason))).Append("\r\n");
         }
     }
 }

@@ -139,7 +139,7 @@ namespace Fabx.Core.Tests
             var before = File.ReadAllBytes(file);
             var r = DecoyPlanter.Plant(TestDecoys.Config(DesktopText), new[] { p }, new FabxState(), Now);
             Assert.Empty(r.Created);
-            Assert.Contains(r.Skipped, s => s.Reason.Contains("no es de FABX"));
+            Assert.Contains(r.Skipped, s => s.Reason.Es.Contains("no es de FABX"));
             Assert.Equal(before, File.ReadAllBytes(file));
         }
 
@@ -149,7 +149,7 @@ namespace Fabx.Core.Tests
             var p = Profile("ana", @"AppData\Roaming\Exodus\exodus.conf.json");
             var r = DecoyPlanter.Plant(TestDecoys.Config(Exodus), new[] { p }, new FabxState(), Now);
             Assert.Empty(r.Created);
-            Assert.Contains(r.Skipped, s => s.Reason.Contains("aplicación real"));
+            Assert.Contains(r.Skipped, s => s.Reason.Es.Contains("aplicación real"));
             Assert.False(Directory.Exists(Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus\exodus.wallet")));
         }
 
@@ -159,7 +159,7 @@ namespace Fabx.Core.Tests
             var p = Profile("ana", @"AppData\Local\exodus\Update.exe");
             var r = DecoyPlanter.Plant(TestDecoys.Config(Exodus), new[] { p }, new FabxState(), Now);
             Assert.Empty(r.Created);
-            Assert.Contains(r.Skipped, s => s.Reason.Contains("aplicación real"));
+            Assert.Contains(r.Skipped, s => s.Reason.Es.Contains("aplicación real"));
             Assert.False(Directory.Exists(Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus")));
         }
 
@@ -169,7 +169,7 @@ namespace Fabx.Core.Tests
             var p = Profiles.NewProfile("sin appdata");
             var r = DecoyPlanter.Plant(TestDecoys.Config(Exodus), new[] { p }, new FabxState(), Now);
             Assert.Empty(r.Created);
-            Assert.Contains(r.Skipped, s => s.Reason.Contains("no existe la carpeta"));
+            Assert.Contains(r.Skipped, s => s.Reason.Es.Contains("no existe la carpeta"));
             Assert.False(Directory.Exists(Path.Combine(p.ProfileDir, "AppData")));
         }
 
@@ -181,7 +181,7 @@ namespace Fabx.Core.Tests
             Junction.Create(Path.Combine(p.ProfileDir, @"AppData\Roaming"), target);
             var r = DecoyPlanter.Plant(TestDecoys.Config(Exodus), new[] { p }, new FabxState(), Now);
             Assert.Empty(r.Created);
-            Assert.Contains(r.Skipped, s => s.Reason.Contains("enlace"));
+            Assert.Contains(r.Skipped, s => s.Reason.Es.Contains("enlace"));
             Assert.Empty(Directory.GetFileSystemEntries(target));
         }
 
@@ -255,7 +255,7 @@ namespace Fabx.Core.Tests
             var file = Path.Combine(p.ProfileDir, @"Desktop\contraseñas.txt");
             File.SetAttributes(file, FileAttributes.Hidden);
             var r = DecoyPlanter.Plant(TestDecoys.Config(DesktopText), new[] { p }, new FabxState(), Now);
-            Assert.Contains(r.Skipped, s => s.Reason.Contains("no es de FABX"));
+            Assert.Contains(r.Skipped, s => s.Reason.Es.Contains("no es de FABX"));
             Assert.Equal(FileAttributes.Hidden, File.GetAttributes(file));
         }
 
@@ -314,7 +314,7 @@ namespace Fabx.Core.Tests
             File.WriteAllText(Path.Combine(p.ProfileDir, @"AppData\Roaming\Exodus\exodus.conf.json"), "{}");   // the real app arrived
             var r = DecoyPlanter.Plant(cfg, new[] { p }, state, Now);
             Assert.Empty(r.Created);
-            Assert.Contains(r.Skipped, s => s.Reason.Contains("no son de FABX"));
+            Assert.Contains(r.Skipped, s => s.Reason.Es.Contains("no son de FABX"));
         }
 
         [Fact]
@@ -325,7 +325,7 @@ namespace Fabx.Core.Tests
             var badRoot = Exodus; badRoot.Root = @"{LocalAppData}\Exodus";
             var r = DecoyPlanter.Plant(TestDecoys.Config(star, badRoot), new[] { p }, new FabxState(), Now);
             Assert.Empty(r.Created);
-            Assert.Equal(2, r.Skipped.Count(s => s.Reason.Contains("patrón no válido")));
+            Assert.Equal(2, r.Skipped.Count(s => s.Reason.Es.Contains("patrón no válido")));
         }
 
         // ---- Retiring ------------------------------------------------------------------
@@ -422,7 +422,7 @@ namespace Fabx.Core.Tests
             File.SetAttributes(file, FileAttributes.Normal);
             using (var fs = new FileStream(file, FileMode.Open)) fs.SetLength(DecoyContent.MaxSize + 1);
             var again = DecoyPlanter.Plant(TestDecoys.Config(DesktopText), new[] { p }, state, Now);
-            Assert.Contains(again.Skipped, s => s.Reason.Contains("no es de FABX"));
+            Assert.Contains(again.Skipped, s => s.Reason.Es.Contains("no es de FABX"));
         }
 
         [Fact]

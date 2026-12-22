@@ -59,14 +59,9 @@ namespace Fabx.Ui.Tests
             Assert.Equal("Cerrar y poner en cuarentena", es.CloseAndQuarantine);
             Assert.Equal("Es mío, dejarlo seguir", es.ItsMine);
             Assert.Equal("Ver detalles", es.ViewDetails);
-            Assert.Equal("Permitir internet", es.AllowInternet);
-            Assert.Equal("Mantener bloqueado", es.KeepBlocked);
-            Assert.Equal("Cerrar programa", es.CloseProgram);
-            Assert.Equal("Permitir siempre esta carpeta", es.AllowFolderAlways);
             Assert.Equal("Cerrarlo", es.CloseIt);
             Assert.Equal("Confío", es.Trust);
             Assert.Equal("Este programa sin firmar tiene permisos de administrador. Con ellos puede apagar cualquier protección, incluida esta. ¿Seguro que confías en él?", es.AdminWarning);
-            Assert.Equal("Hack.exe es nuevo y no está firmado. Lo he dejado sin internet.", es.NetworkNotice("Hack.exe"));
         }
     }
 }

@@ -78,8 +78,6 @@ namespace Fabx.Ui.Tests
             Launcher = new MemberView { ImagePath = @"C:\Users\Test\l.exe" },
         };
 
-        private static NetworkNoticeView Notice(bool enforced = true, string id = "n") => new() { Id = id, ImagePath = @"C:\Users\Test\x.exe", Enforced = enforced, ProgramApprovable = true, FolderApprovable = true };
-
         [Theory, MemberData(nameof(Cultures))]
         public void AlertWindow_is_always_on_top_in_the_taskbar_and_can_flash_its_button(string culture) => Sta(culture, t =>
         {
@@ -89,8 +87,8 @@ namespace Fabx.Ui.Tests
             ShowOffScreen(form);
             AlertWindow.FlashTaskbarButton(form.Handle);   // FLASHW_ALL | FLASHW_TIMERNOFG: it must not throw, whatever Windows decides
             form.Close(); form.Dispose();
-            // A decision toast is on top as well (it does not take the focus, so a keystroke meant for another window never lands on it).
-            var toast = new NetworkToast(NoticeView.From(Notice(), t), t);
+            // A toast is on top as well (it does not take the focus, so a keystroke meant for another window never lands on it).
+            var toast = new InfoToast("a", "b", t);
             Assert.True(toast.TopMost);
             toast.Dispose();
         });
@@ -156,27 +154,11 @@ namespace Fabx.Ui.Tests
             Assert.Null(alert.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine).Image);
             _ = alert.Handle;
             alert.Dispose();
-
-            var toast = new NetworkToast(NoticeView.From(Notice(), t), t);
-            var images = toast.Descendants<Button>().ToDictionary(b => b.Text, b => b.Image);
-            Assert.NotNull(images[t.AllowInternet]);
-            Assert.Null(images[t.KeepBlocked]);
-            Assert.Null(images[t.CloseProgram]);
-            toast.Dispose();
         });
 
         [Theory, MemberData(nameof(Cultures))]
         public void The_highlighted_button_is_never_an_approval(string culture) => Sta(culture, t =>
         {
-            var toast = new NetworkToast(NoticeView.From(Notice(), t), t, Theme.Light);
-            var texts = toast.Descendants<Button>().Select(b => b.Text).ToList();
-            Assert.Equal(new[] { t.AllowInternet, t.KeepBlocked, t.CloseProgram }, texts);   // the design's order
-            Button B(string text) => toast.Descendants<Button>().Single(b => b.Text == text);
-            Assert.Equal(Theme.Light.ButtonBack, B(t.AllowInternet).BackColor);
-            Assert.Equal(Theme.Light.Accent, B(t.KeepBlocked).BackColor);
-            Assert.Equal(Theme.Light.ButtonBack, B(t.CloseProgram).BackColor);
-            toast.Dispose();
-
             // Whatever the order, a button that needs UAC is never the primary one.
             var only = new InfoToast("a", "b", t, "c", theme: Theme.Light);
             Assert.Equal(Theme.Light.Accent, only.Descendants<Button>().Single().BackColor);   // not an approval: still highlighted
@@ -213,7 +195,7 @@ namespace Fabx.Ui.Tests
             Assert.NotNull(confirm.Descendants<PictureBox>().Single().Image);
             confirm.Dispose();
 
-            var toast = new NetworkToast(NoticeView.From(Notice(), t), t, Theme.Light);
+            var toast = new InfoToast("x.exe", "b", t, theme: Theme.Light);
             Assert.Equal(12f, toast.Descendants<Label>().Single(l => l.Text == "x.exe").Font.SizeInPoints);
             toast.Dispose();
         });
@@ -246,7 +228,7 @@ namespace Fabx.Ui.Tests
         [Theory, MemberData(nameof(Cultures))]
         public void Toasts_have_a_header_row_and_the_close_cross_decides_nothing(string culture) => Sta(culture, t =>
         {
-            var form = new NetworkToast(NoticeView.From(Notice(), t), t);
+            var form = new InfoToast("a", "b", t, t.Understood, Actions.Close);
             var chosen = new List<string>();
             form.Chosen += chosen.Add;
             Assert.Contains(form.Descendants<Label>(), l => l.Text == "FABX");
@@ -269,31 +251,10 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void Toast_folder_option_is_a_link_under_the_buttons_only_when_approvable(string culture) => Sta(culture, t =>
-        {
-            var toast = new NetworkToast(NoticeView.From(Notice(), t), t);
-            var link = toast.Descendants<LinkLabel>().Single();
-            Assert.Equal(t.AllowFolderAlways, link.Text);
-            Assert.DoesNotContain(toast.Descendants<Button>(), b => b.Text == t.AllowFolderAlways);
-            ShowOffScreen(toast);
-            var buttons = toast.Descendants<Button>().ToList();
-            Assert.True(buttons.All(b => ScreenY(b) == ScreenY(buttons[0])), "the three buttons share one row");
-            Assert.True(ScreenY(link) > ScreenY(buttons[0]) + buttons[0].Height - 1);
-            toast.Close(); toast.Dispose();
-
-            var noFolder = Notice(); noFolder.FolderApprovable = false;
-            var plain = new NetworkToast(NoticeView.From(noFolder, t), t);
-            Assert.Empty(plain.Descendants<LinkLabel>());
-            plain.Dispose();
-        });
-
-        [Theory, MemberData(nameof(Cultures))]
         public void Toasts_are_not_activating_and_hide_after_20_seconds(string culture) => Sta(culture, t =>
         {
             var toasts = new ToastForm[]
             {
-                new NetworkToast(NoticeView.From(Notice(), t), t),
-                new NetworkToast(NoticeView.From(Notice(enforced: false), t), t),
                 new InfoToast(t.AlertTitle, "texto", t),
                 new InfoToast(t.AlertTitle, "texto", t, "Abrir", "open"),
             };
@@ -366,14 +327,14 @@ namespace Fabx.Ui.Tests
         [Theory, MemberData(nameof(Cultures))]
         public void Toast_buttons_raise_Chosen(string culture) => Sta(culture, t =>
         {
-            var form = new NetworkToast(NoticeView.From(Notice(), t), t);
+            var form = new InfoToast("a", "b", t, t.Understood, Actions.Close);
             var chosen = new List<string>();
             form.Chosen += chosen.Add;
             _ = form.Handle;
             foreach (var b in form.Descendants<Button>().ToList()) Click(b);
             foreach (var l in form.Descendants<LinkLabel>().ToList()) ClickLink(l);
             form.Dispose();
-            Assert.Equal(new[] { Actions.AllowInternet, Actions.KeepBlocked, Actions.Close, Actions.AllowFolder }, chosen);
+            Assert.Equal(new[] { Actions.Close }, chosen);
         });
 
         private static HistoryWindow SampleHistory(Texts t)
@@ -381,8 +342,7 @@ namespace Fabx.Ui.Tests
             var form = new HistoryWindow(t);
             form.SetData(
                 new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "motivo", ImagePath = @"C:\a.exe" }, new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "otro" } },
-                new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "a.exe", Signer = "Acme" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } },
-                new[] { Notice(id: "n1"), new NetworkNoticeView { Id = "d", ImagePath = @"C:\Users\Test\d.exe", Enforced = true, Dismissed = true } });
+                new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "a.exe", Signer = "Acme" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } });
             return form;
         }
 
@@ -401,54 +361,22 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void HistoryWindow_keeps_the_selected_approval_and_notice_when_the_data_is_replaced(string culture) => Sta(culture, t =>
+        public void HistoryWindow_keeps_the_selected_approval_when_the_data_is_replaced(string culture) => Sta(culture, t =>
         {
             var form = SampleHistory(t);
             _ = form.Handle;
             form.SelectApproval(1);
-            form.SelectNotice(0);
             Assert.Equal("a2", form.SelectedApprovalId);
-            Assert.Equal("n1", form.SelectedNoticeId);
 
             // The same data again, in another order: the selection follows the ids.
             form.SetData(new HistoryEntry[0],
-                new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } },
-                new[] { new NetworkNoticeView { Id = "d", ImagePath = @"C:\Users\Test\d.exe", Enforced = true }, Notice(id: "n1") });
+                new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } });
             Assert.Equal("a2", form.SelectedApprovalId);
-            Assert.Equal("n1", form.SelectedNoticeId);
             Click(form.Descendants<Button>().First(b => b.Text == t.RemoveApproval));
 
             // What was selected is gone: nothing is selected (never another item).
-            form.SetData(new HistoryEntry[0], new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" } }, new NetworkNoticeView[0]);
+            form.SetData(new HistoryEntry[0], new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" } });
             Assert.Null(form.SelectedApprovalId);
-            Assert.Null(form.SelectedNoticeId);
-            form.Dispose();
-        });
-
-        [Theory, MemberData(nameof(Cultures))]
-        public void HistoryWindow_notices_are_actionable_including_dismissed_ones(string culture) => Sta(culture, t =>
-        {
-            var form = SampleHistory(t);
-            var chosen = new List<string>();
-            form.Chosen += chosen.Add;
-            _ = form.Handle;
-            Button B(string text) => form.Descendants<Button>().Single(b => b.Text == text);
-
-            Assert.False(B(t.AllowInternet).Enabled);   // nothing selected yet
-            form.SelectNotice(0);
-            Assert.True(B(t.AllowInternet).Enabled);
-            Assert.True(B(t.AllowFolderAlways).Enabled);
-            Assert.True(B(t.CloseProgram).Enabled);
-            Click(B(t.AllowInternet)); Click(B(t.AllowFolderAlways)); Click(B(t.CloseProgram));
-            Assert.Equal(new[] { Actions.AllowInternet + ":n1", Actions.AllowFolder + ":n1", Actions.Close + ":n1" }, chosen);
-
-            chosen.Clear();
-            form.SelectNotice(1);   // dismissed, not approvable: only closing it is offered
-            Assert.False(B(t.AllowInternet).Enabled);
-            Assert.False(B(t.AllowFolderAlways).Enabled);
-            Assert.True(B(t.CloseProgram).Enabled);
-            Click(B(t.CloseProgram));
-            Assert.Equal(new[] { Actions.Close + ":d" }, chosen);
             form.Dispose();
         });
 
@@ -458,21 +386,15 @@ namespace Fabx.Ui.Tests
             var form = SampleHistory(t);
             _ = form.Handle;
             Button B(string text) => form.Descendants<Button>().Single(b => b.Text == text);
-            form.SelectNotice(0);
             form.SelectApproval(0);
-            Assert.True(B(t.AllowInternet).Enabled);
             Assert.True(B(t.RemoveApproval).Enabled);
 
             form.SetOffline(t.NotRunning);
-            Assert.False(B(t.AllowInternet).Enabled);
-            Assert.False(B(t.CloseProgram).Enabled);
             Assert.False(B(t.RemoveApproval).Enabled);
             Assert.Contains(t.NotRunning, form.Text);
 
             form.SetOffline(null);
             Assert.True(B(t.RemoveApproval).Enabled);
-            form.SelectNotice(0);
-            Assert.True(B(t.AllowInternet).Enabled);
             form.Dispose();
         });
 
@@ -518,9 +440,6 @@ namespace Fabx.Ui.Tests
             Assert.True(list.ShowItemToolTips);
             var item = list.Items.Cast<ListViewItem>().Single(i => i.ToolTipText == @"C:\a.exe");
             Assert.Equal("a.exe", item.SubItems[2].Text);
-            var notices = form.Descendants<ListView>().Last();
-            Assert.Equal("x.exe", notices.Items[0].SubItems[0].Text);
-            Assert.Equal(@"C:\Users\Test\x.exe", notices.Items[0].ToolTipText);
             form.Dispose();
         });
 
@@ -607,7 +526,6 @@ namespace Fabx.Ui.Tests
             var factories = new (string Name, Func<Form> Make)[]
             {
                 ("alert", () => new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t)),
-                ("network toast", () => new NetworkToast(NoticeView.From(Notice(), t), t)),
                 ("info toast", () => new InfoToast("a", "b", t, "c")),
                 ("history", () => SampleHistory(t)),
                 ("confirm", () => new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t)),

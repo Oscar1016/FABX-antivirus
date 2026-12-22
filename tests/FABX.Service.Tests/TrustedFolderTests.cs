@@ -25,7 +25,7 @@ namespace Fabx.Service.Tests
         {
             var dir = TempFiles.NewDir("trusted-folder");
             var said = new List<string>();
-            var folder = TrustedFolder.OfService(dir, said.Add);
+            var folder = TrustedFolder.OfService(dir, m => said.Add(m.Es));
             var peer = new PeerInfo(1, Path.Combine(dir, "FABX.Tray.exe"), 1, false);
             Assert.Equal(PeerLevel.Refused, folder.Level(peer));
             Assert.Equal(PeerLevel.Refused, folder.Level(peer));

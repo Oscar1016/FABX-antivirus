@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Fabx.Core.Config;
 using Fabx.Core.Identity;
+using Fabx.Core.Localization;
 using Fabx.Core.Rules;
 using Fabx.Core.State;
 
@@ -48,68 +49,68 @@ namespace Fabx.Core.Engine
 
         public Decision Decide(SecurityEvent e, ProcessIdentity who, FabxState state, DateTime nowUtc)
         {
-            if (who.Pid == _ownPid) return new Decision(Verdict.Ignore, "FABX");
+            if (who.Pid == _ownPid) return new Decision(Verdict.Ignore, Reasons.OwnProcess.With());
 
             var isStart = e is ProcessStarted;
 
             // System (also remote access over SMB) and processes without a readable path cannot be frozen.
             if (!isStart && (who.Pid <= 4 || string.IsNullOrEmpty(who.ImagePath)))
-                return new Decision(Verdict.AlertOnly, $"un proceso del sistema o sin ruta legible (PID {who.Pid}) abrió: {What(e)}; no se puede congelar");
+                return new Decision(Verdict.AlertOnly, Reasons.SystemProcessOpened.With(who.Pid, What(e)));
             if (_config.NeverFreeze.Any(m => ProcessRules.Matches(m, who)) || IsUnverifiedWindowsProcess(who))
                 return isStart
-                    ? new Decision(Verdict.Ignore, "proceso de Windows")
-                    : new Decision(Verdict.AlertOnly, $"un proceso de Windows que nunca se congela abrió: {What(e)}");
+                    ? new Decision(Verdict.Ignore, Reasons.WindowsProcess.With())
+                    : new Decision(Verdict.AlertOnly, Reasons.WindowsOpened.With(What(e)));
 
             // Trusted readers (antivirus, indexer). They are validly signed, so their starts are ignored below.
             if (_config.LogOnly.Any(m => ProcessRules.Matches(m, who)))
                 return isStart
-                    ? new Decision(Verdict.Ignore, "programa de confianza")
-                    : new Decision(Verdict.LogOnly, $"un programa de confianza abrió: {What(e)}");
+                    ? new Decision(Verdict.Ignore, Reasons.TrustedProgram.With())
+                    : new Decision(Verdict.LogOnly, Reasons.TrustedOpened.With(What(e)));
 
             switch (e)
             {
                 case DecoyOpened d:
                     if (d.Spec is not null && ProcessRules.IsDecoyOwner(d.Spec, who))
-                        return new Decision(Verdict.LogOnly, "la aplicación real usa este cebo: se retira", RetireDecoy: true);
-                    if (Approvals.IsApproved(state, ApprovalKind.Resource, who, d.Path)) return new Decision(Verdict.LogOnly, $"abrió un cebo (aprobado): {d.Label}");
-                    if (IsSuspect(who)) return new Decision(Verdict.Freeze, $"abrió un cebo: {d.Label}");
-                    return new Decision(Verdict.AlertOnly, $"un programa firmado ({SignerOf(who)}) abrió un cebo: {d.Label}; no se congela", SignedProgram: true);
+                        return new Decision(Verdict.LogOnly, Reasons.DecoyOwnerUses.With(), RetireDecoy: true);
+                    if (Approvals.IsApproved(state, ApprovalKind.Resource, who, d.Path)) return new Decision(Verdict.LogOnly, Reasons.DecoyApproved.With(d.Label));
+                    if (IsSuspect(who)) return new Decision(Verdict.Freeze, Reasons.DecoyOpened.With(d.Label));
+                    return new Decision(Verdict.AlertOnly, Reasons.SignedDecoy.With(SignerOf(who), d.Label), SignedProgram: true);
 
                 case GuardedFileOpened g:
-                    if (ProcessRules.IsOwner(g.Spec, who)) return new Decision(Verdict.Ignore, "programa dueño del archivo");
-                    if (Approvals.IsApproved(state, ApprovalKind.Resource, who, g.Path)) return new Decision(Verdict.LogOnly, $"leyó un archivo protegido (aprobado): {g.Spec.Label}");
-                    if (IsSuspect(who)) return new Decision(Verdict.Freeze, $"leyó un archivo protegido: {g.Spec.Label}");
-                    return new Decision(Verdict.AlertOnly, $"un programa firmado ({SignerOf(who)}) leyó {g.Spec.Label}; no se congela", SignedProgram: true);
+                    if (ProcessRules.IsOwner(g.Spec, who)) return new Decision(Verdict.Ignore, Reasons.GuardedOwner.With());
+                    if (Approvals.IsApproved(state, ApprovalKind.Resource, who, g.Path)) return new Decision(Verdict.LogOnly, Reasons.GuardedApproved.With(g.Spec.Label));
+                    if (IsSuspect(who)) return new Decision(Verdict.Freeze, Reasons.GuardedRead.With(g.Spec.Label));
+                    return new Decision(Verdict.AlertOnly, Reasons.SignedGuarded.With(SignerOf(who), g.Spec.Label), SignedProgram: true);
 
                 case ProcessStarted start:
                     return DecideStart(start, who, state);
 
                 default:
-                    return new Decision(Verdict.Ignore, "evento desconocido");
+                    return new Decision(Verdict.Ignore, Reasons.UnknownEvent.With());
             }
         }
 
         private Decision DecideStart(ProcessStarted start, ProcessIdentity who, FabxState state)
         {
             // Alive but without a readable path: Windows' minimal processes (Registry, MemCompression...).
-            if (string.IsNullOrEmpty(who.ImagePath)) return new Decision(Verdict.LogOnly, "proceso sin ruta legible");
-            if (IsOwnProgram(who.ImagePath)) return new Decision(Verdict.Ignore, "programa de FABX");
+            if (string.IsNullOrEmpty(who.ImagePath)) return new Decision(Verdict.LogOnly, Reasons.NoImagePath.With());
+            if (IsOwnProgram(who.ImagePath)) return new Decision(Verdict.Ignore, Reasons.OwnProgram.With());
 
             var isBrowser = ProcessRules.IsBrowser(_config, who);
             if (isBrowser && ProcessRules.IsBrowserDebugLaunch(_config, start.CommandLine))
             {
-                const string reason = "navegador lanzado con depuración remota u oculto (técnica para robar cookies)";
+                var reason = Reasons.BrowserDebug.With();
                 if (start.Parent is not null && Approvals.IsApproved(state, ApprovalKind.Resource, start.Parent, BrowserDebuggingResource))
-                    return new Decision(Verdict.LogOnly, reason + " (aprobado)");
+                    return new Decision(Verdict.LogOnly, Reasons.Approved.With(reason));
                 // Launched by one that is not validly signed or one that runs scripts, or by nobody we can name.
                 if (start.Parent is null || IsSuspect(start.Parent))
                     return new Decision(Verdict.Freeze, reason, IncludeParent: true);
-                return new Decision(Verdict.AlertOnly, reason + " (lo lanzó un programa firmado: no se congela)", SignedProgram: true);
+                return new Decision(Verdict.AlertOnly, Reasons.LaunchedBySigned.With(reason), SignedProgram: true);
             }
-            if (who.Signature.State == SignatureState.Valid) return new Decision(Verdict.Ignore, "programa firmado");
+            if (who.Signature.State == SignatureState.Valid) return new Decision(Verdict.Ignore, Reasons.SignedStart.With());
             if (who.IsElevated)
-                return new Decision(Verdict.LogOnly, "programa sin firma como administrador (lo permitiste en el aviso de Windows)");
-            return new Decision(Verdict.Ignore, "programa sin firma");
+                return new Decision(Verdict.LogOnly, Reasons.UnsignedAsAdmin.With());
+            return new Decision(Verdict.Ignore, Reasons.UnsignedStart.With());
         }
 
         // A NeverFreeze name in a folder only administrators can write to, whose signature could not be
@@ -121,9 +122,9 @@ namespace Fabx.Core.Engine
             return _config.NeverFreeze.Any(m => string.Equals(m.ExeName, exe, StringComparison.OrdinalIgnoreCase));
         }
 
-        private static string What(SecurityEvent e) => e switch
+        private static object What(SecurityEvent e) => e switch
         {
-            DecoyOpened d => "un cebo (" + d.Label + ")",
+            DecoyOpened d => Reasons.ADecoy.With(d.Label),
             GuardedFileOpened g => g.Spec.Label,
             _ => "",
         };

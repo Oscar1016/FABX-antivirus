@@ -22,7 +22,7 @@ namespace Fabx.Core.Tests
 
         private static FabxPipeServer StartServer(string name, Func<PipeRequest, PeerInfo, PeerLevel, PipeResponse> handle,
             Func<PeerInfo, PeerLevel> level, List<string>? reports = null, TimeSpan? retry = null)
-            => new FabxPipeServer(name, handle, level, m => { if (reports != null) lock (reports) reports.Add(m); }, retry, SddlForTests);
+            => new FabxPipeServer(name, handle, level, m => { if (reports != null) lock (reports) reports.Add(m.Es); }, retry, SddlForTests);
 
         /// <summary>The real SDDL plus full control for the test user, who is not SYSTEM and so could not open a second instance.</summary>
         private static readonly string SddlForTests = PipeNames.Dacl + "(A;;GA;;;" + WindowsIdentity.GetCurrent().User!.Value + ")";
@@ -99,7 +99,7 @@ namespace Fabx.Core.Tests
                 var client = TestClient(name);
                 Assert.True(client.Send(new PipeRequest { Op = Ops.History, Count = 1 }, TimeSpan.FromSeconds(10)).Ok);   // a Tray-level op is not checked
                 Assert.Equal(0, checks);
-                var r = client.Send(new PipeRequest { Op = Ops.AllowNetwork, Id = "x" }, TimeSpan.FromSeconds(10));
+                var r = client.Send(new PipeRequest { Op = Ops.ReleaseGroup, Id = "x" }, TimeSpan.FromSeconds(10));
                 Assert.False(r.Ok);
                 Assert.Equal("el ayudante tiene cargado código de fuera de Windows y de FABX", r.Error);
                 Assert.Equal(1, checks);
@@ -178,7 +178,7 @@ namespace Fabx.Core.Tests
             try
             {
                 var client = TestClient(name);
-                foreach (var op in new[] { Ops.ReleaseGroup, Ops.AllowNetwork })
+                foreach (var op in new[] { Ops.ReleaseGroup })
                 {
                     var r = client.Send(new PipeRequest { Op = op, Id = "g1" }, TimeSpan.FromSeconds(10));
                     Assert.False(r.Ok);
@@ -193,11 +193,11 @@ namespace Fabx.Core.Tests
 
         [Theory]
         [InlineData(PeerLevel.Refused, new string[0])]
-        [InlineData(PeerLevel.Tray, new[] { "status", "history", "close-group", "keep-blocked", "close-program", "remove-approval" })]
-        [InlineData(PeerLevel.Elevated, new[] { "status", "history", "close-group", "keep-blocked", "close-program", "remove-approval", "release-group", "allow-network" })]
+        [InlineData(PeerLevel.Tray, new[] { "status", "history", "close-group", "remove-approval" })]
+        [InlineData(PeerLevel.Elevated, new[] { "status", "history", "close-group", "remove-approval", "release-group" })]
         public void Authorization_matrix(PeerLevel level, string[] allowed)
         {
-            var all = new[] { "status", "history", "close-group", "keep-blocked", "close-program", "remove-approval", "release-group", "allow-network" };
+            var all = new[] { "status", "history", "close-group", "remove-approval", "release-group" };
             foreach (var op in all)
                 Assert.Equal(Array.IndexOf(allowed, op) >= 0, Authorization.Allows(level, op));
             Assert.False(Authorization.Allows(level, "made-up"));
@@ -827,7 +827,7 @@ namespace Fabx.Core.Tests
             var waits = 0;
             var atWait = new ManualResetEventSlim(false);
             var go = new ManualResetEventSlim(false);
-            var server = new FabxPipeServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, m => { lock (reports) reports.Add(m); }, null, SddlForTests, () =>
+            var server = new FabxPipeServer(name, (_, _, _) => Ok(), _ => PeerLevel.Tray, m => { lock (reports) reports.Add(m.Es); }, null, SddlForTests, () =>
             {
                 if (Interlocked.Increment(ref waits) != FabxPipeServer.MaxInstances) return;
                 atWait.Set();
@@ -988,7 +988,6 @@ namespace Fabx.Core.Tests
             var status = new EngineStatus
             {
                 Frozen = { new FrozenGroupView { Culprit = new MemberView(), Members = { new MemberView() } } },
-                WithoutInternet = { new NetworkNoticeView() },
                 Approvals = { new ApprovalView() },
                 RecentAlerts = { new AlertView() },
             };
@@ -997,7 +996,6 @@ namespace Fabx.Core.Tests
             Assert.Equal(DateTimeKind.Utc, back.Status!.LearningEndsUtc.Kind);
             Assert.Equal(DateTimeKind.Utc, back.Status.Frozen[0].FrozenUtc.Kind);
             Assert.Equal(DateTimeKind.Utc, back.Status.Frozen[0].Culprit.StartTimeUtc.Kind);
-            Assert.Equal(DateTimeKind.Utc, back.Status.WithoutInternet[0].TimeUtc.Kind);
             Assert.Equal(DateTimeKind.Utc, back.Status.Approvals[0].CreatedUtc.Kind);
             Assert.Equal(DateTimeKind.Utc, back.Status.RecentAlerts[0].TimeUtc.Kind);
             Assert.Equal(DateTimeKind.Utc, back.History![0].TimeUtc.Kind);

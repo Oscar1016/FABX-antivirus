@@ -3,12 +3,13 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using Fabx.Core.Localization;
 
 namespace Fabx.Ui
 {
     /// <summary>
     /// Every text the user sees in the tray and the approval helper, in Spanish and English. One property per text; the two
-    /// dictionaries below have the same keys (a test checks it by reflection). The engine's own reasons stay in Spanish.
+    /// dictionaries below have the same keys (a test checks it by reflection). The engine's own reasons come from <see cref="Reasons"/>.
     /// </summary>
     public sealed class Texts
     {
@@ -29,6 +30,15 @@ namespace Fabx.Ui
 
         private string Get([CallerMemberName] string key = "") => _map.TryGetValue(key, out var value) ? value : key;
 
+        /// <summary>
+        /// What the engine said, in this language. The stored text (Spanish) when it has no code (an old history line), or a code or
+        /// number of arguments this version does not know.
+        /// </summary>
+        public string Reason(string? code, string[]? args, string stored) => Reasons.TryRender(code, args, this == Spanish, out var text) ? text : stored;
+
+        /// <summary>An error of the service (it travels as its Spanish text) in this language; any other text stays.</summary>
+        public string ServerError(string error) => Reasons.FromSpanish(error) is { } known ? Reason(known.Code, known.Args, error) : error;
+
         // Alert (5.6) and its buttons
         public string AlertTitle => Get();
         public string CloseAndQuarantine => Get();
@@ -36,10 +46,6 @@ namespace Fabx.Ui
         public string ItsMineDeveloperTool => Get();
         public string ViewDetails => Get();
         public string HideDetails => Get();
-        public string AllowInternet => Get();
-        public string KeepBlocked => Get();
-        public string CloseProgram => Get();
-        public string AllowFolderAlways => Get();
         public string CloseIt => Get();
         public string Trust => Get();
         public string Close => Get();
@@ -48,8 +54,6 @@ namespace Fabx.Ui
 
         // Bodies
         public string AdminWarning => Get();
-        public string NetworkNoticeFormat => Get();
-        public string NetworkNotEnforcedFormat => Get();
         public string NotRunning => Get();
         public string NotSigned => Get();
         public string TriedToOpenFormat => Get();
@@ -66,7 +70,6 @@ namespace Fabx.Ui
         public string HistoryTitle => Get();
         public string TabHistory => Get();
         public string TabApprovals => Get();
-        public string TabWithoutInternet => Get();
         public string ColDate => Get();
         public string ColWhat => Get();
         public string ColProgram => Get();
@@ -79,8 +82,6 @@ namespace Fabx.Ui
         public string ApprovalResource => Get();
         public string ApprovalNetwork => Get();
         public string ApprovalAdminRun => Get();
-        public string BlockedTag => Get();
-        public string StillHasInternetTag => Get();
         public string FolderTag => Get();
 
         // Confirmation window (the elevated helper)
@@ -91,17 +92,11 @@ namespace Fabx.Ui
         public string LabelHash => Get();
         public string ConfirmReleaseTitle => Get();
         public string ConfirmAdminTitle => Get();
-        public string ConfirmNetworkTitle => Get();
-        public string ConfirmFolderTitle => Get();
         public string YesRelease => Get();
         public string YesTrust => Get();
-        public string YesAllowInternet => Get();
-        public string YesAllowFolder => Get();
         public string ConsequenceDecoy => Get();
         public string ConsequenceGuardedFile => Get();
         public string ConsequenceAdmin => Get();
-        public string ConsequenceAdminNoInternet => Get();
-        public string ConsequenceAdminKeepsInternet => Get();
         public string ConsequenceBrowserNoLauncherFormat => Get();
         public string ConsequenceAdminNotRemembered => Get();
         public string ConsequenceGuardedFileNotRemembered => Get();
@@ -112,13 +107,10 @@ namespace Fabx.Ui
         public string ConsequenceOther => Get();
         public string ConsequenceQuarantinedChildFormat => Get();
         public string ConsequenceBrowserFormat => Get();
-        public string ConsequenceNetwork => Get();
-        public string ConsequenceFolderFormat => Get();
         public string TrayProtected => Get();
         public string TrayAttentionOne => Get();
         public string TrayAttentionFormat => Get();
         public string MenuPendingAlertsFormat => Get();
-        public string MenuWithoutInternetFormat => Get();
         public string MenuHistory => Get();
         public string MenuExit => Get();
         public string ActionFailed => Get();
@@ -128,8 +120,6 @@ namespace Fabx.Ui
         public string ApproveNotPending => Get();
         public string ApproveBadArguments => Get();
         public string ApproveNotElevated => Get();
-        public string ApproveNotApprovable => Get();
-        public string ApproveFolderNotApprovable => Get();
         public string ApproveFailedFormat => Get();
         public string ApproveChanged => Get();
         public string ApproveMaybeDoneFormat => Get();
@@ -138,10 +128,9 @@ namespace Fabx.Ui
         public string ValidSignatureNoName => Get();
         public string ApproveSubjectGone => Get();
         public string ApiFailedFormat => Get();
-        public string ApproveRuleLater => Get();
         public string ApproveUnsafeEnvironmentFormat => Get();
 
-        // Alerts for programs without internet, the tray's states
+        // Alerts for shells of a program without internet (0.2.x), the tray's states
         public string CloseParentFormat => Get();
         public string AlertSubjectGone => Get();
         public string ParentLabel => Get();
@@ -156,9 +145,6 @@ namespace Fabx.Ui
         public string DashAttentionHeadline => Get();
         public string DashFrozenOne => Get();
         public string DashFrozenFormat => Get();
-        public string DashNoticesOne => Get();
-        public string DashNoticesFormat => Get();
-        public string DashAnd => Get();
         public string DashWaitsOne => Get();
         public string DashWaitsMany => Get();
         public string DashOfflineHeadline => Get();
@@ -186,8 +172,6 @@ namespace Fabx.Ui
 
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
-        public string NetworkNotice(string program) => F(NetworkNoticeFormat, program);
-        public string NetworkNotEnforced(string program) => F(NetworkNotEnforcedFormat, program);
         public string TriedToOpen(string label) => F(TriedToOpenFormat, label);
         public string Time(string time) => F(TimeFormat, time);
         public string BrowserDebug(string launcher, string browser) => F(BrowserDebugFormat, launcher, browser);
@@ -213,10 +197,8 @@ namespace Fabx.Ui
         }
         public string CloseParent(string parent) => F(CloseParentFormat, parent);
         public string MoreInHistory(int count) => F(MoreInHistoryFormat, count);
-        public string ConsequenceFolder(string folder) => F(ConsequenceFolderFormat, folder);
         public string TrayAttention(int count) => count == 1 ? TrayAttentionOne : F(TrayAttentionFormat, count);
         public string MenuPendingAlerts(int count) => F(MenuPendingAlertsFormat, count);
-        public string MenuWithoutInternet(int count) => F(MenuWithoutInternetFormat, count);
         public string ApproveFailed(string reason) => F(ApproveFailedFormat, Fmt.Visible(reason));
         public string ApiFailed(string api, int code) => F(ApiFailedFormat, api, code);
         public string ApproveMaybeDone(string reason) => F(ApproveMaybeDoneFormat, Fmt.Visible(reason));
@@ -224,14 +206,8 @@ namespace Fabx.Ui
         public string CardFilesValue(int count) => count == 1 ? CardFilesValueOne : F(CardFilesValueFormat, count);
         public string DashFooter(string version) => F(DashFooterFormat, version);
 
-        /// <summary>"1 program frozen and 2 programs without internet wait for your decision." (only the parts that are not zero).</summary>
-        public string DashAttentionDetail(int frozen, int notices)
-        {
-            var parts = new List<string>();
-            if (frozen > 0) parts.Add(frozen == 1 ? DashFrozenOne : F(DashFrozenFormat, frozen));
-            if (notices > 0) parts.Add(notices == 1 ? DashNoticesOne : F(DashNoticesFormat, notices));
-            return string.Join(DashAnd, parts) + (frozen + notices == 1 ? DashWaitsOne : DashWaitsMany);
-        }
+        /// <summary>"2 programs frozen wait for your decision."</summary>
+        public string DashAttentionDetail(int frozen) => frozen == 1 ? DashFrozenOne + DashWaitsOne : F(DashFrozenFormat, frozen) + DashWaitsMany;
 
         private static readonly Dictionary<string, string> EsMap = new()
         {
@@ -241,18 +217,12 @@ namespace Fabx.Ui
             ["ItsMineDeveloperTool"] = "Es mío (herramienta de programador)",
             ["ViewDetails"] = "Ver detalles",
             ["HideDetails"] = "Ocultar detalles",
-            ["AllowInternet"] = "Permitir internet",
-            ["KeepBlocked"] = "Mantener bloqueado",
-            ["CloseProgram"] = "Cerrar programa",
-            ["AllowFolderAlways"] = "Permitir siempre esta carpeta",
             ["CloseIt"] = "Cerrarlo",
             ["Trust"] = "Confío",
             ["Close"] = "Cerrar",
             ["LetItRun"] = "Dejarlo seguir",
             ["Understood"] = "Entendido",
             ["AdminWarning"] = "Este programa sin firmar tiene permisos de administrador. Con ellos puede apagar cualquier protección, incluida esta. ¿Seguro que confías en él?",
-            ["NetworkNoticeFormat"] = "{0} es nuevo y no está firmado. Lo he dejado sin internet.",
-            ["NetworkNotEnforcedFormat"] = "{0} es nuevo y no está firmado, pero sigue con internet.",
             ["NotRunning"] = "FABX no está en marcha",
             ["NotSigned"] = "sin firmar",
             ["TriedToOpenFormat"] = "Intentó abrir: {0}",
@@ -266,7 +236,6 @@ namespace Fabx.Ui
             ["HistoryTitle"] = "Historial de FABX",
             ["TabHistory"] = "Historial",
             ["TabApprovals"] = "Aprobaciones",
-            ["TabWithoutInternet"] = "Programas sin internet",
             ["ColDate"] = "Fecha",
             ["ColWhat"] = "Qué pasó",
             ["ColProgram"] = "Programa",
@@ -279,8 +248,6 @@ namespace Fabx.Ui
             ["ApprovalResource"] = "Leer un cebo o archivo vigilado",
             ["ApprovalNetwork"] = "Internet",
             ["ApprovalAdminRun"] = "Administrador sin firma",
-            ["BlockedTag"] = "(bloqueado)",
-            ["StillHasInternetTag"] = "(sigue con internet)",
             ["FolderTag"] = "carpeta",
             ["ConfirmCancel"] = "Cancelar",
             ["LabelProgram"] = "Programa",
@@ -289,17 +256,11 @@ namespace Fabx.Ui
             ["LabelHash"] = "SHA-256",
             ["ConfirmReleaseTitle"] = "¿Dejar seguir este programa?",
             ["ConfirmAdminTitle"] = "¿Confiar en este programa con permisos de administrador?",
-            ["ConfirmNetworkTitle"] = "¿Permitir internet a este programa?",
-            ["ConfirmFolderTitle"] = "¿Permitir internet a los programas de esta carpeta?",
             ["YesRelease"] = "Sí, dejarlo seguir",
             ["YesTrust"] = "Sí, confío",
-            ["YesAllowInternet"] = "Sí, permitir internet",
-            ["YesAllowFolder"] = "Sí, permitir la carpeta",
             ["ConsequenceDecoy"] = "Se reanuda y FABX retira este cebo, porque lo toma por la aplicación real. No se recuerda nada más.",
             ["ConsequenceGuardedFile"] = "Se reanuda y se recuerda como permitido para este archivo: no volverá a avisarte de que lo lea. Si es un ladrón, podrá leer tus archivos protegidos.",
             ["ConsequenceAdmin"] = "Se recordará que puede ejecutarse como administrador.",
-            ["ConsequenceAdminNoInternet"] = "Seguirá sin internet, salvo que también se lo permitas.",
-            ["ConsequenceAdminKeepsInternet"] = "El firewall de Windows no aplica la regla de FABX para este programa: seguirá con internet.",
             ["ConsequenceBrowserNoLauncherFormat"] = "Se reanuda {0}. No había ningún programa que lo lanzara, así que no se recuerda nada: FABX volverá a avisarte.",
             ["ConsequenceAdminNotRemembered"] = "FABX no puede recordarlo (no tiene huella ni firma válida): se reanuda sin más y volverá a avisarte.",
             ["ConsequenceGuardedFileNotRemembered"] = "Se reanuda, pero FABX no puede recordarlo (no tiene huella ni firma válida): volverá a avisarte si lo lee otra vez. Si es un ladrón, podrá leer tus archivos protegidos.",
@@ -310,13 +271,10 @@ namespace Fabx.Ui
             ["ConsequenceOther"] = "Se reanuda. No se recuerda nada: FABX volverá a avisarte si lo repite.",
             ["ConsequenceQuarantinedChildFormat"] = "{0} seguirá CON internet mientras {1}, que no tiene internet, lo controla: {1} podría enviar tus datos a través de él. No se recuerda nada.",
             ["ConsequenceBrowserFormat"] = "Se reanuda y se recuerda {0} como permitido para abrir navegadores en modo depuración. {0} podrá seguir controlando {1}: si no es tuyo, puede leer tus cookies y contraseñas.",
-            ["ConsequenceNetwork"] = "Si es un ladrón, podrá enviar tus datos por internet.",
-            ["ConsequenceFolderFormat"] = "Si es un ladrón, podrá enviar tus datos por internet. Valdrá para cada programa que haya en {0}, también los que se añadan después.",
             ["TrayProtected"] = "FABX — protegido",
             ["TrayAttentionOne"] = "FABX — 1 aviso",
             ["TrayAttentionFormat"] = "FABX — {0} avisos",
             ["MenuPendingAlertsFormat"] = "Avisos pendientes ({0})",
-            ["MenuWithoutInternetFormat"] = "Programas sin internet ({0})",
             ["MenuHistory"] = "Historial y aprobaciones",
             ["MenuExit"] = "Salir de la bandeja",
             ["ActionFailed"] = "No se pudo hacer. Mira el historial o inténtalo de nuevo.",
@@ -324,8 +282,6 @@ namespace Fabx.Ui
             ["ApproveNotPending"] = "Ya no está pendiente.",
             ["ApproveBadArguments"] = "El ayudante de aprobación solo se abre desde la bandeja de FABX. No se ha hecho nada.",
             ["ApproveNotElevated"] = "El ayudante de aprobación necesita permisos de administrador. No se ha hecho nada.",
-            ["ApproveNotApprovable"] = "FABX no puede recordar este programa (no tiene huella ni firma válida). Sigue sin internet.",
-            ["ApproveFolderNotApprovable"] = "Esta carpeta es demasiado general para permitirla entera. Sigue sin internet.",
             ["ApproveFailedFormat"] = "No se pudo hacer: {0}",
             ["ApproveChanged"] = "El programa ha cambiado desde que se avisó. No se ha hecho nada: ábrelo otra vez desde la bandeja de FABX.",
             ["ApproveMaybeDoneFormat"] = "No se recibió respuesta de FABX ({0}). Puede que sí se haya hecho: mira el historial antes de repetirlo.",
@@ -334,7 +290,6 @@ namespace Fabx.Ui
             ["ValidSignatureNoName"] = "firma válida (sin nombre)",
             ["ApproveSubjectGone"] = "El programa de este aviso ya no está. No se ha hecho nada: ciérralo desde la bandeja de FABX.",
             ["ApiFailedFormat"] = "{0} falló (código {1})",
-            ["ApproveRuleLater"] = "Aprobado. La regla del firewall se quitará en la próxima comprobación.",
             ["ApproveUnsafeEnvironmentFormat"] = "El ayudante de aprobación no se ejecuta con variables de depuración de .NET en el entorno: {0}. No se ha hecho nada.",
             ["CloseParentFormat"] = "Cerrar {0}",
             ["AlertSubjectGone"] = "No se puede dejar seguir: el programa de este aviso ya no está. Solo se puede cerrar.",
@@ -348,9 +303,6 @@ namespace Fabx.Ui
             ["DashAttentionHeadline"] = "Necesita tu atención",
             ["DashFrozenOne"] = "1 programa congelado",
             ["DashFrozenFormat"] = "{0} programas congelados",
-            ["DashNoticesOne"] = "1 programa sin internet",
-            ["DashNoticesFormat"] = "{0} programas sin internet",
-            ["DashAnd"] = " y ",
             ["DashWaitsOne"] = " espera tu decisión.",
             ["DashWaitsMany"] = " esperan tu decisión.",
             ["DashOfflineHeadline"] = "FABX no está en marcha",
@@ -385,18 +337,12 @@ namespace Fabx.Ui
             ["ItsMineDeveloperTool"] = "It's mine (developer tool)",
             ["ViewDetails"] = "View details",
             ["HideDetails"] = "Hide details",
-            ["AllowInternet"] = "Allow internet",
-            ["KeepBlocked"] = "Keep blocked",
-            ["CloseProgram"] = "Close program",
-            ["AllowFolderAlways"] = "Always allow this folder",
             ["CloseIt"] = "Close it",
             ["Trust"] = "I trust it",
             ["Close"] = "Close",
             ["LetItRun"] = "Let it run",
             ["Understood"] = "Got it",
             ["AdminWarning"] = "This unsigned program has administrator rights. With them it can switch off any protection, this one included. Are you sure you trust it?",
-            ["NetworkNoticeFormat"] = "{0} is new and not signed. I left it without internet.",
-            ["NetworkNotEnforcedFormat"] = "{0} is new and not signed, but it still has internet.",
             ["NotRunning"] = "FABX is not running",
             ["NotSigned"] = "not signed",
             ["TriedToOpenFormat"] = "Tried to open: {0}",
@@ -410,7 +356,6 @@ namespace Fabx.Ui
             ["HistoryTitle"] = "FABX history",
             ["TabHistory"] = "History",
             ["TabApprovals"] = "Approvals",
-            ["TabWithoutInternet"] = "Programs without internet",
             ["ColDate"] = "Date",
             ["ColWhat"] = "What happened",
             ["ColProgram"] = "Program",
@@ -423,8 +368,6 @@ namespace Fabx.Ui
             ["ApprovalResource"] = "Read a decoy or guarded file",
             ["ApprovalNetwork"] = "Internet",
             ["ApprovalAdminRun"] = "Administrator without signature",
-            ["BlockedTag"] = "(blocked)",
-            ["StillHasInternetTag"] = "(still has internet)",
             ["FolderTag"] = "folder",
             ["ConfirmCancel"] = "Cancel",
             ["LabelProgram"] = "Program",
@@ -433,17 +376,11 @@ namespace Fabx.Ui
             ["LabelHash"] = "SHA-256",
             ["ConfirmReleaseTitle"] = "Let this program run?",
             ["ConfirmAdminTitle"] = "Trust this program with administrator rights?",
-            ["ConfirmNetworkTitle"] = "Allow this program to use the internet?",
-            ["ConfirmFolderTitle"] = "Allow the programs in this folder to use the internet?",
             ["YesRelease"] = "Yes, let it run",
             ["YesTrust"] = "Yes, I trust it",
-            ["YesAllowInternet"] = "Yes, allow internet",
-            ["YesAllowFolder"] = "Yes, allow the folder",
             ["ConsequenceDecoy"] = "It resumes and FABX removes this decoy, because it takes the program for the real application. Nothing else is remembered.",
             ["ConsequenceGuardedFile"] = "It resumes and is remembered as allowed for this file: FABX will not warn you when it reads it again. If it is a thief, it will be able to read your protected files.",
             ["ConsequenceAdmin"] = "It will be remembered as allowed to run as administrator.",
-            ["ConsequenceAdminNoInternet"] = "It stays without internet unless you also allow that.",
-            ["ConsequenceAdminKeepsInternet"] = "Windows Firewall does not apply FABX's rule for this program: it keeps its internet.",
             ["ConsequenceBrowserNoLauncherFormat"] = "{0} resumes. No program that launched it is known, so nothing is remembered: FABX will warn you again.",
             ["ConsequenceAdminNotRemembered"] = "FABX cannot remember it (it has no hash or valid signature): it just resumes and FABX will warn you again.",
             ["ConsequenceGuardedFileNotRemembered"] = "It resumes, but FABX cannot remember it (it has no hash or valid signature): it will warn you if it reads the file again. If it is a thief, it will be able to read your protected files.",
@@ -454,13 +391,10 @@ namespace Fabx.Ui
             ["ConsequenceOther"] = "It resumes. Nothing is remembered: FABX will warn you again if it does it again.",
             ["ConsequenceQuarantinedChildFormat"] = "{0} goes on WITH internet while {1}, which has no internet, controls it: {1} could send your data through it. Nothing is remembered.",
             ["ConsequenceBrowserFormat"] = "It resumes and {0} is remembered as allowed to open browsers in debugging mode. {0} will keep controlling {1}: if it is not yours, it can read your cookies and passwords.",
-            ["ConsequenceNetwork"] = "If it is a thief, it will be able to send your data over the internet.",
-            ["ConsequenceFolderFormat"] = "If it is a thief, it will be able to send your data over the internet. It applies to every program in {0}, including ones added later.",
             ["TrayProtected"] = "FABX — protected",
             ["TrayAttentionOne"] = "FABX — 1 alert",
             ["TrayAttentionFormat"] = "FABX — {0} alerts",
             ["MenuPendingAlertsFormat"] = "Pending alerts ({0})",
-            ["MenuWithoutInternetFormat"] = "Programs without internet ({0})",
             ["MenuHistory"] = "History and approvals",
             ["MenuExit"] = "Exit the tray",
             ["ActionFailed"] = "That could not be done. Check the history or try again.",
@@ -468,8 +402,6 @@ namespace Fabx.Ui
             ["ApproveNotPending"] = "It is no longer pending.",
             ["ApproveBadArguments"] = "The approval helper only opens from the FABX tray. Nothing was done.",
             ["ApproveNotElevated"] = "The approval helper needs administrator rights. Nothing was done.",
-            ["ApproveNotApprovable"] = "FABX cannot remember this program (it has no hash or valid signature). It stays without internet.",
-            ["ApproveFolderNotApprovable"] = "This folder is too general to allow as a whole. It stays without internet.",
             ["ApproveFailedFormat"] = "That could not be done: {0}",
             ["ApproveChanged"] = "The program has changed since the alert. Nothing was done: open it again from the FABX tray.",
             ["ApproveMaybeDoneFormat"] = "FABX did not answer ({0}). It may have been done: check the history before trying again.",
@@ -478,7 +410,6 @@ namespace Fabx.Ui
             ["ValidSignatureNoName"] = "valid signature (no name)",
             ["ApproveSubjectGone"] = "The program of this alert is gone. Nothing was done: close it from the FABX tray.",
             ["ApiFailedFormat"] = "{0} failed (code {1})",
-            ["ApproveRuleLater"] = "Approved. The firewall rule will be removed at the next check.",
             ["ApproveUnsafeEnvironmentFormat"] = "The approval helper does not run with .NET debugging variables in its environment: {0}. Nothing was done.",
             ["CloseParentFormat"] = "Close {0}",
             ["AlertSubjectGone"] = "It cannot be let go: the program of this alert is gone. It can only be closed.",
@@ -492,9 +423,6 @@ namespace Fabx.Ui
             ["DashAttentionHeadline"] = "Needs your attention",
             ["DashFrozenOne"] = "1 program frozen",
             ["DashFrozenFormat"] = "{0} programs frozen",
-            ["DashNoticesOne"] = "1 program without internet",
-            ["DashNoticesFormat"] = "{0} programs without internet",
-            ["DashAnd"] = " and ",
             ["DashWaitsOne"] = " waits for your decision.",
             ["DashWaitsMany"] = " wait for your decision.",
             ["DashOfflineHeadline"] = "FABX is not running",

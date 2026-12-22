@@ -3,11 +3,12 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Serialization.Json;
 using Fabx.Core.Decoys;
+using Fabx.Core.Localization;
 
 namespace Fabx.Core.Config
 {
-    /// <param name="Error">Why the file could not be used (Spanish, for the history); null when it loaded.</param>
-    public sealed record ConfigLoadResult(FabxConfig Config, string? Error);
+    /// <param name="Error">Why the file could not be used (for the history); null when it loaded.</param>
+    public sealed record ConfigLoadResult(FabxConfig Config, ReasonText? Error);
 
     public static class ConfigLoader
     {
@@ -17,7 +18,7 @@ namespace Fabx.Core.Config
             FabxConfig? config;
             try
             {
-                if (!File.Exists(path)) return new ConfigLoadResult(FabxConfig.SafeDefault(), $"No existe el archivo de configuración: {path}");
+                if (!File.Exists(path)) return new ConfigLoadResult(FabxConfig.SafeDefault(), Reasons.ConfigMissing.With(path));
                 var bytes = File.ReadAllBytes(path);
                 // Notepad and many editors save UTF-8 with a BOM, which the JSON reader rejects.
                 var start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
@@ -26,9 +27,9 @@ namespace Fabx.Core.Config
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                return new ConfigLoadResult(FabxConfig.SafeDefault(), $"Configuración no válida ({e.GetType().Name}: {e.Message}): {path}");
+                return new ConfigLoadResult(FabxConfig.SafeDefault(), Reasons.ConfigInvalid.With(e.GetType().Name, e.Message, path));
             }
-            if (config is null) return new ConfigLoadResult(FabxConfig.SafeDefault(), $"Configuración vacía: {path}");
+            if (config is null) return new ConfigLoadResult(FabxConfig.SafeDefault(), Reasons.ConfigEmpty.With(path));
             return new ConfigLoadResult(Normalize(config), null);
         }
 

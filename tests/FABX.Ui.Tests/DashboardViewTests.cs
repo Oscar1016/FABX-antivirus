@@ -42,19 +42,12 @@ namespace Fabx.Ui.Tests
         }
 
         [Theory]
-        [InlineData(1, 0, "1 programa congelado espera tu decisión.", "1 program frozen waits for your decision.")]
-        [InlineData(2, 0, "2 programas congelados esperan tu decisión.", "2 programs frozen wait for your decision.")]
-        [InlineData(0, 1, "1 programa sin internet espera tu decisión.", "1 program without internet waits for your decision.")]
-        [InlineData(0, 3, "3 programas sin internet esperan tu decisión.", "3 programs without internet wait for your decision.")]
-        [InlineData(1, 2, "1 programa congelado y 2 programas sin internet esperan tu decisión.", "1 program frozen and 2 programs without internet wait for your decision.")]
-        [InlineData(1, 1, "1 programa congelado y 1 programa sin internet esperan tu decisión.", "1 program frozen and 1 program without internet wait for your decision.")]
-        public void Attention_names_only_what_waits(int frozen, int notices, string es, string en)
+        [InlineData(1, "1 programa congelado espera tu decisión.", "1 program frozen waits for your decision.")]
+        [InlineData(2, "2 programas congelados esperan tu decisión.", "2 programs frozen wait for your decision.")]
+        public void Attention_names_only_what_waits(int frozen, string es, string en)
         {
             var status = DashboardSamples.Status("protected");
-            status.WithoutInternet.Clear();
             for (var i = 0; i < frozen; i++) status.Frozen.Add(new FrozenGroupView { Group = "g" + i });
-            for (var i = 0; i < notices; i++) status.WithoutInternet.Add(new NetworkNoticeView { Id = "n" + i, Enforced = true });
-            status.WithoutInternet.Add(new NetworkNoticeView { Id = "done", Dismissed = true });   // decided: never counted
             var view = Build(status, Es);
             Assert.Equal(DashboardLevel.Attention, view.Level);
             Assert.Equal("Necesita tu atención", view.Headline);

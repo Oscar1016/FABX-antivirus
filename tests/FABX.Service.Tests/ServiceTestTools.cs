@@ -180,7 +180,7 @@ namespace Fabx.Service.Tests
             var sha = ProcessIdentity.Sha256Of(exe);
             var store = new StateStore(stateDir);
             var s = store.Load();
-            s.NetworkNotices.Add(new NetworkNotice { Id = sha, ImagePath = exe, Paths = { exe }, Sha256 = sha, SignatureState = "Unsigned", Enforced = true, Reason = "programa nuevo sin firma: sin internet hasta que lo apruebes", TimeUtc = DateTime.UtcNow });
+            s.NetworkNotices.Add(new NetworkNotice { Id = sha, ImagePath = exe, Paths = { exe }, Sha256 = sha, SignatureState = SignatureState.Unsigned, Enforced = true, Reason = "programa nuevo sin firma: sin internet hasta que lo apruebes", TimeUtc = DateTime.UtcNow });
             s.QuarantinedNetwork.Add(sha);
             store.Save(s);
             if (!new Fabx.Core.Network.WindowsFirewallQuarantine(firewallGroup).Block(exe, sha)) throw new InvalidOperationException("the old rule could not be made");

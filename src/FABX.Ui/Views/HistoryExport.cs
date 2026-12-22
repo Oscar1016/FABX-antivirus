@@ -32,7 +32,7 @@ namespace Fabx.Ui
             {
                 // Raw values first (the privacy step must see the real names, hidden characters included); markers go on last.
                 WriteRow(writer, Fmt.LocalDateTime(e.TimeUtc),
-                    Safe(privacy, string.IsNullOrWhiteSpace(e.Reason) ? e.Verdict : e.Reason), Safe(privacy, e.ImagePath), Safe(privacy, e.Resource));
+                    Safe(privacy, HistoryRows.What(e, t)), Safe(privacy, e.ImagePath), Safe(privacy, e.Resource));
             }
             writer.Flush();
         }

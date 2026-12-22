@@ -16,7 +16,6 @@ namespace Fabx.Ui
     public static class DashboardActions
     {
         public const string Review = "review";
-        public const string Notices = "notices";
         public const string History = "history";
     }
 
@@ -61,15 +60,14 @@ namespace Fabx.Ui
             }
 
             var frozen = status.Frozen.Count;
-            var notices = status.WithoutInternet.Count(n => !n.Dismissed);
             DashboardLevel level;
             string headline, detail;
             string? actionText = null, actionId = null;
-            if (frozen + notices > 0)
+            if (frozen > 0)
             {
                 level = DashboardLevel.Attention;
                 headline = t.DashAttentionHeadline;
-                detail = t.DashAttentionDetail(frozen, notices);
+                detail = t.DashAttentionDetail(frozen);
                 actionText = t.DashReview;
                 actionId = DashboardActions.Review;
             }
@@ -84,7 +82,7 @@ namespace Fabx.Ui
 
             var today = nowUtc.ToLocalTime().Date;
             var recent = status.RecentAlerts.AsEnumerable().Reverse().Take(MaxRecent)
-                .Select(a => new RecentRow(TimeText(a.TimeUtc, today), Fmt.Visible(a.Reason)))
+                .Select(a => new RecentRow(TimeText(a.TimeUtc, today), Fmt.Visible(t.Reason(a.Code, a.Args, a.Reason))))
                 .ToList();
 
             return new DashboardView

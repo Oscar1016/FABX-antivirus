@@ -44,11 +44,11 @@ namespace Fabx.Ui.Tests
         }
 
         [Theory]
-        [InlineData("release", "g1", false, "release \"g1\"")]
-        [InlineData("allow-network", "n 1", true, "allow-network \"n 1\" --folder")]
-        public void Approve_arguments_quote_the_id_as_one_token(string verb, string id, bool folder, string expected)
+        [InlineData("g1", "release \"g1\"")]
+        [InlineData("n 1", "release \"n 1\"")]
+        public void Approve_arguments_quote_the_id_as_one_token(string id, string expected)
         {
-            Assert.Equal(expected, TrayLogic.ApproveArguments(verb, id, folder));
+            Assert.Equal(expected, TrayLogic.ApproveArguments(id));
         }
 
         [Theory]
@@ -60,13 +60,13 @@ namespace Fabx.Ui.Tests
         [InlineData("a\0b")]
         public void Approve_arguments_refuse_ids_that_are_not_one_safe_token(string id)
         {
-            Assert.Null(TrayLogic.ApproveArguments("release", id, false));
+            Assert.Null(TrayLogic.ApproveArguments(id));
         }
 
         [Fact]
         public void Approve_arguments_accept_path_keyed_ids_with_inner_backslashes()
         {
-            Assert.Equal(@"allow-network ""C:\USERS\ANA\TOOL.EXE""", TrayLogic.ApproveArguments("allow-network", @"C:\USERS\ANA\TOOL.EXE", false));
+            Assert.Equal(@"release ""C:\USERS\ANA\TOOL.EXE""", TrayLogic.ApproveArguments(@"C:\USERS\ANA\TOOL.EXE"));
             Assert.True(TrayLogic.IsSafeId(@"C:\a\b"));
             Assert.False(TrayLogic.IsSafeId(@"C:\a\b\"));
         }
@@ -127,22 +127,18 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
-        public void A_new_engine_makes_pending_groups_and_notices_new_again()
+        public void A_new_engine_makes_pending_groups_new_again()
         {
             var before = new EngineStatus { EngineId = "e1", Version = 5 };
             before.Frozen.Add(new FrozenGroupView { Group = "g1" });
-            before.WithoutInternet.Add(new NetworkNoticeView { Id = "n1" });
             var after = new EngineStatus { EngineId = "e2", Version = 1 };
             after.Frozen.Add(new FrozenGroupView { Group = "g1" });
-            after.WithoutInternet.Add(new NetworkNoticeView { Id = "n1" });
 
-            var same = TrayState.Next(before, new EngineStatus { EngineId = "e1", Version = 6, Frozen = before.Frozen, WithoutInternet = before.WithoutInternet });
+            var same = TrayState.Next(before, new EngineStatus { EngineId = "e1", Version = 6, Frozen = before.Frozen });
             Assert.Empty(same.NewGroups);
-            Assert.Empty(same.NewNotices);
 
             var restarted = TrayState.Next(before, after);
             Assert.Single(restarted.NewGroups);
-            Assert.Single(restarted.NewNotices);
         }
     }
 }

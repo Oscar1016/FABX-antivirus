@@ -38,7 +38,7 @@ namespace Fabx.Service.Tests
                 Assert.True(WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(30), seen), string.Join(" | ", seen));
                 // FABX planted it (read from its inventory: this test host touching the decoy would be a decoy open)
                 Assert.Contains(new StateStore(state).Load().Inventory, i => string.Equals(i.Path, decoy, StringComparison.OrdinalIgnoreCase));
-                p = StartWithOutput(stealer, $"--config \"{config}\" --test-file \"{TempFiles.NewPath("vigilado.txt")}\" --wait-ms 2000", out var output);
+                p = StartWithOutput(stealer, $"--config \"{config}\" --test-file \"{TempFiles.NewPath("vigilado.txt")}\" --wait-ms 2000 --lang es", out var output);
                 Assert.True(SpinWait.SpinUntil(() => output.Any(l => l.StartsWith("Capa 1: abriendo")), 20000), string.Join(" | ", output));
                 Thread.Sleep(2500);
                 Assert.DoesNotContain(output, l => l.Contains("he podido abrir el cebo"));
@@ -112,19 +112,21 @@ namespace Fabx.Service.Tests
             }
         }
 
-        [Fact] // without FABX the fake stealer says so, and it never reads or sends anything
-        public void Fake_stealer_runs_harmlessly_without_fabx()
+        [Theory] // without FABX the fake stealer says so, and it never reads or sends anything
+        [InlineData("es", "inofensivo", "Internet:", "sigo funcionando", "no encontré ningún cebo")]
+        [InlineData("en", "harmless", "Internet:", "I am still running", "I found no decoy")]
+        public void Fake_stealer_runs_harmlessly_without_fabx(string language, string harmless, string internet, string running, string noDecoy)
         {
             var stealer = CopyToOwnFolder("FABX.FakeStealer.exe", "FABX.Core.dll");
             var testFile = TempFiles.NewPath("vigilado.txt");
-            using var p = StartWithOutput(stealer, $"--config \"{TempFiles.NewPath("no-existe.json")}\" --test-file \"{testFile}\" --wait-ms 0", out var output);
+            using var p = StartWithOutput(stealer, $"--config \"{TempFiles.NewPath("no-existe.json")}\" --test-file \"{testFile}\" --wait-ms 0 --lang {language}", out var output);
             Assert.True(p.WaitForExit(15000));
             p.WaitForExit();
             Assert.Equal(0, p.ExitCode);
-            Assert.Contains(output, l => l.Contains("inofensivo"));
-            Assert.Contains(output, l => l.StartsWith("Internet:"));
-            Assert.Contains(output, l => l.Contains("sigo funcionando"));
-            Assert.Contains(output, l => l.Contains("no encontré ningún cebo"));
+            Assert.Contains(output, l => l.Contains(harmless));
+            Assert.Contains(output, l => l.StartsWith(internet));
+            Assert.Contains(output, l => l.Contains(running));
+            Assert.Contains(output, l => l.Contains(noDecoy));
             Assert.True(File.Exists(testFile));
         }
     }

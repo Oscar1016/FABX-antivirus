@@ -5,6 +5,7 @@ using System.Threading;
 using Fabx.Core.Config;
 using Fabx.Core.Engine;
 using Fabx.Core.Ipc;
+using Fabx.Core.Localization;
 using Fabx.Core.Network;
 using Fabx.Core.State;
 
@@ -87,12 +88,14 @@ namespace Fabx.Service
             {
                 var offenders = ModuleCheck.Offenders(peer.Pid, folder, accepted);
                 if (offenders.Count == 0) return null;
-                Report(history, ModuleCheck.Refusal + ": " + string.Join("; ", offenders.Take(2)));
+                var found = offenders.Count == 1 && offenders[0] == Reasons.ModulesUnreadable.With().Es
+                    ? (object)Reasons.ModulesUnreadable.With() : string.Join("; ", offenders.Take(2));
+                Report(history, Reasons.ForeignCodeFound.With(Reasons.ForeignCode.With(), found));
                 return ModuleCheck.Refusal;
             };
         }
 
-        private static void Report(History history, string message)
+        private static void Report(History history, ReasonText message)
         {
             try { history.Append(new EngineAlert(Verdict.AlertOnly, message, null, null, DateTime.UtcNow)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a full disk must not stop the protection */ }

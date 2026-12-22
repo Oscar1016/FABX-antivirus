@@ -11,7 +11,7 @@ namespace Fabx.Core.Tests
         {
             var f = TempFiles.NewFile("fabx.json", @"{""decoys"":[{""path"":""{AppData}\\Exodus\\seed.seco"",""label"":""cartera Exodus"",""hidden"":false}],""learningDays"":5}");
             var r = ConfigLoader.Load(f);
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             Assert.Equal(@"{AppData}\Exodus\seed.seco", r.Config.Decoys.Single().Path);
             Assert.Equal("cartera Exodus", r.Config.Decoys.Single().Label);
             Assert.Equal(5, r.Config.LearningDays);
@@ -26,7 +26,7 @@ namespace Fabx.Core.Tests
         {
             var f = TempFiles.NewFile("fabx.json", @"{""decoys"":[{""path"":""C:\\x\\a.txt"",""content"":""text"",""texts"":[""uno {rand}"","""",null,""dos""]},{""path"":""C:\\x\\b.txt""}]}");
             var r = ConfigLoader.Load(f);
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             Assert.Equal(new[] { "uno {rand}", "dos" }, r.Config.Decoys[0].Texts);
             Assert.Empty(r.Config.Decoys[1].Texts);   // absent: an empty list, not null
         }
@@ -55,7 +55,7 @@ namespace Fabx.Core.Tests
             var f = TempFiles.NewPath("nobom.json");
             System.IO.File.WriteAllText(f, "{\"learningDays\":7}", new System.Text.UTF8Encoding(false));
             var r = ConfigLoader.Load(f);
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             Assert.Equal(7, r.Config.LearningDays);
         }
 
@@ -63,7 +63,7 @@ namespace Fabx.Core.Tests
         public void Out_of_range_numbers_are_clamped()
         {
             var r = ConfigLoader.Load(TempFiles.NewFile("x.json", "{\"learningDays\":-2,\"holdTimeoutMs\":999999}"));
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             Assert.Equal(3, r.Config.LearningDays);
             Assert.Equal(1500, r.Config.HoldTimeoutMs);
         }
@@ -72,7 +72,7 @@ namespace Fabx.Core.Tests
         public void Guarded_file_owners_are_never_null()
         {
             var r = ConfigLoader.Load(TempFiles.NewFile("g.json", "{\"guardedFiles\":[{\"path\":\"x\",\"label\":\"y\"}]}"));
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             Assert.Empty(r.Config.GuardedFiles.Single().Owners);
             Assert.Empty(new GuardedFileSpec().Owners);
             Assert.Empty(new FabxConfig().Decoys);
@@ -82,7 +82,7 @@ namespace Fabx.Core.Tests
         public void Safety_lists_in_the_file_add_to_the_defaults()
         {
             var r = ConfigLoader.Load(TempFiles.NewFile("n.json", @"{""neverFreeze"":[{""exeName"":""myav.exe"",""signer"":""My AV""}],""scriptHosts"":[""node.exe""]}"));
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             Assert.Contains(r.Config.NeverFreeze, m => m.ExeName == "lsass.exe");
             Assert.Contains(r.Config.NeverFreeze, m => m.ExeName == "myav.exe");
             Assert.Contains("cmd.exe", r.Config.ScriptHosts);
@@ -94,7 +94,7 @@ namespace Fabx.Core.Tests
         public void Decoy_fields_load_and_bad_values_get_defaults()
         {
             var r = ConfigLoader.Load(TempFiles.NewFile("c.json", @"{""decoys"":[{""path"":""{AppData}\\X\\a.dat"",""root"":""{AppData}\\X"",""realAppMarkers"":[""{LocalAppData}\\x""],""content"":""rar"",""size"":5}],""selfCheckMinutes"":0}"));
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             var d = r.Config.Decoys.Single();
             Assert.Equal(@"{AppData}\X", d.Root);
             Assert.Single(d.RealAppMarkers);
@@ -110,7 +110,7 @@ namespace Fabx.Core.Tests
         public void Decoy_fields_have_defaults_when_absent()
         {
             var r = ConfigLoader.Load(TempFiles.NewFile("d.json", @"{""decoys"":[{""path"":""{AppData}\\Y\\b.dat""}],""holdRealFiles"":false,""browsers"":[""chromium.exe""]}"));
-            Assert.True(r.Error is null, r.Error);
+            Assert.True(r.Error is null, r.Error?.Es);
             var d = r.Config.Decoys.Single();
             Assert.Equal("", d.Root);
             Assert.Empty(d.RealAppMarkers);

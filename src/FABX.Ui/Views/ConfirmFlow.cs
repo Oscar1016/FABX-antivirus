@@ -37,52 +37,30 @@ namespace Fabx.Ui
 
         public int Run(string[] args)
         {
-            // release <id> | allow-network <id> | allow-network <id> --folder; anything else does nothing.
-            string verb;
-            string id;
-            var folder = false;
-            if (args.Length == 2 && args[0] == "release") { verb = Ops.ReleaseGroup; id = args[1]; }
-            else if (args.Length == 2 && args[0] == "allow-network") { verb = Ops.AllowNetwork; id = args[1]; }
-            else if (args.Length == 3 && args[0] == "allow-network" && args[2] == "--folder") { verb = Ops.AllowNetwork; id = args[1]; folder = true; }
-            else return BadArguments();
+            // release <id>; anything else does nothing.
+            if (args.Length != 2 || args[0] != "release") return BadArguments();
+            var id = args[1];
             if (!TrayLogic.IsSafeId(id)) return BadArguments();
 
             EngineStatus status;
             try
             {
                 var answer = _send(new PipeRequest { Op = Ops.Status });
-                if (!answer.Ok || answer.Status == null) return Fail(answer.Error ?? "?");
+                if (!answer.Ok || answer.Status == null) return Fail(_t.ServerError(answer.Error ?? "?"));
                 status = answer.Status;
             }
             catch (Exception e) when (IsTransportError(e)) { return Fail(e.Message); }
 
-            ConfirmView view;
-            string? shownPath = null;
-            if (verb == Ops.ReleaseGroup)
-            {
-                var group = status.Frozen.FirstOrDefault(g => g.Group == id);
-                if (group == null) return Missing();
-                var subjectPath = ConfirmView.SubjectOf(group).ImagePath;
-                if (group.SubjectMissing || string.IsNullOrWhiteSpace(subjectPath)) { _notify(_t.ApproveSubjectGone); return Failed; }
-                view = ConfirmView.ForRelease(group, _t);
-                shownPath = subjectPath;
-            }
-            else
-            {
-                var notice = status.WithoutInternet.FirstOrDefault(n => n.Id == id);
-                if (notice == null) return Missing();
-                // The service is told which path was shown: a notice without one cannot be named.
-                if (string.IsNullOrWhiteSpace(notice.ImagePath)) { _notify(_t.ApproveSubjectGone); return Failed; }
-                if (folder && !notice.FolderApprovable) { _notify(_t.ApproveFolderNotApprovable); return Failed; }
-                if (!folder && !notice.ProgramApprovable) { _notify(_t.ApproveNotApprovable); return Failed; }
-                view = ConfirmView.ForNetwork(notice, folder, _t);
-                shownPath = notice.ImagePath;   // what the window shows; the service refuses if the notice is another path by then
-            }
+            var group = status.Frozen.FirstOrDefault(g => g.Group == id);
+            if (group == null) return Missing();
+            var shownPath = ConfirmView.SubjectOf(group).ImagePath;
+            if (group.SubjectMissing || string.IsNullOrWhiteSpace(shownPath)) { _notify(_t.ApproveSubjectGone); return Failed; }
+            var view = ConfirmView.ForRelease(group, _t);
 
             if (!_askUser(view)) return Cancelled;
 
             PipeResponse decision;
-            try { decision = _send(new PipeRequest { Op = verb, Id = id, WholeFolder = folder, ExpectedPath = shownPath }); }
+            try { decision = _send(new PipeRequest { Op = Ops.ReleaseGroup, Id = id, ExpectedPath = shownPath }); }
             catch (AnswerLostException e)
             {
                 // The request was written completely and may have been carried out; only the answer is missing.
@@ -92,9 +70,7 @@ namespace Fabx.Ui
             catch (Exception e) when (IsTransportError(e)) { return Fail(e.Message); }   // it never got there
             if (decision.Ok) return Done;
             if (decision.Error == Ops.ChangedError) { _notify(_t.ApproveChanged); return Failed; }
-            // Approved and saved; only the firewall rule could not go now, the service's next check removes it.
-            if (decision.Error == Ops.RuleLeftError) { _notify(_t.ApproveRuleLater); return Done; }
-            return Fail(decision.Error ?? "?");
+            return Fail(_t.ServerError(decision.Error ?? "?"));
         }
 
         private int BadArguments() { _notify(_t.ApproveBadArguments); return Failed; }

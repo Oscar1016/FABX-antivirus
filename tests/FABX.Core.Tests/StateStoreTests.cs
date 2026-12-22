@@ -39,7 +39,7 @@ namespace Fabx.Core.Tests
             Assert.Equal(FreezeKind.Other, p.Kind);
             Assert.Equal(MemberRole.Culprit, p.Role);
             Assert.Equal(string.Empty, p.Sha256);
-            Assert.Equal(string.Empty, p.SignatureState);
+            Assert.Null(p.SignatureState);
             Assert.Null(p.Resource);
             Assert.Equal(-1, p.SessionId);
         }
@@ -49,11 +49,11 @@ namespace Fabx.Core.Tests
         {
             var dir = TempFiles.NewDir("state"); var store = new StateStore(dir);
             var s = store.Load();
-            s.Pending.Add(new PendingFreeze { Pid = 7, Group = "7-123", Kind = FreezeKind.BrowserDebug, Role = MemberRole.Launcher, Resource = @"C:\cebo", ResourceLabel = "cartera", Sha256 = "AB", Signer = "Vendor", SignatureState = "Valid", SessionId = 2 });
+            s.Pending.Add(new PendingFreeze { Pid = 7, Group = "7-123", Kind = FreezeKind.BrowserDebug, Role = MemberRole.Launcher, Resource = @"C:\cebo", ResourceLabel = "cartera", Sha256 = "AB", Signer = "Vendor", SignatureState = SignatureState.Valid, SessionId = 2 });
             store.Save(s);
             var p = new StateStore(dir).Load().Pending.Single();
             Assert.Equal(("7-123", FreezeKind.BrowserDebug, MemberRole.Launcher), (p.Group, p.Kind, p.Role));
-            Assert.Equal(("cartera", "AB", "Vendor", "Valid", 2), (p.ResourceLabel, p.Sha256, p.Signer, p.SignatureState, p.SessionId));
+            Assert.Equal(("cartera", "AB", "Vendor", (SignatureState?)SignatureState.Valid, 2), (p.ResourceLabel, p.Sha256, p.Signer, p.SignatureState, p.SessionId));
         }
 
         [Fact]
@@ -186,16 +186,6 @@ namespace Fabx.Core.Tests
             var s = new FabxState();
             s.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Sha256 = "" });
             Assert.False(Approvals.IsApproved(s, ApprovalKind.Network, WhoUnsigned("tool.exe", sha: ""), null));
-        }
-
-        [Fact]
-        public void Folder_approval_covers_network_for_files_inside()
-        {
-            var s = new FabxState();
-            s.Approvals.Add(new Approval { Kind = ApprovalKind.Network, Folder = @"C:\Users\ana\Tools" });
-            Assert.True(Approvals.IsApproved(s, ApprovalKind.Network, WhoUnsigned(@"C:\Users\ana\Tools\v2\a.exe", sha: "CC"), null));
-            Assert.False(Approvals.IsApproved(s, ApprovalKind.Network, WhoUnsigned(@"C:\Users\ana\ToolsEvil\a.exe", sha: "CC"), null));
-            Assert.False(Approvals.IsApproved(s, ApprovalKind.Resource, WhoUnsigned(@"C:\Users\ana\Tools\a.exe", sha: "CC"), @"C:\x"));   // folders are for network only
         }
 
         internal static ProcessIdentity WhoUnsigned(string nameOrPath, string sha) =>

@@ -27,8 +27,7 @@ namespace Fabx.Core.Watching
 
         private readonly string _sessionName;
         private readonly object _gate = new();
-        private volatile Dictionary<string, string> _watched = new(StringComparer.OrdinalIgnoreCase);
-        private volatile HashSet<string> _folders = new(StringComparer.OrdinalIgnoreCase);
+        private volatile WatchedPaths _watched = new();
         private TraceEventSession? _session;
         private Thread? _thread;
         private Timer? _flusher;
@@ -56,20 +55,20 @@ namespace Fabx.Core.Watching
         /// </summary>
         public void SetWatched(IEnumerable<string> paths, IEnumerable<string>? folders = null)
         {
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var watched = new WatchedPaths();
             foreach (var path in paths)
             {
                 var full = TryFullPath(path);
-                if (full is not null) map[full] = full;
+                if (full is not null) watched.Files[full] = full;
             }
-            var folderSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var folder in folders ?? Array.Empty<string>())
             {
-                var full = TryFullPath(folder);
-                if (full is not null) folderSet.Add(full.TrimEnd('\\'));
+                var full = TryFullPath(folder)?.TrimEnd('\\');
+                if (full is null) continue;
+                watched.Folders.Add(full);
+                watched.FolderLengths.Add(full.Length);
             }
-            _watched = map;
-            _folders = folderSet;
+            _watched = watched;
         }
 
         internal bool IsWatched(string path) => Lookup(path) is not null;
@@ -144,19 +143,56 @@ namespace Fabx.Core.Watching
             catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
         }
 
-        private string? Lookup(string path)
+        /// <summary>
+        /// The watched path that <paramref name="path"/> names, or null. Runs for every file any program of the PC opens, so what is not
+        /// watched (nearly everything) has to leave quickly: no path is expanded unless it has something to expand.
+        /// </summary>
+        /// <remarks>
+        /// Windows reports the path as the program wrote it, with the drive already resolved. Symbolic links, junctions, "subst" drives,
+        /// opens by file number and names relative to a folder arrive as the plain path too, and making a hard link opens the file by its
+        /// own path (all measured: FileOpenWatcherTests). What is left are 8.3 short names and the stream names of NTFS.
+        /// </remarks>
+        internal string? Lookup(string path)
         {
             if (string.IsNullOrEmpty(path)) return null;
             var watched = _watched;
-            if (watched.TryGetValue(path, out var hit)) return hit;   // fast path: the kernel already gives a full path
-            var full = TryFullPath(path);
+            if (watched.Files.TryGetValue(path, out var hit)) return hit;
+            var full = WithoutStreamNames(path);
             if (full is null) return null;
-            if (watched.TryGetValue(full, out hit)) return hit;
-            var folders = _folders;
-            if (folders.Count == 0) return null;
-            var folder = System.IO.Path.GetDirectoryName(full);
-            return folder is not null && folders.Contains(folder) ? full : null;
+            if (NeedsExpanding(full)) full = TryFullPath(full);
+            if (full is null) return null;
+            if (!ReferenceEquals(full, path) && watched.Files.TryGetValue(full, out hit)) return hit;
+            var end = full.LastIndexOf('\\');
+            if (end < 0 || !watched.FolderLengths.Contains(end)) return null;
+            return watched.Folders.Contains(full.Substring(0, end)) ? full : null;
         }
+
+        /// <summary>
+        /// NTFS accepts the stream in a path: "file::$DATA" is the file's contents, and "folder::$INDEX_ALLOCATION\file" or
+        /// "folder:$I30:$INDEX_ALLOCATION\file" is the file in that folder. Gives the plain path; null for another stream of a file
+        /// ("file:Zone.Identifier"), which is not its contents.
+        /// </summary>
+        private static string? WithoutStreamNames(string path)
+        {
+            const int afterDrive = 2;   // "C:"
+            if (path.Length <= afterDrive || path.IndexOf(':', afterDrive) < 0) return path;
+            var parts = path.Split('\\');
+            for (var i = 1; i < parts.Length; i++)
+            {
+                var colon = parts[i].IndexOf(':');
+                if (colon < 0) continue;
+                // The last name may be a file: only its unnamed stream ("::") is its contents. The others can only be folders.
+                var isLast = i == parts.Length - 1;
+                if (isLast && string.CompareOrdinal(parts[i], colon, "::", 0, 2) != 0) return null;
+                parts[i] = parts[i].Substring(0, colon);
+            }
+            return string.Join("\\", parts);
+        }
+
+        /// <summary>A short name ("PROGRA~1"), "." or ".." or a separator Windows would have tidied. A name that starts with a dot is expanded too: harmless.</summary>
+        private static bool NeedsExpanding(string path) =>
+            path.IndexOf('~') >= 0 || path.IndexOf('/') >= 0
+            || path.IndexOf("\\.", StringComparison.Ordinal) >= 0 || path.IndexOf("\\\\", StringComparison.Ordinal) >= 0;
 
         private void Flush()
         {
@@ -170,6 +206,15 @@ namespace Fabx.Core.Watching
         private void Report(Exception e)
         {
             try { Error?.Invoke(e); } catch (Exception) { /* a faulty error handler must not crash the watcher */ }
+        }
+
+        /// <summary>What is watched, replaced as a whole.</summary>
+        private sealed class WatchedPaths
+        {
+            public readonly Dictionary<string, string> Files = new(StringComparer.OrdinalIgnoreCase);
+            public readonly HashSet<string> Folders = new(StringComparer.OrdinalIgnoreCase);
+            /// <summary>So that the folder of an unwatched file is not even cut out of its path.</summary>
+            public readonly HashSet<int> FolderLengths = new();
         }
 
         private static string? TryFullPath(string path)

@@ -7,6 +7,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="FABX.Ui.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\FABX.Ui\FABX.Ui.csproj" />
     <ProjectReference Include="..\FABX.Core\FABX.Core.csproj" />
     <Reference Include="System.Windows.Forms" />

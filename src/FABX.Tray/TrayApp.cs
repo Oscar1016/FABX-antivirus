@@ -52,6 +52,11 @@ namespace Fabx.Tray
         private DateTime _mainRefreshedUtc = DateTime.MinValue;
         private readonly ToolStripMenuItem _miOpen;
         private List<HistoryEntry> _historyEntries = new();
+        private readonly UpdateWatch _updates;
+        private readonly UpdateSource _releases = new();
+        private readonly CancellationTokenSource _leaving = new();
+        private readonly ToolStripMenuItem _miUpdate;
+        private readonly ToolStripMenuItem _miUpdateNotices;
         private EngineStatus? _status;
         private bool _online;
         private TrayIconState? _shown;
@@ -60,6 +65,7 @@ namespace Fabx.Tray
         public TrayApp(bool openMain = false)
         {
             _version = ProductVersion();
+            _updates = new UpdateWatch(_version, DateTime.UtcNow);
             _folder = Path.GetDirectoryName(Path.GetFullPath(Application.ExecutablePath)) ?? AppDomain.CurrentDomain.BaseDirectory;
             _client = new FabxPipeClient(PipeNames.Main, TrayLogic.ServerImageIn(_folder));
             _session = Process.GetCurrentProcess().SessionId;
@@ -78,8 +84,10 @@ namespace Fabx.Tray
             _miAlerts = new ToolStripMenuItem(_t.MenuPendingAlerts(0), null, (_, _) => ShowPendingAlerts());
             _miHistory = new ToolStripMenuItem(_t.MenuHistory, null, (_, _) => OpenHistory());
             _miMore = new ToolStripMenuItem("", null) { Enabled = false, Visible = false };
+            _miUpdate = new ToolStripMenuItem("", null, (_, _) => Guard(StartUpdate)) { Visible = false };
+            _miUpdateNotices = new ToolStripMenuItem(_t.MenuUpdateNotices, null, (_, _) => Guard(ToggleUpdateNotices));
             var miExit = new ToolStripMenuItem(_t.MenuExit, null, (_, _) => ExitTray());
-            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miAlerts, _miHistory, _miMore, new ToolStripSeparator(), miExit });
+            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miUpdate, _miAlerts, _miHistory, _miMore, new ToolStripSeparator(), _miUpdateNotices, miExit });
             menu.Opening += (_, _) => RefreshMenu();
 
             _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
@@ -91,6 +99,7 @@ namespace Fabx.Tray
 
             _loop = new StatusLoop(request => _client.Send(request), status => Post(() => Apply(status)));
             _loop.Start();
+            Task.Run(UpdateSource.DeleteOldDownloads);
             if (openMain) _ui.Post(_ => Guard(OpenMain), null);
         }
 
@@ -135,6 +144,7 @@ namespace Fabx.Tray
             ShowState(update.Icon, TooltipFor(status, update.Icon));
             // Before Reconcile: if it throws, the windows must not stay disabled.
             SetWaiting(false);
+            if (status.UpdateNoticesOff) _updates.Forget();   // turned off here or in another session
             _history?.SetOffline(null);
             Reconcile(status, update);
             if (_history != null && reloadHistory) RefreshHistory();
@@ -190,6 +200,7 @@ namespace Fabx.Tray
         private void Tick()
         {
             PumpAlerts();
+            LookForUpdate();
             // The main window shows the time of the last alerts: once a minute is enough.
             if (_main != null && DateTime.UtcNow - _mainRefreshedUtc >= TimeSpan.FromMinutes(1)) RefreshMain();
         }
@@ -200,6 +211,84 @@ namespace Fabx.Tray
             if (batch == null) return;
             var program = batch.ProgramName;
             ShowInfo(program.Length > 0 ? program : ThemedForm.Caption, batch.Text(_t));
+        }
+
+        // ---- new versions ----
+
+        /// <summary>Once a day, off the UI thread. Only while the service says that the user wants to know: nothing connects otherwise.</summary>
+        private void LookForUpdate()
+        {
+            if (!_updates.ShouldLook(DateTime.UtcNow, allowed: _online && _status is { UpdateNoticesOff: false })) return;
+            Task.Run(() =>
+            {
+                var latest = _releases.Latest();
+                Post(() =>
+                {
+                    if (_status is not { UpdateNoticesOff: false }) return;   // turned off meanwhile
+                    if (_updates.Answered(latest, DateTime.UtcNow)) ShowUpdateNotice();
+                    RefreshMain();
+                });
+            });
+        }
+
+        private void ShowUpdateNotice()
+        {
+            if (_updates.Newer is not { } newer) return;
+            var toast = new InfoToast(_t.UpdateAvailable(newer.ToString(3)), _t.UpdateNotice(_version), _t, _t.UpdateNow, Actions.Update) { ActivateOnShow = false };
+            toast.Chosen += _ => Guard(() => { toast.Close(); StartUpdate(); });
+            toast.FormClosed += (_, _) => toast.Dispose();
+            AddToast(toast);
+        }
+
+        /// <summary>
+        /// "Actualizar": downloads and checks the installer, and hands it to Windows Installer, which asks for the administrator's permission
+        /// itself. It closes this tray half way and opens the new one at the end (FABX_OPEN); if it does not get that far, the main
+        /// window says what happened.
+        /// </summary>
+        private void StartUpdate()
+        {
+            if (_updates.Begin() is not { } version) return;
+            OpenMain();
+            RefreshMain();
+            var language = _t.IsSpanish ? "es" : "en";
+            var cancel = _leaving.Token;
+            Task.Run(() =>
+            {
+                try
+                {
+                    using var package = _releases.Download(version, language, percent => Post(() => { _updates.Downloaded(percent); RefreshMain(); }), cancel);
+                    Post(() => { _updates.Installing(); RefreshMain(); });
+                    var code = Install(package.Path);
+                    Post(() =>
+                    {
+                        if (code == TrayLogic.InstallCancelled) _updates.Cancelled();
+                        else _updates.Failed(UpdateFailure.Install, code);   // also 0: a new version that went in closes this tray before it gets here
+                        RefreshMain();
+                    });
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception e)
+                {
+                    Trace.WriteLine("FABX tray: update: " + e);
+                    var failure = e is UpdateException known ? known.Failure : UpdateFailure.Install;
+                    Post(() => { _updates.Failed(failure); RefreshMain(); });
+                }
+            });
+        }
+
+        private static int Install(string msi)
+        {
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), TrayLogic.InstallArguments(msi)) { UseShellExecute = false };
+            using var installer = Process.Start(info) ?? throw new InvalidOperationException("msiexec did not start");
+            installer.WaitForExit();
+            return installer.ExitCode;
+        }
+
+        private void ToggleUpdateNotices()
+        {
+            if (_status == null) return;
+            var turnOn = _status.UpdateNoticesOff;
+            RunAction(new PipeRequest { Op = Ops.UpdateNotices, Id = turnOn ? Ops.On : Ops.Off }, _ => RefreshMain());
         }
 
         // ---- windows and toasts ----
@@ -273,7 +362,7 @@ namespace Fabx.Tray
             catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException) { return ""; }
         }
 
-        private DashboardView BuildDashboard() => DashboardView.From(_online ? _status : null, _online, OfflineText, _t, DateTime.UtcNow, _version);
+        private DashboardView BuildDashboard() => DashboardView.From(_online ? _status : null, _online, OfflineText, _t, DateTime.UtcNow, _version, UpdateView.From(_updates, _t));
 
         private void RefreshMain()
         {
@@ -311,6 +400,7 @@ namespace Fabx.Tray
             {
                 case DashboardActions.Review: ShowPendingAlerts(); break;
                 case DashboardActions.History: OpenHistory(); break;
+                case DashboardActions.Update: StartUpdate(); break;
             }
         }
 
@@ -323,6 +413,11 @@ namespace Fabx.Tray
             _miAlerts.Text = _t.MenuPendingAlerts(frozen);
             _miAlerts.Enabled = _online && frozen > 0;
             _miHistory.Enabled = _online;
+            _miUpdate.Visible = _updates.Newer != null;
+            _miUpdate.Enabled = _updates.Stage is UpdateStage.Available or UpdateStage.Failed;
+            _miUpdate.Text = _updates.Newer is { } newer ? _t.MenuUpdate(newer.ToString(3)) : "";
+            _miUpdateNotices.Enabled = _online;
+            _miUpdateNotices.Checked = _status is { UpdateNoticesOff: false };
             var omitted = _status == null ? 0 : _status.OmittedFrozen + _status.OmittedApprovals;
             _miMore.Visible = _online && omitted > 0;
             _miMore.Text = _t.MoreInHistory(omitted);
@@ -464,6 +559,7 @@ namespace Fabx.Tray
         {
             if (_exiting) return;
             _exiting = true;
+            _leaving.Cancel();
             _loop.Stop();
             _timer.Stop();
             _icon.Visible = false;   // no ghost icon
@@ -486,6 +582,7 @@ namespace Fabx.Tray
                 _icon.Dispose();
                 foreach (var icon in _icons.Values) icon.Dispose();
                 _marshal.Dispose();
+                _leaving.Dispose();
                 _endSession.Dispose();
             }
             base.Dispose(disposing);

@@ -8,7 +8,7 @@ using Fabx.Core.Watching;
 
 namespace Fabx.Core.Engine
 {
-    // Opens held by an oplock, and starts that must be held: frozen on the watcher's thread, identified and decided on a small pool.
+    // Opens held by an oplock, and opens and starts whose program must stop until it is known: frozen on the watcher's thread, identified and decided on a small pool.
     public sealed partial class FabxEngine
     {
         private const int FilePoolSize = 4;
@@ -75,13 +75,30 @@ namespace Fabx.Core.Engine
                 if (e is not DecoyOpened || !RealAppTookOver(path))
                 {
                     live = ProcessIdentity.Peek(e.Pid);
-                    if (live is not null && live.StartTimeUtc <= e.TimeUtc)
-                        lock (_gate)
-                            if (_acted.TryGetValue((live.Pid, live.StartTimeUtc), out var done) && done >= FreezeRank) return;
+                    if (live is not null && live.StartTimeUtc <= e.TimeUtc && IsDecidedFrozen(live)) return;
                 }
                 queued = QueueHeld(e, live);
             }
             finally { if (!queued) _holdSignals.Handled(path, e.TimeUtc); }
+        }
+
+        /// <summary>
+        /// A guarded file that no oplock holds was opened: its application is open, and the reader goes on reading. On the watcher's thread: one
+        /// that may be a thief is frozen here, before it is identified (hashing a padded 1 GB program takes seconds, enough to read the
+        /// cookies and send them). The others are identified and decided on by the pool while they run.
+        /// </summary>
+        private void OnUnheldOpen(GuardedFileOpened e)
+        {
+            var live = ProcessIdentity.Peek(e.Pid);
+            if (live is not null && live.StartTimeUtc <= e.TimeUtc && e.Pid != OwnPid && InScope(e.Pid) && !IsDecidedFrozen(live)
+                && ShouldHoldWhileIdentifying(e, live) && QueueHeld(e, live))
+                return;
+            Enqueue(_fileQueue, new QueuedEvent(e, live));
+        }
+
+        private bool IsDecidedFrozen(ProcessSnapshot live)
+        {
+            lock (_gate) return _acted.TryGetValue((live.Pid, live.StartTimeUtc), out var done) && done >= FreezeRank;
         }
 
         /// <param name="frozen">Run once the process is frozen and before any pool thread can decide on it.</param>
@@ -137,7 +154,8 @@ namespace Fabx.Core.Engine
                 catch (Exception ex) when (ex is not OutOfMemoryException) { OnWatcherError(ex); }
                 finally
                 {
-                    if (ResourceOf(item.Event) is { } path) _holdSignals.Handled(path, item.Event.TimeUtc);   // a start holds no file
+                    // A start holds no file, and neither does an open of a file that was not held.
+                    if (item.Event is not GuardedFileOpened { Held: false } && ResourceOf(item.Event) is { } path) _holdSignals.Handled(path, item.Event.TimeUtc);
                 }
                 lock (_heldGate)
                 {

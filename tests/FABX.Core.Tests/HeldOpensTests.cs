@@ -10,6 +10,7 @@ using Fabx.Core.Config;
 using Fabx.Core.Engine;
 using Fabx.Core.Identity;
 using Fabx.Core.State;
+using Fabx.Core.Watching;
 using Xunit;
 
 namespace Fabx.Core.Tests
@@ -189,6 +190,99 @@ namespace Fabx.Core.Tests
             Assert.All(slow, p => Assert.Equal(0, rig.Suspends(p)));
         }
 
+        // ---- the application is open, so its files are not held and a reader goes on reading ----
+
+        [Fact]
+        public void With_the_application_open_a_reader_is_frozen_before_it_is_identified()
+        {
+            using var rig = new Rig();
+            rig.OpenApplication();
+            var thief = rig.Program(blocked: true);
+            rig.OpenRealFile(thief);
+            Assert.True(rig.WaitFor(() => rig.FrozenPids().Contains(thief.Id), 1000), "the thief runs on while it is identified");
+            Assert.False(rig.Pending(thief));
+            rig.Unblock();
+            Assert.True(rig.WaitFor(() => rig.Pending(thief), 3000));
+            Assert.Equal(1, rig.Suspends(thief));
+        }
+
+        [Fact]
+        public void The_open_application_never_waits_for_its_own_files()
+        {
+            using var rig = new Rig();
+            var app = rig.OpenApplication();
+            var before = rig.FrozenPids().Count(x => x == app.Id);   // its start, from a user folder
+            for (var i = 0; i < 20; i++) rig.OpenRealFile(app);
+            Thread.Sleep(500);
+            Assert.Equal(before, rig.FrozenPids().Count(x => x == app.Id));
+            Assert.Equal(0, rig.Suspends(app));
+        }
+
+        [Fact]
+        public void An_impostor_already_known_is_frozen_at_once_although_it_has_the_applications_name()
+        {
+            using var rig = new Rig();
+            rig.OpenApplication();
+            var impostor = rig.Owner();
+            rig.Start(impostor);
+            Assert.True(rig.WaitFor(() => rig.Resumes(impostor) == 1, 3000), "its start was not decided");
+            foreach (var busy in Enumerable.Range(0, 4).Select(_ => rig.Program(blocked: true)).ToList()) rig.OpenRealFile(busy);   // the whole pool
+            rig.OpenRealFile(impostor);
+            Assert.True(rig.WaitFor(() => rig.Suspends(impostor) == 1, 1000), "the impostor runs on until a thread is free");
+        }
+
+        [Fact]
+        public void A_signed_program_that_is_already_known_is_not_stopped_at_every_open()
+        {
+            using var rig = new Rig();
+            rig.OpenApplication();
+            var backup = rig.Program(signed: true);
+            rig.OpenRealFile(backup);
+            Assert.True(rig.WaitFor(() => rig.Resumes(backup) == 1, 3000));   // the first time: until FABX knows who it is
+            for (var i = 0; i < 20; i++) rig.OpenRealFile(backup);
+            Thread.Sleep(500);
+            Assert.Equal(1, rig.FrozenPids().Count(x => x == backup.Id));
+            Assert.Equal(0, rig.Suspends(backup));
+        }
+
+        [Fact] // FABX was not there when it started, so nobody checked it yet
+        public void A_program_with_the_applications_name_from_a_user_folder_is_frozen_until_it_is_known()
+        {
+            using var rig = new Rig();
+            rig.OpenApplication();
+            var impostor = rig.Owner(blocked: true);
+            rig.OpenRealFile(impostor);
+            Assert.True(rig.WaitFor(() => rig.Suspends(impostor) == 1, 1000), "the impostor runs on while it is identified");
+            rig.Unblock();
+            Assert.True(rig.WaitFor(() => rig.Pending(impostor), 3000));
+        }
+
+        [Fact] // signed by Windows and in its folder, but it does what it is told
+        public void With_the_application_open_a_script_host_is_frozen_before_it_is_identified()
+        {
+            using var rig = new Rig();
+            rig.OpenApplication();
+            var shell = rig.WindowsProgram("cmd.exe", "", blocked: true);
+            rig.OpenRealFile(shell);
+            Assert.True(rig.WaitFor(() => rig.Suspends(shell) == 1, 1000), "the shell runs on while it is identified");
+            rig.Unblock();
+            Assert.True(rig.WaitFor(() => rig.Pending(shell), 3000));
+        }
+
+        [Fact] // a thief without administrator rights cannot be there; an antivirus or a backup service is, and must not be stopped
+        public void A_program_from_a_folder_of_administrators_is_not_frozen_before_it_is_identified()
+        {
+            using var rig = new Rig();
+            rig.OpenApplication();
+            var installed = rig.WindowsProgram("PING.EXE", "-n 60 127.0.0.1", blocked: true);
+            rig.OpenRealFile(installed);
+            Thread.Sleep(500);
+            Assert.DoesNotContain(installed.Id, rig.FrozenPids());
+            rig.Unblock();
+            Assert.True(rig.WaitFor(() => { lock (rig.Fake.Alerts) return rig.Fake.Alerts.Any(a => a.Verdict == Verdict.AlertOnly && a.Who?.Pid == installed.Id); }, 5000));   // signed by Windows: only a warning
+            Assert.DoesNotContain(installed.Id, rig.FrozenPids());
+        }
+
         /// <summary>An engine with its pool, one thread playing the ETW pump, and helper programs.</summary>
         private sealed class Rig : IDisposable
         {
@@ -228,10 +322,38 @@ namespace Fabx.Core.Tests
             public FakeActions Fake { get; }
             public int Captures => Volatile.Read(ref _captures);
 
-            public Process Program(bool blocked = false, bool unidentifiable = false)
+            /// <summary>The guarded file's own application runs, so FABX does not hold the file.</summary>
+            public Process OpenApplication()
+            {
+                var app = Owner(genuine: true);
+                Start(app);
+                Assert.True(WaitFor(() => !Engine.IsRealFileHeld(RealFile) && Resumes(app) == 1, 3000), "the application did not get its files");
+                return app;
+            }
+
+            /// <summary>The "ETW thread" reports an open of the real file.</summary>
+            public void OpenRealFile(Process p)
+            {
+                var received = DateTime.UtcNow;
+                _pump.Add(() => Engine.OnFileOpened(new FileOpenEvent(p.Id, RealFile, received)));
+            }
+
+            /// <summary>A program of Windows' own folder.</summary>
+            public Process WindowsProgram(string exe, string arguments, bool blocked = false)
+            {
+                var p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, exe), arguments)
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true })!;
+                _programs.Add(p);
+                if (blocked) _blocked[p.Id] = true;
+                Thread.Sleep(100);
+                return p;
+            }
+
+            public Process Program(bool blocked = false, bool unidentifiable = false, bool signed = false)
             {
                 var p = TestHelper.Start("wait");
                 _programs.Add(p);
+                if (signed) _genuine[p.Id] = true;
                 if (blocked) _blocked[p.Id] = true;
                 if (unidentifiable) _unidentifiable[p.Id] = true;
                 Thread.Sleep(100);

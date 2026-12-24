@@ -179,6 +179,59 @@ namespace Fabx.Service.Tests
             }
         }
 
+        [Fact, Trait("Category", "RequiresAdmin")] // its application is open, so FABX does not hold the file and nothing but the freeze stops the reader
+        public void With_the_application_open_a_padded_thief_is_frozen_before_it_is_identified()
+        {
+            Elevation.RequireAdmin();
+            var padded = CopyToOwnFolder("FABX.TestHelper.exe", "FABX.TestHelper.exe.config", "FABX.Core.dll", "FABX.Ui.dll");
+            var secret = TempFiles.NewPath("Login Data");
+            File.WriteAllText(secret, "prueba");
+            var config = new FabxConfig();
+            // The "application": a program signed by Microsoft that does nothing with the file.
+            config.GuardedFiles.Add(new GuardedFileSpec { Path = secret, Label = "contrase\u00f1as de prueba", Owners = { new OwnerSpec { ExeName = "PING.EXE", Signer = "Microsoft Windows" } } });
+            var state = TempFiles.NewDir("state");
+            var group = NewFirewallGroup();
+            Process? application = null, service = null, thief = null;
+            try
+            {
+                using (var stream = new FileStream(padded, FileMode.Open, FileAccess.Write))
+                    stream.SetLength(2L << 30);   // zeros after the end of an exe: slow to hash, and nothing it does changes
+                Seed(state);
+                application = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "PING.EXE"), "-n 600 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+                service = StartServiceExe(ConsoleArgs(WriteConfig(config), state, group));
+                var lines = ReadLines(service);
+                var seen = new System.Collections.Generic.List<string>();
+                Assert.True(WaitForLine(lines, "FABX en marcha", TimeSpan.FromSeconds(30), seen), string.Join(" | ", seen));
+
+                bool InTheState() => new StateStore(state).TryReadOnly(out var now, out _) && now!.Pending.Any(m => m.Pid == thief!.Id);
+                var started = Stopwatch.StartNew();
+                thief = Process.Start(new ProcessStartInfo(padded, $"open-wait \"{secret}\"") { UseShellExecute = false, CreateNoWindow = true })!;
+                Assert.True(SpinWait.SpinUntil(() => IsSuspended(thief), 60000), "FABX did not freeze the thief");
+                _output.WriteLine($"thief frozen {started.ElapsedMilliseconds} ms after its start");
+                Thread.Sleep(200);
+                Assert.False(InTheState(), "it was only frozen once it was identified");
+                Assert.True(IsSuspended(thief));
+                Assert.True(SpinWait.SpinUntil(() => { Thread.Sleep(200); return InTheState(); }, 120000), "the thief should end up frozen in the state");
+                _output.WriteLine($"thief identified {started.ElapsedMilliseconds} ms after its start");
+                Assert.True(IsSuspended(thief));
+                Assert.False(IsSuspended(application));
+            }
+            finally
+            {
+                if (service is { HasExited: false })
+                {
+                    service.StandardInput.WriteLine();
+                    if (!service.WaitForExit(5000)) service.Kill();
+                }
+                ResumeEverythingFrozen(state, _output.WriteLine);
+                foreach (var p in new[] { thief, application })
+                    if (p is { HasExited: false }) { p.Kill(); p.WaitForExit(5000); }
+                new WindowsFirewallQuarantine(group).RemoveAll();
+                service?.Dispose();
+                File.Delete(padded);
+            }
+        }
+
         [Theory] // without FABX the fake stealer says so, and it never reads or sends anything
         [InlineData("es", "inofensivo", "Internet:", "sigo funcionando", "no encontré ningún cebo")]
         [InlineData("en", "harmless", "Internet:", "I am still running", "I found no decoy")]

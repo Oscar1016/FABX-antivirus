@@ -154,6 +154,11 @@ namespace Fabx.Service.Tests
         {
             var config = new FabxConfig();
             config.Decoys.AddRange(decoys);
+            return WriteConfig(config);
+        }
+
+        public static string WriteConfig(FabxConfig config)
+        {
             var path = TempFiles.NewPath("fabx.json");
             using (var stream = File.Create(path))
                 new DataContractJsonSerializer(typeof(FabxConfig)).WriteObject(stream, config);

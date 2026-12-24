@@ -1728,7 +1728,7 @@ namespace Fabx.Core.Engine
 
         // ---- events ----------------------------------------------------------------------
 
-        private void OnFileOpened(FileOpenEvent e)
+        internal void OnFileOpened(FileOpenEvent e)
         {
             if (_decoys.TryGetValue(e.Path, out var planted))
             {
@@ -1744,7 +1744,7 @@ namespace Fabx.Core.Engine
                 OnHeldOpen(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec, Held: true));
                 return;
             }
-            Enqueue(_fileQueue, new QueuedEvent(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec), ProcessIdentity.Peek(e.Pid)));
+            OnUnheldOpen(new GuardedFileOpened(e.Pid, e.ReceivedUtc, e.Path, spec));
         }
 
         // The oplock holds whoever opened the file until this returns: wait until that open was handled
@@ -1904,6 +1904,8 @@ namespace Fabx.Core.Engine
                 DecoyOpened => true,
                 // Held by a real file's oplock: unless it is (by name) the file's own application, which must not wait.
                 GuardedFileOpened { Held: true } g => !g.Spec.Owners.Any(o => string.Equals(o.ExeName, ExeNameOf(live.ImagePath), StringComparison.OrdinalIgnoreCase)),
+                // Not held, because its application is open: the reader is reading already.
+                GuardedFileOpened => MayBeThief(e, live),
                 // A program from a folder the user can write to, with the exe name of a guarded file's application
                 // (chrome.exe, Discord.exe...): its start let go of that application's files at once, so it waits
                 // until it is identified; an impostor gets the files held again (NoteImpostor) before it runs on.
@@ -1911,6 +1913,22 @@ namespace Fabx.Core.Engine
                 ProcessStarted => PathRules.IsUserWritable(live.ImagePath) && OwnerSpecs(ExeNameOf(live.ImagePath)).Count > 0,
                 _ => false,
             };
+        }
+
+        /// <summary>
+        /// Whether a program must stop before it is identified. One FABX already identified: only if it would be frozen for this open (a backup
+        /// that opens a hundred guarded files is stopped once, until FABX knows it). One it does not know: if it is in a folder the
+        /// user can write to, or runs scripts. The rest is what an administrator installed (the open application itself, an antivirus, a
+        /// backup service): identified first, as a thief needs administrator rights to be there.
+        /// </summary>
+        private bool MayBeThief(SecurityEvent e, ProcessSnapshot live)
+        {
+            lock (_gate)
+                if (_identities.TryGetValue((live.Pid, live.StartTimeUtc), out var known))
+                    return _decisions.Decide(e, known, _state, DateTime.UtcNow).Verdict == Verdict.Freeze;
+            var exe = ExeNameOf(live.ImagePath);
+            return live.ImagePath.Length > 0
+                && (PathRules.IsUserWritable(live.ImagePath) || _config.ScriptHosts.Any(s => string.Equals(s, exe, StringComparison.OrdinalIgnoreCase)));
         }
 
         private static string ExeNameOf(string imagePath)

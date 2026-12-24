@@ -49,8 +49,8 @@ namespace Fabx.Core.Engine
         bool Freeze(IReadOnlyList<ProcessKey> processes);
 
         /// <summary>
-        /// Of the processes FABX froze, the ones that something woke: the same live process (start time) with a thread that runs. Any other
-        /// program of the same user can undo a suspension. One that is gone or cannot be told is not in the answer.
+        /// Keeps these processes frozen, and says which ones somebody woke (any other program of the same user can undo a suspension): the
+        /// same live process (start time), resumed. One that is gone or cannot be told is not in the answer.
         /// </summary>
         IReadOnlyCollection<ProcessKey> RunningAgain(IReadOnlyList<ProcessKey> frozen);
 

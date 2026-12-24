@@ -25,6 +25,7 @@ namespace Fabx.TestHelper
                 case "open-as" when args.Length == 3: return OpenAs.Run(args[1], args[2]);
                 case "churn" when args.Length == 4: return Churn(args[1], args[2], args[3]);
                 case "open-repeat" when args.Length == 5: return OpenRepeat(args[1], args[2], args[3], args[4]);
+                case "busy" when args.Length == 2: return Busy(args[1]);
                 case "wait": Thread.Sleep(Timeout.Infinite); return 0;
                 case "resume" when args.Length == 2: return Resume(args[1]);
                 case "connect" when args.Length == 4: return Connect(args[1], args[2], args[3]);
@@ -102,6 +103,32 @@ namespace Fabx.TestHelper
         {
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 stream.ReadByte();
+            Thread.Sleep(Timeout.Infinite);
+            return 0;
+        }
+
+        private delegate void TimerCallback(IntPtr instance, IntPtr context, IntPtr timer);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr CreateThreadpoolTimer(TimerCallback callback, IntPtr context, IntPtr environment);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern void SetThreadpoolTimer(IntPtr timer, ref long due, uint periodMs, uint windowMs);
+        private static TimerCallback? _callback;   // kept alive while Windows calls it
+        private static int _calls;
+
+        // busy <resultFile>: Windows' thread pool always has more to do than threads, so it goes on making new ones; the file says how many
+        // jobs have started. What a program with a lot going on looks like when it is frozen.
+        private static int Busy(string resultFile)
+        {
+            _callback = (_, _, _) =>
+            {
+                var calls = Interlocked.Increment(ref _calls);
+                try { File.WriteAllText(resultFile, calls.ToString(CultureInfo.InvariantCulture)); }
+                catch (IOException) { }   // two at once
+                Thread.Sleep(2000);
+            };
+            for (var i = 1; i <= 4; i++)
+            {
+                var due = -1_000_000L * i;
+                SetThreadpoolTimer(CreateThreadpoolTimer(_callback, IntPtr.Zero, IntPtr.Zero), ref due, 200, 0);
+            }
             Thread.Sleep(Timeout.Infinite);
             return 0;
         }

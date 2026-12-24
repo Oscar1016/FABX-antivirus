@@ -219,6 +219,7 @@ namespace Fabx.Core.Engine
                     _frozen.Remove((member.Pid, member.StartTimeUtc));
                     _unwatched.Add((member.Pid, member.StartTimeUtc));
                 }
+                WaitForTheWatchdog();
                 if (!IsSameProcess(member) || SafeResumeFully(member)) resumed.Add(member);
                 else lock (_gate) _frozen.Add((member.Pid, member.StartTimeUtc));
             }
@@ -1057,6 +1058,7 @@ namespace Fabx.Core.Engine
                         break;
                 }
 
+                WaitForTheWatchdog();
                 var failed = 0;
                 foreach (var p in members)
                 {
@@ -1438,8 +1440,8 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>
-        /// Every 250 ms while something is frozen: checks that each pending member is still frozen. NtSuspendProcess can be undone by any
-        /// program of the same user (NtResumeProcess); a member that FABX did not thaw and that runs again was woken by somebody, which is
+        /// Every 250 ms while something is frozen: keeps each pending member frozen (<see cref="Fabx.Core.Freezing.FrozenWatch"/>) and looks for one that
+        /// somebody tried to wake. Any program of the same user can call NtResumeProcess; a member that FABX did not thaw and was resumed is
         /// proof of malice: the group is ended at once (<see cref="CloseWoken"/>). Members FABX is deciding on or thawing itself, and processes
         /// that are gone, are not judged. Never calls the actions under <c>_gate</c>.
         /// </summary>
@@ -1477,6 +1479,12 @@ namespace Fabx.Core.Engine
             catch (Exception e) when (e is not OutOfMemoryException) { OnWatcherError(e); }
             finally { Monitor.Exit(_watchdogGate); }
         }
+
+        /// <summary>
+        /// Before FABX itself thaws a process whose group it has just claimed (or taken out of the watch): the look at it that may be under way ends
+        /// first, and the next ones leave it out. Otherwise the watchdog could stop again what the user has let go.
+        /// </summary>
+        private void WaitForTheWatchdog() { lock (_watchdogGate) { } }
 
         /// <summary>Of these members, the ones that are still the same process and run again: one question for all of them.</summary>
         private List<PendingFreeze> RunningAgain(IEnumerable<PendingFreeze> members)

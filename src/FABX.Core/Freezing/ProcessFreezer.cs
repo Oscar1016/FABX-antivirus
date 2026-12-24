@@ -33,13 +33,18 @@ namespace Fabx.Core.Freezing
             using var handle = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if (handle.IsInvalid || !StartedAt(handle, startUtc)) return false;
             if (IsProtectedFromFreezing(handle)) return false;
-            return NtSuspendProcess(handle) >= 0;
+            // Held first: a thread that Windows makes between the two is stopped too.
+            FreezeHold.Add(pid);
+            if (NtSuspendProcess(handle) >= 0) return true;
+            FreezeHold.Remove(pid);
+            return false;
         }
 
-        /// <summary>Thawing is always allowed.</summary>
+        /// <summary>Undoes one <see cref="Suspend"/>. Thawing is always allowed.</summary>
         public static bool Resume(int pid)
         {
             if (pid <= 4 || pid == CurrentPid) return false;
+            FreezeHold.Remove(pid);
             using var handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
             if (handle.IsInvalid) return false;
             return NtResumeProcess(handle) >= 0;
@@ -56,6 +61,7 @@ namespace Fabx.Core.Freezing
             if (pid <= 4 || pid == CurrentPid) return false;
             using var handle = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if (handle.IsInvalid || !StartedAt(handle, startUtc)) return false;
+            FreezeHold.RemoveAll(pid);
             for (var i = 0; i < 64; i++)
             {
                 if (NtResumeProcess(handle) < 0) return HasExited(handle);
@@ -102,7 +108,9 @@ namespace Fabx.Core.Freezing
             if (handle.IsInvalid || !StartedAt(handle, startUtc)) return false;
             if (IsProtectedFromFreezing(handle)) return false;
             if (!TerminateProcess(handle, 1)) return false;
-            return WaitForSingleObject(handle, 5000) == 0;
+            var ended = WaitForSingleObject(handle, 5000) == 0;   // a held process ends just the same
+            if (ended) FreezeHold.RemoveAll(pid);
+            return ended;
         }
 
         /// <summary>Whether FABX refuses to freeze or kill this process (critical, the real explorer, or unreadable). Only queries it.</summary>
@@ -112,13 +120,29 @@ namespace Fabx.Core.Freezing
             return handle.IsInvalid || IsProtectedFromFreezing(handle);
         }
 
-        private static List<uint>? SuspendCounts(int pid) => SuspendCounts(new[] { pid })?[pid];
+        /// <summary>The suspend count of every thread of the process; null when the threads cannot be listed. One that cannot be read is <see cref="uint.MaxValue"/> (unknown).</summary>
+        private static List<uint>? SuspendCounts(int pid)
+        {
+            if (ThreadsOf(new[] { pid }) is not { } threads) return null;
+            var counts = new List<uint>();
+            foreach (var id in threads[pid])
+            {
+                var thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, id);
+                if (thread == IntPtr.Zero) { counts.Add(uint.MaxValue); continue; }
+                try { counts.Add(SuspendCountOf(thread) ?? uint.MaxValue); }
+                finally { CloseHandle(thread); }
+            }
+            return counts;
+        }
+
+        internal static uint? SuspendCountOf(IntPtr thread) =>
+            NtQueryInformationThread(thread, ThreadSuspendCount, out var count, sizeof(uint), out _) == 0 ? count : null;
 
         /// <summary>
-        /// The suspend count of every thread of each process; null when the threads cannot be listed. A thread whose count cannot be read is
-        /// <see cref="uint.MaxValue"/> (unknown). Windows only lists the threads of the whole PC, so ask once for all the processes.
+        /// The thread ids of each process; null when they cannot be listed. Windows only lists the threads of the whole PC (thousands), so
+        /// ask once for all the processes.
         /// </summary>
-        internal static Dictionary<int, List<uint>>? SuspendCounts(IReadOnlyCollection<int> pids)
+        internal static Dictionary<int, List<uint>>? ThreadsOf(IReadOnlyCollection<int> pids)
         {
             var snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
             if (snapshot == InvalidHandleValue) return null;
@@ -129,11 +153,7 @@ namespace Fabx.Core.Freezing
                 if (!Thread32First(snapshot, ref entry)) return null;
                 do
                 {
-                    if (!all.TryGetValue((int)entry.th32OwnerProcessID, out var counts)) continue;
-                    var thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, entry.th32ThreadID);
-                    if (thread == IntPtr.Zero) { counts.Add(uint.MaxValue); continue; }
-                    try { counts.Add(NtQueryInformationThread(thread, ThreadSuspendCount, out var count, sizeof(uint), out _) == 0 ? count : uint.MaxValue); }
-                    finally { CloseHandle(thread); }
+                    if (all.TryGetValue((int)entry.th32OwnerProcessID, out var threads)) threads.Add(entry.th32ThreadID);
                 } while (NextThread(snapshot, ref entry));
                 return all;
             }

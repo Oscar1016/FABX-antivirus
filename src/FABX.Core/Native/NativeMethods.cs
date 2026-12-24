@@ -92,6 +92,25 @@ namespace Fabx.Core.Native
         [DllImport("ntdll.dll")]
         public static extern int NtResumeProcess(SafeProcessHandle process);
 
+        // A state change object keeps a process frozen while its handle is open: also the threads it gets later, and whoever resumes it.
+        public const uint PROCESS_SET_INFORMATION = 0x0200;
+        public const uint PROCESS_STATE_ALL_ACCESS = 0x001F0001;
+        public const int ProcessStateChangeSuspend = 0;
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtCreateProcessStateChange(out IntPtr change, uint desiredAccess, IntPtr objectAttributes, SafeProcessHandle process, ulong reserved);
+
+        [DllImport("ntdll.dll")]
+        public static extern int NtChangeProcessState(IntPtr change, SafeProcessHandle process, int stateChange, IntPtr extended, UIntPtr extendedLength, ulong reserved);
+
+        public const uint THREAD_SUSPEND_RESUME = 0x0002;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern uint SuspendThread(IntPtr thread);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
         public const uint PROCESS_TERMINATE = 0x0001;
 
         [DllImport("kernel32.dll", SetLastError = true)]

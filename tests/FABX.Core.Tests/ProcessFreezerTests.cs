@@ -70,6 +70,111 @@ namespace Fabx.Core.Tests
             Assert.True(IsFrozen(p.Id, p.StartTime.ToUniversalTime()));   // gone
         }
 
+        // ---- a program with a lot going on: Windows' thread pool makes it new threads although it is frozen ----
+
+        /// <summary>A helper whose thread pool always has more to do than threads; <paramref name="done"/> reads how many jobs have started.</summary>
+        private static Process Busy(out Func<int> done)
+        {
+            var file = TempFiles.NewPath("busy.txt");
+            int Read()
+            {
+                for (var i = 0; i < 50; i++)
+                {
+                    try { if (File.Exists(file) && int.TryParse(File.ReadAllText(file), out var n)) return n; }
+                    catch (IOException) { }
+                    Thread.Sleep(5);
+                }
+                return 0;
+            }
+            var p = TestHelper.Start("busy", file);
+            Assert.True(SpinWait.SpinUntil(() => Read() >= 15, 15000), "the busy helper did not get going");
+            done = Read;
+            return p;
+        }
+
+        [Fact]
+        public void A_frozen_program_gets_no_new_threads_that_run_and_nobody_is_blamed_for_them()
+        {
+            using var p = Busy(out var done);
+            try
+            {
+                Assert.True(Suspension.Suspend(p));
+                Thread.Sleep(200);
+                var before = done();
+                var watch = new FrozenWatch();
+                var key = new[] { new ProcessKey(p.Id, p.StartTime.ToUniversalTime()) };
+                for (var i = 0; i < 10; i++) { Assert.Empty(watch.RunningAgain(key)); Thread.Sleep(200); }
+                Assert.Equal(before, done());
+                Assert.True(ProcessFreezer.ResumeFully(p.Id, key[0].StartUtc));   // "Es mío": it goes on as if nothing had happened
+                Assert.True(SpinWait.SpinUntil(() => done() > before + 5, 10000), "it did not go on");
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact]
+        public void Another_program_cannot_wake_a_frozen_one_and_is_noticed()
+        {
+            using var p = Busy(out var done);
+            try
+            {
+                Assert.True(Suspension.Suspend(p));
+                Thread.Sleep(200);
+                var watch = new FrozenWatch();
+                var key = new[] { new ProcessKey(p.Id, p.StartTime.ToUniversalTime()) };
+                Assert.Empty(watch.RunningAgain(key));
+                var before = done();
+                using (var waker = TestHelper.Start("resume", p.Id.ToString())) Assert.True(waker.WaitForExit(10000));
+                Assert.Equal(key, watch.RunningAgain(key));   // at once, although it has used no CPU
+                Assert.Equal(key, watch.RunningAgain(key));   // and the second look agrees
+                Thread.Sleep(500);
+                Assert.Equal(before, done());                 // it never ran
+                Assert.True(ProcessFreezer.Kill(p.Id, key[0].StartUtc));
+            }
+            finally { if (!p.HasExited) p.Kill(); }
+        }
+
+        [Fact] // the service was restarted: what it held is only suspended, and new threads ran in the meantime
+        public void A_program_that_was_only_suspended_is_stopped_whole_again_and_not_taken_for_woken()
+        {
+            using var p = Busy(out var done);
+            try
+            {
+                Assert.True(Suspension.Suspend(p));
+                FreezeHold.RemoveAll(p.Id);   // as when the service that held it ends
+                var before = done();
+                Assert.True(SpinWait.SpinUntil(() => done() > before + 2, 10000), "Windows made no new threads: the test does not show what it should");
+                var watch = new FrozenWatch();
+                var key = new[] { new ProcessKey(p.Id, p.StartTime.ToUniversalTime()) };
+                Assert.Empty(watch.RunningAgain(key));
+                Thread.Sleep(200);
+                before = done();
+                for (var i = 0; i < 5; i++) { Assert.Empty(watch.RunningAgain(key)); Thread.Sleep(200); }
+                Assert.Equal(before, done());
+                Assert.True(ProcessFreezer.ResumeFully(p.Id, key[0].StartUtc));
+                Assert.True(SpinWait.SpinUntil(() => done() > before + 5, 10000), "it did not go on");
+            }
+            finally { p.Kill(); }
+        }
+
+        [Fact] // frozen while it was identified, and again by the decision: each one is undone on its own
+        public void It_stays_held_until_the_last_suspension_is_undone()
+        {
+            using var p = Busy(out var done);
+            try
+            {
+                Assert.True(Suspension.Suspend(p));
+                Assert.True(Suspension.Suspend(p));
+                Assert.True(ProcessFreezer.Resume(p.Id));
+                Thread.Sleep(200);
+                var before = done();
+                Thread.Sleep(1000);
+                Assert.Equal(before, done());
+                Assert.True(ProcessFreezer.Resume(p.Id));
+                Assert.True(SpinWait.SpinUntil(() => done() > before + 5, 10000), "it did not go on");
+            }
+            finally { p.Kill(); }
+        }
+
         [Fact] // Review Focus 2
         public void Suspend_system_process_returns_false()
         {

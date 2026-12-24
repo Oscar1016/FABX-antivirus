@@ -46,7 +46,7 @@ namespace Fabx.Ui
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = true;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(820, 620);
+            ClientSize = new Size(820, 676);   // room for the strip about a new version
             MinimumSize = new Size(720, 640);
 
             _look = new Look(() => Colors, Scaled)

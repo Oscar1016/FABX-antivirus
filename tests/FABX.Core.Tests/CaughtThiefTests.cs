@@ -346,6 +346,86 @@ namespace Fabx.Core.Tests
             finally { p.Kill(); }
         }
 
+        /// <summary>A copy of the helper is caught, woken by somebody and closed, and its file cannot be moved.</summary>
+        private static (FabxEngine Engine, FakeActions Fake, string Thief, string StateDir) WokenThiefWhoseFileStayed()
+        {
+            var state = TempFiles.NewDir("state");
+            var (engine, fake) = NewEngine(stateDir: state);
+            fake.FileResult = Fabx.Core.Quarantine.QuarantineFileResult.Failed;
+            var thief = Path.Combine(TempFiles.NewDir("descargas"), "ladron.exe");
+            File.Copy(HelperPath, thief);
+            using var p = Process.Start(new ProcessStartInfo(thief, "wait") { UseShellExecute = false, CreateNoWindow = true })!;
+            try
+            {
+                Thread.Sleep(100);
+                FreezeByDecoy(engine, p);
+                fake.NotFrozen.Add(p.Id);
+                engine.WatchdogTick();
+                Assert.Empty(engine.CurrentState.Pending);
+                Assert.True(Blocks(fake, thief));
+            }
+            finally { p.Kill(); p.WaitForExit(5000); }
+            return (engine, fake, thief, state);
+        }
+
+        [Fact] // it was taken for a rule left over from 0.2.x and removed at the next start
+        public void The_rule_of_a_woken_thief_whose_file_stayed_survives_a_restart()
+        {
+            var (_, before, thief, state) = WokenThiefWhoseFileStayed();
+            var (engine, fake) = NewEngine(stateDir: state);
+            fake.Blocked.AddRange(before.Blocked);
+            const string stray = @"C:\Users\ana\Downloads\viejo.exe";
+            fake.Blocked.Add(stray);
+            engine.MigrateRemovedRules();
+            Assert.Equal(new[] { thief }, fake.Blocked);
+            engine.SelfCheck();
+            Assert.True(Blocks(fake, thief));
+        }
+
+        [Theory] // a name like setup.exe can be another program tomorrow
+        [InlineData(true)]
+        [InlineData(false)]
+        public void The_rule_goes_when_the_thiefs_file_is_gone_or_is_another_one(bool replaced)
+        {
+            var (engine, fake, thief, _) = WokenThiefWhoseFileStayed();
+            if (replaced) File.WriteAllText(thief, "otro programa"); else File.Delete(thief);
+            engine.SelfCheck();
+            Assert.False(Blocks(fake, thief));
+            Assert.Empty(engine.CurrentState.KeptBlocks);
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason.Contains("ladron.exe") && a.Reason.Contains("vuelve a tener internet"));
+        }
+
+        [Fact]
+        public void Saying_it_is_mine_gives_a_kept_program_its_internet_back()
+        {
+            var (engine, fake, thief, _) = WokenThiefWhoseFileStayed();
+            using var again = Process.Start(new ProcessStartInfo(thief, "wait") { UseShellExecute = false, CreateNoWindow = true })!;
+            try
+            {
+                Thread.Sleep(100);
+                var group = FreezeByDecoy(engine, again);
+                engine.Release(group);
+                Assert.False(Blocks(fake, thief));
+                Assert.Empty(engine.CurrentState.KeptBlocks);
+            }
+            finally { again.Kill(); }
+        }
+
+        [Fact]
+        public void Closing_the_same_thief_again_without_moving_its_file_keeps_the_rule()
+        {
+            var (engine, fake, thief, _) = WokenThiefWhoseFileStayed();
+            using var again = Process.Start(new ProcessStartInfo(thief, "wait") { UseShellExecute = false, CreateNoWindow = true })!;
+            try
+            {
+                Thread.Sleep(100);
+                engine.Close(FreezeByDecoy(engine, again));
+                Assert.True(Blocks(fake, thief));
+                fake.FileResult = Fabx.Core.Quarantine.QuarantineFileResult.Moved;
+            }
+            finally { again.Kill(); }
+        }
+
         [Fact]
         public void A_woken_child_closes_the_whole_group()
         {

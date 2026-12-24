@@ -168,7 +168,7 @@ namespace Fabx.Core.Localization
             "Otro programa intentó descongelar a {0}: lo he cerrado y he puesto su archivo en cuarentena", "Another program tried to unfreeze {0}: I closed it and quarantined its file");
         public static readonly Template WokenGroupClosed = T("thief.woken-group",
             "{0} fue descongelado por otro programa: grupo de {1} cerrado ({2} de {3} procesos): {4}", "{0} was unfrozen by another program: group of {1} closed ({2} of {3} processes): {4}");
-        public static readonly Template WokenRuleKept = T("thief.woken-rule-kept", "su regla de internet se mantiene", "its internet rule stays");
+        public static readonly Template WokenRuleKept = T("thief.woken-rule-kept", "su programa sigue sin internet hasta que se borre su archivo", "its program stays without internet until its file is deleted");
         public static readonly Template WokenLeft = T("thief.woken-left", "{0} no se pudieron cerrar", "{0} could not be closed");
 
         // ---- decoys ----

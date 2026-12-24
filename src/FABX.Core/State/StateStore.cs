@@ -98,6 +98,8 @@ namespace Fabx.Core.State
             state.QuarantinedFiles.RemoveAll(f => f is null);
             state.NetworkNotices.RemoveAll(n => n is null);
             state.PendingUnblocks.RemoveAll(u => u is null);
+            state.KeptBlocks.RemoveAll(k => k is null || string.IsNullOrEmpty(k.Path));
+            foreach (var k in state.KeptBlocks) k.Sha256 ??= "";
             foreach (var p in state.Pending)
             {
                 p.ImagePath ??= "";

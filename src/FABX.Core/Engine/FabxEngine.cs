@@ -171,7 +171,7 @@ namespace Fabx.Core.Engine
         /// An install upgraded from 0.2.0 has state and firewall rules made by rules that no longer exist (new unsigned programs
         /// lost their internet; unsigned programs run as administrator were frozen). On start: every network notice is lifted (its rule
         /// removed, the notice dropped), the frozen groups of kind <see cref="FreezeKind.AdminRun"/> are resumed and dropped, and any rule left in FABX's
-        /// own firewall group that belongs to no notice goes too. Groups frozen for touching a decoy, a guarded file or a browser stay.
+        /// own firewall group that belongs to no notice, frozen group or kept block goes too. Groups frozen for touching a decoy, a guarded file or a browser stay.
         /// Idempotent: with nothing to lift it does nothing and writes nothing.
         /// </summary>
         internal void MigrateRemovedRules()
@@ -186,9 +186,9 @@ namespace Fabx.Core.Engine
                 hadQuarantinedHashes = _state.QuarantinedNetwork.Count > 0;
             }
 
-            // The rules of programs a pending group left without internet belong to that group: they are not stray.
+            // The rules of programs a pending group left without internet belong to that group, and the kept ones to a thief whose file is still there: not stray.
             HashSet<string> held;
-            lock (_gate) held = PendingBlockedPathsLocked();
+            lock (_gate) held = HeldRulePathsLocked();
 
             // 1. The notices: rules off first, then the notices go whatever came of it (a rule that stays is retried by the self-check).
             var lifted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -240,7 +240,7 @@ namespace Fabx.Core.Engine
 
             // 3. A rule of FABX's group that no notice explains (the notices are gone now): off as well. Only the configured group is ever read.
             var strays = 0;
-            lock (_gate) held = PendingBlockedPathsLocked();
+            lock (_gate) held = HeldRulePathsLocked();
             if (BlockedPathsNow() is { } blocked)
                 foreach (var path in blocked.Distinct(StringComparer.OrdinalIgnoreCase))
                     if (!held.Contains(path) && SafeUnblock(path)) strays++;
@@ -458,10 +458,12 @@ namespace Fabx.Core.Engine
                     UpdateRealGuards();
                 }
 
+                try { ReleaseKeptRulesOfGoneFiles(); }
+                catch (Exception e) when (e is not OutOfMemoryException) { }
                 try
                 {
                     HashSet<string> keep;
-                    lock (_gate) keep = PendingBlockedPathsLocked();
+                    lock (_gate) keep = HeldRulePathsLocked();
                     foreach (var alert in _actions.SelfCheck(keep)) SafeAlert(alert);
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
@@ -962,7 +964,7 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>Removes the members that were dealt with and lets the group be decided again.</summary>
-        /// <param name="keepRules">The program's file is still there after a group closed because somebody woke it: its firewall rule stays (nothing is unblocked).</param>
+        /// <param name="keepRules">The program's file is still there after a group closed because somebody woke it: its firewall rule stays, and the state says so (<see cref="FabxState.KeptBlocks"/>).</param>
         private void FinishGroup(string group, IReadOnlyCollection<PendingFreeze> done, bool keepRules = false)
         {
             List<string> unblock;
@@ -977,7 +979,13 @@ namespace Fabx.Core.Engine
                     _acted.Remove((p.Pid, p.StartTimeUtc));
                     _unwatched.Remove((p.Pid, p.StartTimeUtc));
                 }
-                unblock = keepRules ? new List<string>() : ReleasablePathsLocked(done);
+                if (keepRules)
+                    foreach (var p in done.Where(p => p.NetworkBlocked && p.ImagePath.Length > 0))
+                    {
+                        _state.KeptBlocks.RemoveAll(k => SamePath(k.Path, p.ImagePath));
+                        _state.KeptBlocks.Add(new KeptBlock { Path = p.ImagePath, Sha256 = p.Sha256, TimeUtc = DateTime.UtcNow });
+                    }
+                unblock = ReleasablePathsLocked(done);
                 _deciding.Remove(group);
                 Save();
                 Bump();
@@ -1064,6 +1072,8 @@ namespace Fabx.Core.Engine
                         failed++;
                     }
                 }
+                // The user says it is theirs: nothing keeps it without internet any more.
+                lock (_gate) _state.KeptBlocks.RemoveAll(k => members.Any(m => SamePath(k.Path, m.ImagePath)));
                 if (failed > 0) notes.Add(Reasons.ReleaseLeftFrozen.With(failed));
                 SafeAlert(new EngineAlert(Verdict.LogOnly,
                     Reasons.Join(Reasons.Released.With(NameOf(culprit), members.Count - failed, members.Count), notes.ToArray()),
@@ -1224,8 +1234,8 @@ namespace Fabx.Core.Engine
                 bool attempt;
                 lock (_gate)
                 {
-                    // A group that is still frozen needs its rule: when that group ends it asks for the removal again.
-                    if (PendingBlockedPathsLocked().Contains(item.Path)) { _state.PendingUnblocks.Remove(item); continue; }
+                    // A group that is still frozen needs its rule (when it ends it asks for the removal again), and a kept one stays.
+                    if (HeldRulePathsLocked().Contains(item.Path)) { _state.PendingUnblocks.Remove(item); continue; }
                     attempt = item.ApprovalId is MigrationApprovalId or FreezeApprovalId || _state.Approvals.Any(a => a.Id == item.ApprovalId);
                     if (!attempt) { _state.PendingUnblocks.Remove(item); dropped.Add(item); }   // kept blocked
                 }
@@ -1274,14 +1284,54 @@ namespace Fabx.Core.Engine
             catch (Exception e) when (e is not OutOfMemoryException) { return NetworkQuarantineResult.Failed; }
         }
 
-        /// <summary>Under <c>_gate</c>: the program paths whose firewall rule a pending member asked for.</summary>
-        private HashSet<string> PendingBlockedPathsLocked() =>
-            new(_state.Pending.Where(p => p.NetworkBlocked && p.ImagePath.Length > 0).Select(p => p.ImagePath), StringComparer.OrdinalIgnoreCase);
+        /// <summary>Under <c>_gate</c>: the program paths whose firewall rule must stay: a pending member asked for it, or it is a kept one.</summary>
+        private HashSet<string> HeldRulePathsLocked() =>
+            new(_state.Pending.Where(p => p.NetworkBlocked && p.ImagePath.Length > 0).Select(p => p.ImagePath).Concat(_state.KeptBlocks.Select(k => k.Path)),
+                StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Under <c>_gate</c>: the rules of the removed members that no member still pending needs (a path two groups share goes when both end).</summary>
+        /// <summary>
+        /// The self-check ends the kept rules (<see cref="FabxState.KeptBlocks"/>) of programs whose file is gone, or is another program by now:
+        /// a rule is per path, and a name like setup.exe is used again.
+        /// </summary>
+        private void ReleaseKeptRulesOfGoneFiles()
+        {
+            List<KeptBlock> kept;
+            lock (_gate) kept = _state.KeptBlocks.ToList();
+            var ended = kept.Where(k => !IsStillThere(k)).ToList();
+            if (ended.Count == 0) return;
+            lock (_gate)
+            {
+                foreach (var k in ended) _state.KeptBlocks.Remove(k);
+                Save();
+            }
+            ReleaseNetwork(ended.Select(k => k.Path).ToList());
+        }
+
+        // Under _selfCheckGate. The size and write time of each kept file when it was last hashed: a padded 1 GB thief is not read again every few minutes.
+        private readonly Dictionary<string, (long Length, DateTime LastWriteUtc)> _keptSeen = new(StringComparer.OrdinalIgnoreCase);
+
+        private bool IsStillThere(KeptBlock kept)
+        {
+            (long, DateTime) now;
+            try
+            {
+                var file = new FileInfo(kept.Path);
+                if (!file.Exists) return false;
+                now = (file.Length, file.LastWriteTimeUtc);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException) { return true; }
+            if (kept.Sha256.Length == 0 || (_keptSeen.TryGetValue(kept.Path, out var seen) && seen == now)) return true;
+            var sha = ProcessIdentity.Sha256Of(kept.Path);
+            if (sha.Length == 0) return true;   // in use or unreadable: nothing says it is another one
+            if (!string.Equals(sha, kept.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+            _keptSeen[kept.Path] = now;
+            return true;
+        }
+
+        /// <summary>Under <c>_gate</c>: the rules of the removed members that nothing else needs (a path two groups share goes when both end; a kept one stays).</summary>
         private List<string> ReleasablePathsLocked(IEnumerable<PendingFreeze> removed)
         {
-            var held = PendingBlockedPathsLocked();
+            var held = HeldRulePathsLocked();
             return removed.Where(m => m.NetworkBlocked && m.ImagePath.Length > 0).Select(m => m.ImagePath)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Where(path => !held.Contains(path)).ToList();
         }
@@ -1314,7 +1364,7 @@ namespace Fabx.Core.Engine
                             foreach (var m in members) m.NetworkBlocked = true;
                             if (members.Count > 0) Save();
                             // The group was decided while the rule was being made: nobody will remove it later.
-                            else if (!PendingBlockedPathsLocked().Contains(who.ImagePath)) stale = who.ImagePath;
+                            else if (!HeldRulePathsLocked().Contains(who.ImagePath)) stale = who.ImagePath;
                         }
                         if (stale is not null) SafeUnblock(stale);
                     }
@@ -1348,7 +1398,7 @@ namespace Fabx.Core.Engine
                 // Taken again under the net lock: a group that froze the same program meanwhile needs its rule.
                 lock (_gate)
                 {
-                    var held = PendingBlockedPathsLocked();
+                    var held = HeldRulePathsLocked();
                     paths = paths.Where(p => !held.Contains(p)).ToList();
                 }
                 foreach (var path in paths) SafeUnblock(path);
@@ -1456,13 +1506,14 @@ namespace Fabx.Core.Engine
                 ReasonText outcome;
                 (outcome, moved) = EndAndQuarantine(members, done);
                 var left = members.Count - done.Count;
+                var ruleKept = !moved && done.Any(p => p.NetworkBlocked);
                 var name = NameOf(woken);
                 SafeAlert(new EngineAlert(Verdict.AlertOnly,
                     (moved ? Reasons.ThiefWokenQuarantined : Reasons.ThiefWoken).With(name),
                     IdentityOf(woken), culprit.Resource, DateTime.UtcNow));
                 SafeAlert(new EngineAlert(Verdict.LogOnly,
                     Reasons.Join(Reasons.WokenGroupClosed.With(name, NameOf(culprit), done.Count, members.Count, outcome),
-                        moved ? null : Reasons.WokenRuleKept.With(), left > 0 ? Reasons.WokenLeft.With(left) : null),
+                        ruleKept ? Reasons.WokenRuleKept.With() : null, left > 0 ? Reasons.WokenLeft.With(left) : null),
                     IdentityOf(culprit), culprit.Resource, DateTime.UtcNow));
                 // What could not be ended is not judged again every 250 ms.
                 lock (_gate)

@@ -190,6 +190,22 @@ namespace Fabx.Core.State
         private void SetDefaults(StreamingContext _) => ApprovalId = Path = "";
     }
 
+    /// <summary>
+    /// A program that somebody woke while it was frozen, which is proof of malice, and whose file could not be moved: FABX closed it and
+    /// its firewall rule stays until the file is gone or is another one, or the user says it is theirs.
+    /// </summary>
+    [DataContract]
+    public sealed class KeptBlock
+    {
+        [DataMember(Name = "path")] public string Path { get; set; } = "";
+        /// <summary>Of the program that was closed; empty when it could not be read (then only the file going away ends the rule).</summary>
+        [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
+        [DataMember(Name = "timeUtc")] public DateTime TimeUtc { get; set; }
+
+        [OnDeserializing]
+        private void SetDefaults(StreamingContext _) => Path = Sha256 = "";
+    }
+
     // Lists are created on first read: the serializer does not run constructors or initializers.
     [DataContract]
     public sealed class FabxState
@@ -201,6 +217,7 @@ namespace Fabx.Core.State
         private List<QuarantinedFile>? _quarantinedFiles;
         private List<NetworkNotice>? _networkNotices;
         private List<PendingUnblock>? _pendingUnblocks;
+        private List<KeptBlock>? _keptBlocks;
 
         /// <summary>The decoy templates this state's decoys were made from are generation <see cref="CurrentDecoyGeneration"/> (a state without the field is generation 1: the first fixed templates, dated on installation day).</summary>
         public const int CurrentDecoyGeneration = 2;
@@ -220,6 +237,8 @@ namespace Fabx.Core.State
         [DataMember(Name = "quarantinedFiles")] public List<QuarantinedFile> QuarantinedFiles { get => _quarantinedFiles ??= new List<QuarantinedFile>(); set => _quarantinedFiles = value; }
         /// <summary>Rules to remove later (see <see cref="PendingUnblock"/>).</summary>
         [DataMember(Name = "pendingUnblocks")] public List<PendingUnblock> PendingUnblocks { get => _pendingUnblocks ??= new List<PendingUnblock>(); set => _pendingUnblocks = value; }
+        /// <summary>Rules that stay although their group is closed (see <see cref="KeptBlock"/>).</summary>
+        [DataMember(Name = "keptBlocks")] public List<KeptBlock> KeptBlocks { get => _keptBlocks ??= new List<KeptBlock>(); set => _keptBlocks = value; }
         /// <summary>Programs without internet waiting for the user's decision.</summary>
         [DataMember(Name = "networkNotices")] public List<NetworkNotice> NetworkNotices { get => _networkNotices ??= new List<NetworkNotice>(); set => _networkNotices = value; }
     }

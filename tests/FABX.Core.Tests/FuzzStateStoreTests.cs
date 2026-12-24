@@ -28,6 +28,7 @@ namespace Fabx.Core.Tests
             state.QuarantinedFiles.Add(new QuarantinedFile { OriginalPath = @"C:\Users\ana\Downloads\x.exe", Sha256 = new string('E', 64), StoredAs = "E.bin", TimeUtc = When });
             state.NetworkNotices.Add(new NetworkNotice { Id = "n1", ImagePath = @"C:\Users\ana\x.exe", Paths = new List<string> { @"C:\Users\ana\x.exe" }, Sha256 = "n1", SignatureState = Fabx.Core.Identity.SignatureState.Unsigned, Enforced = true, Reason = "nuevo", TimeUtc = When, SessionId = 2 });
             state.PendingUnblocks.Add(new PendingUnblock { ApprovalId = "a2", Path = @"C:\Users\ana\x.exe" });
+            state.KeptBlocks.Add(new KeptBlock { Path = @"C:\Users\ana\y.exe", Sha256 = "AB", TimeUtc = DateTime.UtcNow });
 
             var dir = TempFiles.NewDir("real");
             new StateStore(dir).Save(state);
@@ -89,6 +90,7 @@ namespace Fabx.Core.Tests
                 Assert.All(n.Paths, p => Assert.NotNull(p));
             });
             Assert.All(state.PendingUnblocks, u => { Assert.NotNull(u.ApprovalId); Assert.NotNull(u.Path); });
+            Assert.All(state.KeptBlocks, k => { Assert.NotNull(k.Path); Assert.NotNull(k.Sha256); });
             var error = store.LastLoadError?.Es;
             store.Save(state);   // and it can be saved again
             return (state, error);

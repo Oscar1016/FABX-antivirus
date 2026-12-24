@@ -81,8 +81,8 @@ Nunca lee un cebo ni un archivo real, y nunca envía nada. Aun así, **no lo apu
 ## Reglas
 
 - Target `net481`, x64, Windows 11 22H2+. C# moderno con polyfills en `src/FABX.Core/Polyfills.cs`.
-- El producto **no hace ninguna conexión de red**. Dependencias solo oficiales de Microsoft.
-- Prohibido: ofuscar, empaquetar, inyectar en otros procesos, lanzar PowerShell, claves `Run`, tocar Defender, descargar o ejecutar código.
+- La única conexión de red del producto es la de las versiones nuevas (`src/FABX.Tray/UpdateSource.cs`, diseño §5.8, pedida por el usuario en la 0.6.0): solo la bandeja, solo a GitHub, sin enviar datos, y se puede apagar. **Ni el servicio ni el ayudante elevado se conectan nunca.** Dependencias solo oficiales de Microsoft.
+- Prohibido: ofuscar, empaquetar, inyectar en otros procesos, lanzar PowerShell, claves `Run`, tocar Defender, descargar o ejecutar código (salvo el instalador publicado de FABX, cuando el usuario pulsa "Actualizar").
 - **Nunca tocar datos reales del usuario**: tests y mediciones usan carpetas temporales propias. Cualquier cambio de sistema (auditoría) se restaura exactamente.
 - Código e identificadores en inglés; documentación en español (README en español e inglés).
 - Formato uniforme: `dotnet format whitespace FABX.sln` antes de subir; el CI falla si algo no lo cumple.

@@ -11,7 +11,7 @@
     <Product>FABX</Product>
     <Description>FABX - Fake Antivirus Blocker by Xia. Decoy-based infostealer blocker for Windows 11.</Description>
     <Copyright>Copyright (c) 2026 Xia and FABX contributors. MIT License.</Copyright>
-    <Version>0.5.1</Version>
+    <Version>0.6.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NeutralLanguage>es</NeutralLanguage>
   </PropertyGroup>

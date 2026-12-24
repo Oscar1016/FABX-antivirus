@@ -25,14 +25,14 @@ Idea de partida: el proyecto *A Better Antivirus* (ABA), que pone contraseñas y
 - No protege contra malware que ya tiene permisos de administrador y quiere apagar la protección (se intenta frenar *antes*, §5.4, sin garantía).
 - No protege contra ransomware ni mineros (quizá en el futuro).
 - Sin alertas al móvil, sin cuentas, sin nube.
-- Sin actualizaciones automáticas (justo el problema de confianza de ABA). Se actualiza a mano desde GitHub.
+- Sin actualizaciones a espaldas del usuario (justo el problema de confianza de ABA). Desde la 0.6.0 FABX avisa de una versión nueva y la instala si el usuario pulsa "Actualizar" y acepta el aviso de Windows (§5.8); nunca sola.
 
 **Anti-objetivos (sería un fracaso aunque "funcione")**
 - Que rompa o borre datos reales del usuario (perfiles de navegador, Discord, Roblox, carteras).
 - Que congele Windows o programas legítimos a menudo (falsas alarmas constantes → el usuario lo desinstala).
 - Que los antivirus lo marquen como malware.
 - Que el propio programa abra un agujero (por ejemplo, que un malware sin permisos pueda usarlo para aprobarse a sí mismo).
-- Que envíe datos del usuario a cualquier sitio. El programa **no hace ninguna conexión a internet**.
+- Que envíe datos del usuario a cualquier sitio. La única conexión a internet es la de las versiones nuevas (0.6.0, §5.8): va a GitHub, no lleva ningún dato y se puede apagar.
 
 ## 3. Restricciones
 
@@ -294,6 +294,24 @@ Cómo quedó (Plan 5).
 - Una actualización nunca ejecuta la limpieza.
 - Si Smart App Control se activa después de instalar y bloquea el código del propio desinstalador, hay pasos a mano en el README.
 
+### 5.8 Versiones nuevas (0.6.0)
+
+Lo pidió el usuario: que a quien tenga FABX le salga un aviso cuando haya una versión nueva, con un botón que la instale desde la propia aplicación.
+
+- **Quién se conecta:** solo la bandeja (`UpdateSource`), que no tiene privilegios. Ni el servicio (SYSTEM) ni el ayudante elevado tienen código de red.
+- **Cuándo:** dos minutos después de arrancar y luego una vez al día; si no hay respuesta, a la hora. Solo mientras el servicio está en marcha y dice que el usuario quiere saberlo.
+- **Qué pregunta:** un `HEAD` a `https://github.com/Oscar1016/FABX-antivirus/releases/latest`. GitHub contesta con la dirección de la última versión publicada (`…/releases/tag/v0.6.0`) y FABX lee el número de ahí; no descarga ninguna página. No envía la versión instalada, el idioma ni nada del PC: GitHub ve la dirección IP y la palabra `FABX`, como cuando se abre su web.
+- **Qué enseña:** un aviso (uno por versión, y otro a la semana si sigue sin instalarse), una franja en la ventana principal y una línea en el menú, los tres con "Actualizar". Lo que llega de la red solo se usa como tres números: nunca se enseña un texto suyo.
+- **"Actualizar":**
+  1. Descarga `SHA256SUMS.txt` y el `.msi` del idioma de la ventana, de la misma página de la que lo descargaría una persona. Cada redirección se comprueba antes de seguirla: solo `https` y solo `github.com` o `*.githubusercontent.com`.
+  2. Abre el archivo de forma que nadie pueda cambiarlo, moverlo ni borrarlo, y solo entonces calcula su SHA-256. Si no es el publicado, lo borra y lo dice.
+  3. Se lo da a Windows Installer (`/qb`, con `FABX_OPEN=1`). Es **Windows** quien pide permiso (UAC): sin él no se instala nada, y un malware sin permisos no gana nada pulsando el botón.
+  4. El instalador cierra la bandeja, cambia los archivos y abre la nueva, sin privilegios. Si falla o se cancela a medias, vuelve la versión de antes y también se abre.
+- **Se apaga** en el menú del icono ("Avisar de versiones nuevas"). La opción es de todo el PC, la guarda el servicio (`updateNoticesOff`) y queda en el historial. Apagada, FABX no se conecta nunca.
+- **Riesgo aceptado:** la confianza está en la cuenta de GitHub, igual que al descargar a mano. Quien la robara podría publicar una versión mala con su huella correcta, y FABX la ofrecería. Por eso esa cuenta tiene que tener verificación en dos pasos. La firma de código lo reduciría.
+- **Otro riesgo:** un programa sin firma que descarga y ejecuta un instalador se parece a lo que hace un malware, y algún antivirus podría marcarlo. Se descarga solo cuando el usuario lo pide, sin intérpretes ni archivos ocultos, para que se parezca lo menos posible.
+- **Quien tenga la 0.5.1 o una anterior no recibe el aviso** (no lleva este código): tiene que instalar la 0.6.0 a mano, una vez.
+
 ## 6. Pruebas
 
 - **Pruebas tempranas de viabilidad: hechas** (Plan 1). Resultados y conclusiones en `docs/viabilidad.md`; este diseño ya está actualizado con ellas. Pendiente: mirar una vez el selector de perfiles de Chrome/Edge con el perfil falso, durante el periodo de aprendizaje.
@@ -341,7 +359,7 @@ Cómo quedó (Plan 5).
 
 - (Nombre FABX elegido por el usuario.)
 - C# + .NET Framework 4.8.1, Windows 11 22H2+; instalador MSI con WiX.
-- Ninguna conexión a internet desde el programa; sin actualizaciones automáticas.
+- (Hasta la 0.5.1) Ninguna conexión a internet desde el programa; sin actualizaciones automáticas. **Cambiado por el usuario en la 0.6.0:** un aviso de versión nueva con un botón que la descarga y la instala (§5.8).
 - Congelar y preguntar; nunca reanudar solo.
 - Las aprobaciones piden confirmación de Windows (UAC), para que un malware no pueda aprobarse.
 - Periodo de aprendizaje: capas 1 y 2 solo avisan unos días; la capa 3 activa desde el principio. (Retirado en la 0.3.0, §5.5.)

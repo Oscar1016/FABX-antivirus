@@ -28,7 +28,7 @@ namespace Fabx.Service.Tests
         {
             public readonly List<string> Calls = new();
             public bool Freeze(IReadOnlyList<ProcessKey> processes) { Calls.Add("freeze"); return true; }
-            public bool IsFrozen(int pid, DateTime startUtc) => true;
+            public IReadOnlyCollection<ProcessKey> RunningAgain(IReadOnlyList<ProcessKey> frozen) => Array.Empty<ProcessKey>();
             public bool Resume(int pid) { Calls.Add("resume " + pid); return true; }
             public bool ResumeFully(int pid, DateTime startUtc) { Calls.Add("resumefully " + pid); return true; }
             public bool Kill(int pid, DateTime startUtc) { Calls.Add("kill " + pid); return true; }

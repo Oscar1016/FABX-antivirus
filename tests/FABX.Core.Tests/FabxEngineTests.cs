@@ -1886,13 +1886,13 @@ namespace Fabx.Core.Tests
         public List<(int Pid, DateTime Start)> Killed { get; } = new();
         /// <summary>Processes the watchdog should find woken (somebody resumed them).</summary>
         public HashSet<int> NotFrozen { get; } = new();
-        public int IsFrozenCalls;
-        /// <summary>Runs inside <see cref="IsFrozen"/>, outside any lock of the fake.</summary>
-        public Action<int>? IsFrozenHook { get; set; }
-        public bool IsFrozen(int pid, DateTime startUtc)
+        public int RunningAgainCalls;
+        /// <summary>Runs inside <see cref="RunningAgain"/>, outside any lock of the fake.</summary>
+        public Action? RunningAgainHook { get; set; }
+        public IReadOnlyCollection<ProcessKey> RunningAgain(IReadOnlyList<ProcessKey> frozen)
         {
-            IsFrozenHook?.Invoke(pid);
-            lock (Frozen) { IsFrozenCalls++; return !NotFrozen.Contains(pid); }
+            RunningAgainHook?.Invoke();
+            lock (Frozen) { RunningAgainCalls++; return frozen.Where(k => NotFrozen.Contains(k.Pid)).ToList(); }
         }
         /// <summary>The paths with a firewall rule: added by the quarantines that worked, removed by <see cref="Unblock"/>.</summary>
         public List<string> Blocked { get; } = new();
@@ -1972,7 +1972,7 @@ namespace Fabx.Core.Tests
             return _inner.Freeze(processes.Where(k => IsTestHelper(k.Pid)).ToList());
         }
 
-        public bool IsFrozen(int pid, DateTime startUtc) => _inner.IsFrozen(pid, startUtc);
+        public IReadOnlyCollection<ProcessKey> RunningAgain(IReadOnlyList<ProcessKey> frozen) => _inner.RunningAgain(frozen);
 
         private static bool IsTestHelper(int pid) =>
             string.Equals(ProcessIdentity.ImagePathOf(pid), Path.GetFullPath(TestHelper.Path), StringComparison.OrdinalIgnoreCase);

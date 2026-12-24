@@ -48,8 +48,10 @@ namespace Fabx.Core.Tests
             finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
         }
 
+        private static bool IsFrozen(int pid, DateTime start) => new FrozenWatch().RunningAgain(new[] { new ProcessKey(pid, start) }).Count == 0;
+
         [Fact] // somebody else's NtResumeProcess is noticed; a process that is gone or another one with that PID is not "woken"
-        public void IsFrozen_with_a_start_time_says_false_only_for_the_same_live_process_that_runs_again()
+        public void Only_the_same_live_process_that_runs_again_counts_as_woken()
         {
             using var p = TestHelper.Start("wait");
             try
@@ -57,15 +59,15 @@ namespace Fabx.Core.Tests
                 Thread.Sleep(300);
                 var start = p.StartTime.ToUniversalTime();
                 Assert.True(Suspension.Suspend(p));
-                Assert.True(ProcessFreezer.IsFrozen(p.Id, start));
-                Assert.True(ProcessFreezer.IsFrozen(p.Id, start.AddMinutes(5)));   // not the process that was frozen: nothing proves it was woken
+                Assert.True(IsFrozen(p.Id, start));
+                Assert.True(IsFrozen(p.Id, start.AddMinutes(5)));   // not the process that was frozen: nothing proves it was woken
                 ProcessFreezer.Resume(p.Id);                                        // what any program of the same user can do
-                Assert.False(ProcessFreezer.IsFrozen(p.Id, start));
-                Assert.True(ProcessFreezer.IsFrozen(p.Id, start.AddMinutes(5)));
+                Assert.False(IsFrozen(p.Id, start));
+                Assert.True(IsFrozen(p.Id, start.AddMinutes(5)));
             }
             finally { ProcessFreezer.Resume(p.Id); p.Kill(); }
             p.WaitForExit();
-            Assert.True(ProcessFreezer.IsFrozen(p.Id, p.StartTime.ToUniversalTime()));   // gone
+            Assert.True(IsFrozen(p.Id, p.StartTime.ToUniversalTime()));   // gone
         }
 
         [Fact] // Review Focus 2

@@ -36,6 +36,9 @@ namespace Fabx.Core.Native
         public static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
 
         [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool QueryProcessCycleTime(SafeProcessHandle process, out ulong cycles);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint exitCode);
 
         [StructLayout(LayoutKind.Sequential)]

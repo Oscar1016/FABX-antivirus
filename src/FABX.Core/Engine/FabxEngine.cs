@@ -1410,15 +1410,14 @@ namespace Fabx.Core.Engine
                     }
                     members = _state.Pending.Where(p => !_deciding.Contains(p.GroupKey) && !_unwatched.Contains((p.Pid, p.StartTimeUtc))).ToList();
                 }
-                var seen = new HashSet<(int, DateTime)>();
+                var running = RunningAgain(members);
+                if (running.Count == 0) return;
+                // A thread that was being created while the process was suspended reads as running for an instant: look once more.
+                Thread.Sleep(25);
                 var woken = new List<PendingFreeze>();
-                foreach (var m in members)
+                foreach (var m in RunningAgain(running))
                 {
-                    if (!seen.Add((m.Pid, m.StartTimeUtc)) || woken.Any(w => w.GroupKey == m.GroupKey)) continue;
-                    if (!IsSameProcess(m) || SafeIsFrozen(m)) continue;
-                    // A thread that was being created while the process was suspended reads as running for an instant: look once more.
-                    Thread.Sleep(25);
-                    if (!IsSameProcess(m) || SafeIsFrozen(m)) continue;
+                    if (woken.Any(w => w.GroupKey == m.GroupKey)) continue;
                     lock (_gate)
                         if (_deciding.Contains(m.GroupKey) || _unwatched.Contains((m.Pid, m.StartTimeUtc)) || !_state.Pending.Contains(m)) continue;
                     woken.Add(m);
@@ -1429,10 +1428,15 @@ namespace Fabx.Core.Engine
             finally { Monitor.Exit(_watchdogGate); }
         }
 
-        private bool SafeIsFrozen(PendingFreeze p)
+        /// <summary>Of these members, the ones that are still the same process and run again: one question for all of them.</summary>
+        private List<PendingFreeze> RunningAgain(IEnumerable<PendingFreeze> members)
         {
-            try { return _actions.IsFrozen(p.Pid, p.StartTimeUtc); }
-            catch (Exception e) when (e is not OutOfMemoryException) { return true; }   // nothing proves it was woken
+            var alive = members.GroupBy(m => (m.Pid, m.StartTimeUtc)).Select(g => g.First()).Where(IsSameProcess).ToList();
+            if (alive.Count == 0) return alive;
+            IReadOnlyCollection<Fabx.Core.Freezing.ProcessKey> running;
+            try { running = _actions.RunningAgain(alive.Select(m => new Fabx.Core.Freezing.ProcessKey(m.Pid, m.StartTimeUtc)).ToList()); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return new List<PendingFreeze>(); }   // nothing proves they were woken
+            return alive.Where(m => running.Contains(new Fabx.Core.Freezing.ProcessKey(m.Pid, m.StartTimeUtc))).ToList();
         }
 
         /// <summary>

@@ -413,7 +413,7 @@ namespace Fabx.Core.Tests
             Assert.Empty(fake.Killed);
             Assert.Empty(fake.Alerts);
             Assert.Single(engine.CurrentState.Pending);
-            Assert.Equal(0, fake.IsFrozenCalls);   // nothing to ask about a process that is not there
+            Assert.Equal(0, fake.RunningAgainCalls);   // nothing to ask about a process that is not there
         }
 
         [Fact]
@@ -426,9 +426,9 @@ namespace Fabx.Core.Tests
                 Thread.Sleep(100);
                 FreezeByDecoy(engine, p);
                 var inside = false;
-                fake.IsFrozenHook = _ => inside |= Monitor.IsEntered(engine.GateForTests);
+                fake.RunningAgainHook = () => inside |= Monitor.IsEntered(engine.GateForTests);
                 engine.WatchdogTick();
-                Assert.True(fake.IsFrozenCalls > 0);
+                Assert.True(fake.RunningAgainCalls > 0);
                 Assert.False(inside);
             }
             finally { p.Kill(); }

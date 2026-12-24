@@ -49,10 +49,10 @@ namespace Fabx.Core.Engine
         bool Freeze(IReadOnlyList<ProcessKey> processes);
 
         /// <summary>
-        /// Whether a process FABX froze is still frozen. False only when it is the same live process (start time) and something woke it
-        /// (a thread runs): any other program of the same user can undo a suspension. True for a process that is gone or cannot be told.
+        /// Of the processes FABX froze, the ones that something woke: the same live process (start time) with a thread that runs. Any other
+        /// program of the same user can undo a suspension. One that is gone or cannot be told is not in the answer.
         /// </summary>
-        bool IsFrozen(int pid, DateTime startUtc);
+        IReadOnlyCollection<ProcessKey> RunningAgain(IReadOnlyList<ProcessKey> frozen);
 
         /// <summary>Thaws a process frozen while it was being identified, when the decision says it may go on.</summary>
         bool Resume(int pid);
@@ -93,6 +93,7 @@ namespace Fabx.Core.Engine
         private readonly History _history;
         private readonly INetworkQuarantine? _network;
         private readonly string? _quarantineDirectory;
+        private readonly FrozenWatch _frozenWatch = new();
         private bool? _lastEnforcing;
 
         /// <param name="network">Null: the network quarantine is not available (it is only recorded).</param>
@@ -113,7 +114,7 @@ namespace Fabx.Core.Engine
             return true;
         }
 
-        public bool IsFrozen(int pid, DateTime startUtc) => ProcessFreezer.IsFrozen(pid, startUtc);
+        public IReadOnlyCollection<ProcessKey> RunningAgain(IReadOnlyList<ProcessKey> frozen) => _frozenWatch.RunningAgain(frozen);
 
         public bool Resume(int pid) => ProcessFreezer.Resume(pid);
 

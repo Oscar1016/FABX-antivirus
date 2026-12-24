@@ -66,16 +66,15 @@ namespace Fabx.Core.Freezing
         }
 
         /// <summary>
-        /// Whether a process FABX froze is still frozen: false only when it is the process that started at <paramref name="startUtc"/>,
-        /// still running, and one of its threads runs (someone resumed it, or started a thread in it). A process that is gone, another
-        /// one with that PID, or one whose threads cannot be read counts as frozen: nothing proves it was woken.
+        /// The CPU cycles the process has used, if it is alive and is the one that started at <paramref name="startUtc"/>; null if it is not.
+        /// <see cref="ulong.MaxValue"/> when they cannot be read.
         /// </summary>
-        public static bool IsFrozen(int pid, DateTime startUtc)
+        internal static ulong? CyclesOf(int pid, DateTime startUtc)
         {
-            if (pid <= 4 || pid == CurrentPid) return true;
+            if (pid <= 4 || pid == CurrentPid) return null;
             using var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-            if (handle.IsInvalid || !StartedAt(handle, startUtc) || HasExited(handle)) return true;
-            return SuspendCounts(pid) is not { } counts || !counts.Contains(0);
+            if (handle.IsInvalid || !StartedAt(handle, startUtc) || HasExited(handle)) return null;
+            return QueryProcessCycleTime(handle, out var cycles) ? cycles : ulong.MaxValue;
         }
 
         /// <summary>Whether every thread of the process is suspended (a thread whose count cannot be read does not count).</summary>
@@ -113,25 +112,30 @@ namespace Fabx.Core.Freezing
             return handle.IsInvalid || IsProtectedFromFreezing(handle);
         }
 
-        /// <summary>The suspend count of every thread of the process; null when the threads cannot be listed. A thread whose count cannot be read is <see cref="uint.MaxValue"/> (unknown).</summary>
-        private static List<uint>? SuspendCounts(int pid)
+        private static List<uint>? SuspendCounts(int pid) => SuspendCounts(new[] { pid })?[pid];
+
+        /// <summary>
+        /// The suspend count of every thread of each process; null when the threads cannot be listed. A thread whose count cannot be read is
+        /// <see cref="uint.MaxValue"/> (unknown). Windows only lists the threads of the whole PC, so ask once for all the processes.
+        /// </summary>
+        internal static Dictionary<int, List<uint>>? SuspendCounts(IReadOnlyCollection<int> pids)
         {
             var snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
             if (snapshot == InvalidHandleValue) return null;
             try
             {
-                var counts = new List<uint>();
+                var all = pids.Distinct().ToDictionary(pid => pid, _ => new List<uint>());
                 var entry = new THREADENTRY32 { dwSize = (uint)Marshal.SizeOf<THREADENTRY32>() };
                 if (!Thread32First(snapshot, ref entry)) return null;
                 do
                 {
-                    if (entry.th32OwnerProcessID != (uint)pid) continue;
+                    if (!all.TryGetValue((int)entry.th32OwnerProcessID, out var counts)) continue;
                     var thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, entry.th32ThreadID);
                     if (thread == IntPtr.Zero) { counts.Add(uint.MaxValue); continue; }
                     try { counts.Add(NtQueryInformationThread(thread, ThreadSuspendCount, out var count, sizeof(uint), out _) == 0 ? count : uint.MaxValue); }
                     finally { CloseHandle(thread); }
                 } while (NextThread(snapshot, ref entry));
-                return counts;
+                return all;
             }
             finally { CloseHandle(snapshot); }
         }

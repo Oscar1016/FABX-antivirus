@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace Fabx.Ui
 {
     /// <summary>
-    /// The main window, like the home screen of an antivirus: a green header with the state of the protection, four cards (decoys,
+    /// The main window, like the home screen of an antivirus: a green header with the state of the protection, a strip when there is a new version, four cards (decoys,
     /// real files, internet, freezing) and the latest alerts. It shows what <see cref="SetData"/> gives it (see
     /// <see cref="DashboardView"/>) and raises <c>Chosen</c> with a <see cref="DashboardActions"/> id; it never talks to the service.
     /// Everything is drawn with GDI+ (no image files) and updated in place: no control is created after the constructor.
@@ -20,6 +20,10 @@ namespace Fabx.Ui
         private readonly HeaderPanel _header;
         private readonly CardPanel[] _cards = new CardPanel[4];
         private readonly RecentPanel _recent;
+        private readonly TableLayoutPanel _update;   // the strip about a new version, under the header
+        private readonly SpokenLabel _updateText;
+        private readonly Button _updateButton;
+        private UpdateView? _updateShown;            // not _update.Visible: that is false while the window is not shown yet
         private readonly Label _footer;
         private readonly Icon _icon;
         private readonly Panel _body;
@@ -59,7 +63,7 @@ namespace Fabx.Ui
 
             _header = new HeaderPanel(_look, ChooseAction) { Dock = DockStyle.Top, Height = 152, TabIndex = 0 };
 
-            var body = _body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(11), TabIndex = 1 };
+            var body = _body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(11), TabIndex = 2 };
             var grid = _grid = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
@@ -101,7 +105,20 @@ namespace Fabx.Ui
                 TabStop = false,
             };
 
+            _updateText = new SpokenLabel { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = _look.CardTitle, Margin = new Padding(0), UseMnemonic = false };
+            _updateButton = MakeButton("", primary: true);
+            _updateButton.Anchor = AnchorStyles.Right;
+            _updateButton.Margin = new Padding(12, 0, 0, 0);
+            _updateButton.Click += (_, _) => Choose(DashboardActions.Update);
+            _update = new TableLayoutPanel { Dock = DockStyle.Top, Height = 48, ColumnCount = 2, RowCount = 1, Padding = new Padding(24, 6, 16, 6), Visible = false, TabIndex = 1 };
+            _update.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _update.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _update.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            _update.Controls.Add(_updateText, 0, 0);
+            _update.Controls.Add(_updateButton, 1, 0);
+
             Controls.Add(body);
+            Controls.Add(_update);
             Controls.Add(_footer);
             Controls.Add(_header);
             ShowFocus(_header.Action, () => Colors.HeaderFore);
@@ -109,6 +126,8 @@ namespace Fabx.Ui
             {
                 body.BackColor = grid.BackColor = recentHost.BackColor = _footer.BackColor = Colors.Back;
                 _footer.ForeColor = Colors.Muted;
+                _update.BackColor = _updateText.BackColor = Colors.Surface;
+                ColourUpdate();
                 _header.ApplyColours();
                 foreach (var card in _cards) card.ApplyColours();
                 _recent.ApplyColours();
@@ -149,14 +168,22 @@ namespace Fabx.Ui
                 var cardWidth = (width - _body.Padding.Horizontal) / 2 - _cards[0].Margin.Horizontal;
                 var card = 0;
                 foreach (var c in _cards) card = Math.Max(card, c.GetPreferredSize(new Size(cardWidth, 0)).Height);
+                if (_updateShown != null)
+                {
+                    var button = _updateShown.ActionText == null ? Size.Empty : _updateButton.GetPreferredSize(Size.Empty) + new Size(_updateButton.Margin.Horizontal, 0);
+                    var text = Wrapped(_updateText.Text, _updateText.Font, width - _update.Padding.Horizontal - button.Width - Scaled(8));
+                    _update.Height = Math.Max(Scaled(48), Math.Max(text, button.Height) + _update.Padding.Vertical);
+                }
                 _grid.Height = Math.Max(Scaled(232), 2 * (card + _cards[0].Margin.Vertical));
                 _footer.Height = Math.Max(Scaled(32), TextRenderer.MeasureText(_footer.Text, Font, new Size(width - _footer.Padding.Horizontal, int.MaxValue), TextFormatFlags.WordBreak).Height);
                 var recent = _recent.GetPreferredSize(new Size(width - _body.Padding.Horizontal - _recentHost.Padding.Horizontal, 0)).Height + _recentHost.Padding.Vertical;
                 AutoScrollMinSize = new Size(Math.Max(0, _minimumClient.Width - SystemInformation.VerticalScrollBarWidth),
-                    _header.Height + _body.Padding.Vertical + _grid.Height + recent + _footer.Height);
+                    _header.Height + (_updateShown == null ? 0 : _update.Height) + _body.Padding.Vertical + _grid.Height + recent + _footer.Height);
             }
             finally { _arranging = false; }
         }
+
+        private void ColourUpdate() => _updateText.ForeColor = _updateShown?.Stage == UpdateStage.Failed ? Colors.Danger : Colors.Fore;
 
         private Font NewFont(string family, float points)
         {
@@ -174,6 +201,7 @@ namespace Fabx.Ui
         public void SetData(DashboardView view)
         {
             var headline = _header.Headline;
+            var updateStage = _updateShown?.Stage ?? UpdateStage.None;
             SuspendLayout();
             try
             {
@@ -181,6 +209,12 @@ namespace Fabx.Ui
                 for (var i = 0; i < _cards.Length; i++) _cards[i].SetData(view.Cards[i]);
                 _recent.SetData(view.Recent);
                 _footer.Text = view.Footer;
+                _updateShown = view.Update;
+                _updateText.Text = view.Update?.Text ?? "";
+                _updateButton.Text = view.Update?.ActionText ?? "";
+                _updateButton.Visible = view.Update?.ActionText != null;
+                _update.Visible = view.Update != null;
+                ColourUpdate();
             }
             finally { ResumeLayout(true); }
             Invalidate(true);
@@ -189,6 +223,8 @@ namespace Fabx.Ui
                 Announced.Add(AccessibleEvents.NameChange);
                 _header.Notify(AccessibleEvents.NameChange);
             }
+            // Said once per step, not at every percent of the download.
+            if (Visible && view.Update != null && view.Update.Stage != updateStage) _updateText.Notify(AccessibleEvents.NameChange);
         }
 
         protected override void Dispose(bool disposing)
@@ -198,6 +234,12 @@ namespace Fabx.Ui
             foreach (var font in _fonts) font.Dispose();
             _fonts.Clear();
             _icon.Dispose();
+        }
+
+        /// <summary>A label whose changes a screen reader is told about.</summary>
+        private sealed class SpokenLabel : Label
+        {
+            public void Notify(AccessibleEvents what) => AccessibilityNotifyClients(what, -1);
         }
 
         // ---- drawing helpers ----

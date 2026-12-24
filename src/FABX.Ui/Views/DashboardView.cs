@@ -17,6 +17,7 @@ namespace Fabx.Ui
     {
         public const string Review = "review";
         public const string History = "history";
+        public const string Update = Actions.Update;
     }
 
     public sealed record DashboardCard(DashboardCardKind Kind, string Title, string Value, string Detail, string Chip, ChipTone ChipTone, string? ActionText, string? ActionId);
@@ -36,8 +37,10 @@ namespace Fabx.Ui
         public IReadOnlyList<DashboardCard> Cards { get; private init; } = Array.Empty<DashboardCard>();
         public IReadOnlyList<RecentRow> Recent { get; private init; } = Array.Empty<RecentRow>();
         public string Footer { get; private init; } = "";
+        /// <summary>The strip about a new version; null when there is none.</summary>
+        public UpdateView? Update { get; private init; }
 
-        public static DashboardView From(EngineStatus? status, bool online, string offlineText, Texts t, DateTime nowUtc, string version)
+        public static DashboardView From(EngineStatus? status, bool online, string offlineText, Texts t, DateTime nowUtc, string version, UpdateView? update = null)
         {
             var footer = t.DashFooter(version);
             if (status == null || !online)
@@ -56,6 +59,7 @@ namespace Fabx.Ui
                         Offline(DashboardCardKind.Freezing, t.CardFreezing, t.CardFreezingDetailOn, t),
                     },
                     Footer = footer,
+                    Update = update,
                 };
             }
 
@@ -101,6 +105,7 @@ namespace Fabx.Ui
                 },
                 Recent = recent,
                 Footer = footer,
+                Update = update,
             };
         }
 

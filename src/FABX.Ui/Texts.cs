@@ -25,6 +25,9 @@ namespace Fabx.Ui
         /// <summary>Spanish when the language is <c>es</c>, English for any other.</summary>
         public static Texts For(CultureInfo culture) => culture.TwoLetterISOLanguageName == "es" ? Spanish : English;
 
+        /// <summary>Which of the two installers of a version speaks this language.</summary>
+        public bool IsSpanish => this == Spanish;
+
         public static Texts Current => For(CultureInfo.CurrentUICulture);
 
         internal static IReadOnlyCollection<string> KeysOf(string language) => language == "es" ? EsMap.Keys : EnMap.Keys;
@@ -179,6 +182,19 @@ namespace Fabx.Ui
         public string RecentEmpty => Get();
         public string DashFooterFormat => Get();
 
+        // New versions
+        public string UpdateAvailableFormat => Get();
+        public string UpdateNow => Get();
+        public string UpdateDownloadingFormat => Get();
+        public string UpdateInstallingFormat => Get();
+        public string UpdateFailedDownload => Get();
+        public string UpdateFailedMismatch => Get();
+        public string UpdateFailedInstallFormat => Get();
+        public string UpdateRetry => Get();
+        public string UpdateNoticeFormat => Get();
+        public string MenuUpdateFormat => Get();
+        public string MenuUpdateNotices => Get();
+
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
         public string TriedToOpen(string label) => F(TriedToOpenFormat, this == Spanish ? label : Labels.InEnglish(label));
@@ -214,6 +230,12 @@ namespace Fabx.Ui
         public string CardDecoysValue(int count) => count == 1 ? CardDecoysValueOne : F(CardDecoysValueFormat, count);
         public string CardFilesValue(int count) => count == 1 ? CardFilesValueOne : F(CardFilesValueFormat, count);
         public string DashFooter(string version) => F(DashFooterFormat, version);
+        public string UpdateAvailable(string version) => F(UpdateAvailableFormat, version);
+        public string UpdateDownloading(string version, int percent) => F(UpdateDownloadingFormat, version, percent);
+        public string UpdateInstalling(string version) => F(UpdateInstallingFormat, version);
+        public string UpdateFailedInstall(int code) => F(UpdateFailedInstallFormat, code);
+        public string UpdateNotice(string installed) => F(UpdateNoticeFormat, installed);
+        public string MenuUpdate(string version) => F(MenuUpdateFormat, version);
 
         /// <summary>"2 programs frozen wait for your decision."</summary>
         public string DashAttentionDetail(int frozen) => frozen == 1 ? DashFrozenOne + DashWaitsOne : F(DashFrozenFormat, frozen) + DashWaitsMany;
@@ -342,6 +364,17 @@ namespace Fabx.Ui
             ["RecentTitle"] = "Actividad reciente",
             ["RecentEmpty"] = "Sin actividad reciente.",
             ["DashFooterFormat"] = "FABX {0} · Fake Antivirus Blocker by Xia",
+            ["UpdateAvailableFormat"] = "Hay una versión nueva: FABX {0}",
+            ["UpdateNow"] = "Actualizar",
+            ["UpdateDownloadingFormat"] = "Descargando FABX {0}… {1} %",
+            ["UpdateInstallingFormat"] = "Instalando FABX {0}. Acepta el aviso de Windows: FABX se cierra y se vuelve a abrir solo.",
+            ["UpdateFailedDownload"] = "No se pudo descargar la versión nueva. Comprueba tu conexión.",
+            ["UpdateFailedMismatch"] = "Lo descargado no coincide con lo publicado: no lo he instalado.",
+            ["UpdateFailedInstallFormat"] = "La versión nueva no se instaló (código {0}). Sigues con la que tenías.",
+            ["UpdateRetry"] = "Reintentar",
+            ["UpdateNoticeFormat"] = "Tienes la {0}. Pulsa Actualizar: FABX la descarga y la instala.",
+            ["MenuUpdateFormat"] = "Actualizar a FABX {0}",
+            ["MenuUpdateNotices"] = "Avisar de versiones nuevas",
         };
 
         private static readonly Dictionary<string, string> EnMap = new()
@@ -468,6 +501,17 @@ namespace Fabx.Ui
             ["RecentTitle"] = "Recent activity",
             ["RecentEmpty"] = "No recent activity.",
             ["DashFooterFormat"] = "FABX {0} · Fake Antivirus Blocker by Xia",
+            ["UpdateAvailableFormat"] = "There is a new version: FABX {0}",
+            ["UpdateNow"] = "Update",
+            ["UpdateDownloadingFormat"] = "Downloading FABX {0}… {1}%",
+            ["UpdateInstallingFormat"] = "Installing FABX {0}. Accept the Windows prompt: FABX closes and opens again by itself.",
+            ["UpdateFailedDownload"] = "The new version could not be downloaded. Check your connection.",
+            ["UpdateFailedMismatch"] = "The download does not match what was published: I did not install it.",
+            ["UpdateFailedInstallFormat"] = "The new version was not installed (code {0}). You still have the one you had.",
+            ["UpdateRetry"] = "Try again",
+            ["UpdateNoticeFormat"] = "You have {0}. Press Update: FABX downloads and installs it.",
+            ["MenuUpdateFormat"] = "Update to FABX {0}",
+            ["MenuUpdateNotices"] = "Tell me about new versions",
         };
 
         // After the maps: static initializers run in textual order.

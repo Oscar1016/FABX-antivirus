@@ -11,7 +11,7 @@ namespace Fabx.Ui.Tests
     {
         public static readonly DateTime Now = new(2026, 12, 8, 18, 0, 0, DateTimeKind.Utc);
 
-        public static readonly string[] Names = { "protected", "attention", "offline" };
+        public static readonly string[] Names = { "protected", "attention", "offline", "update", "update-failed" };
 
         public static List<AlertView> Alerts(int count) => Enumerable.Range(0, count).Select(i =>
         {
@@ -39,8 +39,21 @@ namespace Fabx.Ui.Tests
         private static string Version => typeof(DashboardSamples).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
             .Cast<System.Reflection.AssemblyMetadataAttribute>().Single(a => a.Key == "ExpectedVersion").Value ?? "";
 
-        public static DashboardView View(string name, Texts t) => name == "offline"
-            ? DashboardView.From(null, false, t.NotRunning, t, Now, Version)
-            : DashboardView.From(Status(name), true, t.NotRunning, t, Now, Version);
+        public static DashboardView View(string name, Texts t) => name switch
+        {
+            "offline" => DashboardView.From(null, false, t.NotRunning, t, Now, Version),
+            "update" => DashboardView.From(Status("protected"), true, t.NotRunning, t, Now, Version, Update(t, _ => { })),
+            // The longest there is: something frozen and an update that did not go in.
+            "update-failed" => DashboardView.From(Status("attention"), true, t.NotRunning, t, Now, Version, Update(t, w => { w.Begin(); w.Failed(UpdateFailure.Install, 1603); })),
+            _ => DashboardView.From(Status(name), true, t.NotRunning, t, Now, Version),
+        };
+
+        public static UpdateView Update(Texts t, Action<UpdateWatch> then)
+        {
+            var watch = new UpdateWatch("1.2.3", Now);
+            watch.Answered(new Version(1, 3, 0), Now);
+            then(watch);
+            return UpdateView.From(watch, t)!;
+        }
     }
 }

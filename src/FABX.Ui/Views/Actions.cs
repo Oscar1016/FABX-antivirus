@@ -7,6 +7,8 @@ namespace Fabx.Ui
         public const string Allow = "allow";
         public const string Yes = "yes";
         public const string Cancel = "cancel";
+        /// <summary>Download and install the new version.</summary>
+        public const string Update = "update";
         /// <summary>Followed by ":" and the approval id.</summary>
         public const string RemoveApproval = "removeApproval";
     }

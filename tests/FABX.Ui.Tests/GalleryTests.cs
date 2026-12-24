@@ -108,6 +108,8 @@ namespace Fabx.Ui.Tests
             Shoot(new AlertWindow(FreezeAlertView.From(gone, t), t, theme), folder, $"alert-subject-gone_{suffix}");
             Shoot(new InfoToast("FABX", t.NotRunning, t, t.Close, theme: theme), folder, $"info-toast_{suffix}");
 
+            Shoot(new InfoToast(t.UpdateAvailable("1.3.0"), t.UpdateNotice("1.2.3"), t, t.UpdateNow, Actions.Update, theme), folder, $"update-toast_{suffix}");
+
             var history = new HistoryWindow(t, theme);
             history.SetData(
                 new[]

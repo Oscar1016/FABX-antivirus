@@ -603,18 +603,46 @@ namespace Fabx.Ui.Tests
             main.ActivateOnShow = false;
             main.Show();
             main.ClientSize = main.MinimumSize;
-            main.SetData(DashboardSamples.View("attention", t));
-            main.PerformLayout();
-            Application.DoEvents();
-            foreach (var child in main.Descendants<Control>())
+            foreach (var (level, buttons) in new[] { ("update-failed", 2), ("attention", 1) })   // the header's action, and "Reintentar"
             {
-                if (!child.Visible || child.Parent == null) continue;
-                var parent = child.Parent.ClientSize;
-                Assert.True(child.Left >= 0 && child.Top >= 0 && child.Right <= parent.Width && child.Bottom <= parent.Height,
-                    $"{child.GetType().Name} '{child.Text}' {child.Bounds} sticks out of {parent}");
+                main.SetData(DashboardSamples.View(level, t));
+                main.PerformLayout();
+                Application.DoEvents();
+                foreach (var child in main.Descendants<Control>())
+                {
+                    if (!child.Visible || child.Parent == null) continue;
+                    var parent = child.Parent.ClientSize;
+                    Assert.True(child.Left >= 0 && child.Top >= 0 && child.Right <= parent.Width && child.Bottom <= parent.Height,
+                        $"{level}: {child.GetType().Name} '{child.Text}' {child.Bounds} sticks out of {parent}");
+                }
+                Assert.Equal(buttons, main.Descendants<Button>().Count(b => b.Visible));
             }
             Assert.True(main.ShowInTaskbar && main.ShowIcon && main.MaximizeBox);
-            Assert.Equal(1, main.Descendants<Button>().Count(b => b.Visible));   // only the header's action
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void The_main_window_offers_the_update_and_shows_how_it_goes(string culture) => Sta(culture, t =>
+        {
+            using var main = new MainWindow(t, Theme.Light);
+            var chosen = new List<string>();
+            main.Chosen += chosen.Add;
+            main.SetData(DashboardSamples.View("protected", t));
+            ShowOffScreen(main);
+            Assert.DoesNotContain(main.Descendants<Button>(), b => b.Visible);
+
+            main.SetData(DashboardSamples.View("update", t));
+            var update = main.Descendants<Button>().Single(b => b.Visible);
+            Assert.Equal(t.UpdateNow, update.Text);
+            Click(update);
+            Assert.Equal(new[] { DashboardActions.Update }, chosen);
+
+            var view = DashboardView.From(DashboardSamples.Status("protected"), true, "", t, DashboardSamples.Now, "1.2.3", DashboardSamples.Update(t, w => { w.Begin(); w.Downloaded(43); }));
+            main.SetData(view);
+            Assert.DoesNotContain(main.Descendants<Button>(), b => b.Visible);   // nothing to press twice
+            Assert.Contains(main.Descendants<Label>(), l => l.Visible && l.Text == t.UpdateDownloading("1.3.0", 43));
+
+            main.SetData(DashboardSamples.View("protected", t));
+            Assert.DoesNotContain(main.Descendants<Label>(), l => l.Visible && l.Text.Contains("1.3.0"));
         });
 
         [DllImport("user32.dll")] private static extern uint GetGuiResources(IntPtr process, uint flags);

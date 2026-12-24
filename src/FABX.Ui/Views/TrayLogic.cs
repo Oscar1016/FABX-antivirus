@@ -22,6 +22,15 @@ namespace Fabx.Ui
         /// <summary>Alert windows open at once; the rest wait in the menu ("Avisos pendientes (n)").</summary>
         public const int MaxAlertWindows = 3;
 
+        /// <summary>What Windows Installer answers when the user says no to it (ERROR_INSTALL_USEREXIT).</summary>
+        public const int InstallCancelled = 1602;
+
+        /// <summary>
+        /// What installs a downloaded version over this one: Windows asks for permission, a small window shows the progress, and FABX is opened
+        /// again at the end (FABX_OPEN, see Package.wxs) because this tray is closed half way.
+        /// </summary>
+        public static string InstallArguments(string msi) => $"/i \"{msi}\" /qb /norestart FABX_OPEN=1";
+
         /// <summary>How many more alert windows may open when <paramref name="open"/> are open.</summary>
         public static int AlertRoom(int open) => Math.Max(0, MaxAlertWindows - open);
 

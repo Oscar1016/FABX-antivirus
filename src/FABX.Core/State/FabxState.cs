@@ -239,6 +239,8 @@ namespace Fabx.Core.State
         [DataMember(Name = "pendingUnblocks")] public List<PendingUnblock> PendingUnblocks { get => _pendingUnblocks ??= new List<PendingUnblock>(); set => _pendingUnblocks = value; }
         /// <summary>Rules that stay although their group is closed (see <see cref="KeptBlock"/>).</summary>
         [DataMember(Name = "keptBlocks")] public List<KeptBlock> KeptBlocks { get => _keptBlocks ??= new List<KeptBlock>(); set => _keptBlocks = value; }
+        /// <summary>The user does not want to hear about new versions: the tray then never connects to look for one. Missing in older files: it is on.</summary>
+        [DataMember(Name = "updateNoticesOff", EmitDefaultValue = false)] public bool UpdateNoticesOff { get; set; }
         /// <summary>Programs without internet waiting for the user's decision.</summary>
         [DataMember(Name = "networkNotices")] public List<NetworkNotice> NetworkNotices { get => _networkNotices ??= new List<NetworkNotice>(); set => _networkNotices = value; }
     }

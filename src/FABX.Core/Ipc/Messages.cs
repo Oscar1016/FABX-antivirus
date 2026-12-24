@@ -44,6 +44,10 @@ namespace Fabx.Core.Ipc
         public const string CloseGroup = "close-group";
         public const string RemoveApproval = "remove-approval";
         public const string ReleaseGroup = "release-group";
+        /// <summary>Whether the tray looks for new versions; the id is <see cref="On"/> or <see cref="Off"/>.</summary>
+        public const string UpdateNotices = "update-notices";
+        public const string On = "on";
+        public const string Off = "off";
 
         /// <summary>The service's answer to a client it does not accept (not run from FABX's own protected folder): the tray words it apart from "not running".</summary>
         public const string NotRecognizedError = Reasons.NotRecognizedEs;
@@ -60,6 +64,7 @@ namespace Fabx.Core.Ipc
                 case History:
                 case CloseGroup:
                 case RemoveApproval:
+                case UpdateNotices:
                     return PeerLevel.Tray;
                 case ReleaseGroup:
                     return PeerLevel.Elevated;
@@ -68,9 +73,9 @@ namespace Fabx.Core.Ipc
             }
         }
 
-        /// <summary>Whether the operation names a group or an approval.</summary>
+        /// <summary>Whether the operation names something: a group, an approval, or on/off.</summary>
         public static bool NeedsId(string op) =>
-            op == CloseGroup || op == RemoveApproval || op == ReleaseGroup;
+            op == CloseGroup || op == RemoveApproval || op == ReleaseGroup || op == UpdateNotices;
     }
 
     public enum PeerLevel { Refused = 0, Tray = 1, Elevated = 2 }

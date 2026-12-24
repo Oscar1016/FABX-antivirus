@@ -169,6 +169,23 @@ namespace Fabx.Service.Tests
         }
 
         [Fact]
+        public void The_tray_turns_the_notices_of_new_versions_off_and_on_and_it_is_remembered()
+        {
+            using var f = NewFixture();
+            Assert.False(Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!.UpdateNoticesOff);   // on by default
+
+            var version = Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!.Version;
+            var off = Ask(f, Tray, PeerLevel.Tray, Ops.UpdateNotices, Ops.Off);
+            Assert.True(off.Ok, off.Error);
+            Assert.True(off.Status!.UpdateNoticesOff);
+            Assert.True(off.Status.Version > version);   // the trays of other sessions hear about it
+
+            Assert.False(Ask(f, Tray, PeerLevel.Tray, Ops.UpdateNotices, Ops.On).Status!.UpdateNoticesOff);
+            foreach (var id in new[] { null, "", "maybe" })
+                Assert.False(Ask(f, Tray, PeerLevel.Tray, Ops.UpdateNotices, id).Ok);
+        }
+
+        [Fact]
         public void Status_of_a_tray_client_is_its_session()
         {
             using var f = NewFixture();

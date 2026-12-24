@@ -1541,6 +1541,19 @@ namespace Fabx.Core.Engine
             return true;
         }
 
+        /// <summary>The user's choice about the notices of new versions. The engine only keeps it: the tray is the one that looks.</summary>
+        public void SetUpdateNotices(bool on)
+        {
+            lock (_gate)
+            {
+                if (_state.UpdateNoticesOff == !on) return;
+                _state.UpdateNoticesOff = !on;
+                Save();
+            }
+            Bump();
+            SafeAlert(new EngineAlert(Verdict.LogOnly, (on ? Reasons.UpdateNoticesOn : Reasons.UpdateNoticesOff).With(), null, null, DateTime.UtcNow));
+        }
+
         private (int Decoys, int GuardedFiles) _shownCounts;
 
         /// <summary>The decoys FABX treats as decoys and the guarded real files that exist now (what the status reports).</summary>
@@ -1609,6 +1622,7 @@ namespace Fabx.Core.Engine
             {
                 // No learning period and no switch any more (the fields stay for the wire): freezing is always on.
                 status.FreezingEnabled = true;
+                status.UpdateNoticesOff = _state.UpdateNoticesOff;
                 foreach (var group in _state.Pending.GroupBy(p => p.GroupKey))
                 {
                     var members = group.OrderBy(p => p.Role).ToList();

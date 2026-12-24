@@ -54,6 +54,11 @@ namespace Fabx.Service
                 case Ops.RemoveApproval:
                     return Outcome(engine, session, engine.RemoveApproval(r.Id!), failure: NotFound);
 
+                case Ops.UpdateNotices:
+                    if (r.Id is not (Ops.On or Ops.Off)) return PipeResponse.Fail(BadRequest);
+                    engine.SetUpdateNotices(r.Id == Ops.On);
+                    return Fresh(engine, session);
+
                 default:
                     return PipeResponse.Fail(Reasons.UnknownOperationEs);
             }

@@ -15,14 +15,14 @@ namespace Fabx.Core.Tests
     public class FuzzPipeTests
     {
         private static readonly string[] Operations =
-            { Ops.Status, Ops.History, Ops.CloseGroup, Ops.RemoveApproval, Ops.ReleaseGroup };
+            { Ops.Status, Ops.History, Ops.CloseGroup, Ops.RemoveApproval, Ops.ReleaseGroup, Ops.UpdateNotices };
 
         private static byte[] Body(Random r)
         {
             var request = new PipeRequest
             {
                 Op = r.Next(6) == 0 ? r.Pick("", "STATUS", "status ", "shutdown", "history\0", new string('o', 5000)) : r.Pick(Operations),
-                Id = r.Pick(null, "", "a1", "ñ", new string('i', 10_000)),
+                Id = r.Pick(null, "", "a1", "ñ", Ops.On, Ops.Off, new string('i', 10_000)),
                 ExpectedPath = r.Pick(null, @"C:\x.exe", "\0"),
                 AfterVersion = r.Pick(-1L, 0, long.MaxValue, long.MinValue),
                 Count = r.Pick(0, 1, 500, 501, -1, int.MaxValue, int.MinValue),

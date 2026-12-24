@@ -36,6 +36,8 @@ namespace Fabx.Core.Engine
         // (they are in the history). 0 when nothing was left out.
         [DataMember(Name = "omittedFrozen")] public int OmittedFrozen { get; set; }
         [DataMember(Name = "omittedApprovals")] public int OmittedApprovals { get; set; }
+        /// <summary>The user turned off the notices of new versions (<see cref="FabxState.UpdateNoticesOff"/>).</summary>
+        [DataMember(Name = "updateNoticesOff", EmitDefaultValue = false)] public bool UpdateNoticesOff { get; set; }
     }
 
     [DataContract]

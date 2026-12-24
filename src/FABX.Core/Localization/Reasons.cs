@@ -223,6 +223,9 @@ namespace Fabx.Core.Localization
         public static readonly Template StateDamaged = T("state.damaged", "El estado está dañado ({0})", "The state is damaged ({0})");
         public static readonly Template ApprovalRemoved = T("approval.removed", "el usuario quitó una aprobación ({0}): {1}", "the user removed an approval ({0}): {1}");
 
+        public static readonly Template UpdateNoticesOn = T("updates.on", "el usuario activó los avisos de versiones nuevas", "the user turned on the notices of new versions");
+        public static readonly Template UpdateNoticesOff = T("updates.off", "el usuario desactivó los avisos de versiones nuevas", "the user turned off the notices of new versions");
+
         // ---- the move from 0.2.x ----
         public static readonly Template MigrationInternetBack = T("migration.internet-back",
             "FABX ya no deja sin internet a los programas por precaución: vuelve a tener internet: {0}", "FABX no longer takes programs off the internet as a precaution: it has internet again: {0}");

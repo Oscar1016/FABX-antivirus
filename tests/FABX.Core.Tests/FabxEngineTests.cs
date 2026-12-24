@@ -1527,6 +1527,19 @@ namespace Fabx.Core.Tests
         }
 
         [Fact]
+        public void The_choice_about_new_versions_is_saved_and_written_to_the_history_once()
+        {
+            var dir = TempFiles.NewDir("state");
+            var (engine, fake) = NewEngine(stateDir: dir);
+            engine.SetUpdateNotices(true);   // it already is
+            Assert.Empty(fake.Alerts);
+            engine.SetUpdateNotices(false);
+            engine.SetUpdateNotices(false);
+            Assert.Equal("el usuario desactivó los avisos de versiones nuevas", Assert.Single(fake.Alerts).Reason);
+            Assert.True(new StateStore(dir).Load().UpdateNoticesOff);
+        }
+
+        [Fact]
         public void RecentAlerts_keep_the_last_50_AlertOnly_with_increasing_Seq()
         {
             var (engine, fake) = NewEngine();   // a validly signed program opening a decoy is an alert only

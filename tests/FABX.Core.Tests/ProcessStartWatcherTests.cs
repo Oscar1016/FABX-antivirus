@@ -1,14 +1,20 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using Fabx.Core.Processes;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Fabx.Core.Tests
 {
     public class ProcessStartWatcherTests
     {
+        private readonly ITestOutputHelper _output;
+        public ProcessStartWatcherTests(ITestOutputHelper output) => _output = output;
+
         [Fact, Trait("Category", "RequiresAdmin")]
         public void Reports_new_helper_process_quickly()
         {
@@ -35,20 +41,30 @@ namespace Fabx.Core.Tests
         public void Reports_when_a_process_ends()
         {
             Elevation.RequireAdmin();
-            var got = new BlockingCollection<ProcessStopEvent>();
+            var ended = new ConcurrentDictionary<int, DateTime>();
             using var w = new ProcessStartWatcher("FABX-Test-" + Guid.NewGuid().ToString("N"));
-            w.ProcessStopped += got.Add;
+            var errors = new ConcurrentQueue<string>();
+            w.Error += e => errors.Enqueue(e.Message);
+            w.ProcessStopped += e => ended[e.Pid] = e.ReceivedUtc;
             w.Start();
             Thread.Sleep(500);
 
-            using var p = TestHelper.Start("wait");
-            var pid = p.Id;
-            p.Kill(); p.WaitForExit();
-            var seen = false;
-            var deadline = DateTime.UtcNow.AddSeconds(3);
-            while (!seen && DateTime.UtcNow < deadline)
-                seen = got.TryTake(out var x, 100) && x.Pid == pid;
-            Assert.True(seen);
+            // None may be missing. How long it takes is another matter: the load test runs next to this one and leaves it little CPU (once,
+            // on CI, 3 s were not enough), so a late report is told apart from a lost one, and the delay is written down.
+            var delays = new List<string>();
+            for (var i = 0; i < 5; i++)
+            {
+                using var p = TestHelper.Start("wait");
+                var pid = p.Id;
+                p.Kill(); p.WaitForExit();
+                var at = DateTime.UtcNow;
+                Assert.True(SpinWait.SpinUntil(() => ended.ContainsKey(pid), 20000),
+                    $"the end of program {i + 1} was never reported; {ended.Count} others were; errors: {string.Join(" | ", errors)}");
+                delays.Add($"{(ended[pid] - at).TotalMilliseconds:F0} ms");
+            }
+            var line = "end of a program reported after " + string.Join(", ", delays);
+            _output.WriteLine(line);
+            if (Environment.GetEnvironmentVariable("FABX_TEST_LOGS") is { Length: > 0 } logs) File.WriteAllText(Path.Combine(logs, "process-ends.txt"), line + Environment.NewLine);   // the CI log prints it
         }
     }
 }

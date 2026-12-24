@@ -143,7 +143,7 @@ jobs:
       - name: Load and idle resource numbers
         if: ${{ always() }}
         run: |
-          foreach ($name in 'watcher-load.txt', 'idle-resources.txt') {
+          foreach ($name in 'watcher-load.txt', 'process-ends.txt', 'idle-resources.txt') {
             $file = Join-Path $env:FABX_TEST_LOGS $name
             if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file } else { Write-Host "$name was not written: its test did not get as far as measuring." }
           }

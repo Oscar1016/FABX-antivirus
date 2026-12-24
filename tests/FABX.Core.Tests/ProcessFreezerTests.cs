@@ -103,7 +103,12 @@ namespace Fabx.Core.Tests
                 var before = done();
                 var watch = new FrozenWatch();
                 var key = new[] { new ProcessKey(p.Id, p.StartTime.ToUniversalTime()) };
-                for (var i = 0; i < 10; i++) { Assert.Empty(watch.RunningAgain(key)); Thread.Sleep(200); }
+                for (var i = 0; i < 10; i++)
+                {
+                    Assert.False(Suspension.HasRunningThread(p), "a thread runs");
+                    Assert.Empty(watch.RunningAgain(key));
+                    Thread.Sleep(200);
+                }
                 Assert.Equal(before, done());
                 Assert.True(ProcessFreezer.ResumeFully(p.Id, key[0].StartUtc));   // "Es mío": it goes on as if nothing had happened
                 Assert.True(SpinWait.SpinUntil(() => done() > before + 5, 10000), "it did not go on");
@@ -141,14 +146,19 @@ namespace Fabx.Core.Tests
             {
                 Assert.True(Suspension.Suspend(p));
                 FreezeHold.RemoveAll(p.Id);   // as when the service that held it ends
-                var before = done();
-                Assert.True(SpinWait.SpinUntil(() => done() > before + 2, 10000), "Windows made no new threads: the test does not show what it should");
+                // Asked of the threads and not of the file: one that was stopped while it wrote the file keeps the others from writing.
+                Assert.True(SpinWait.SpinUntil(() => Suspension.HasRunningThread(p), 10000), "Windows made no new threads: the test does not show what it should");
                 var watch = new FrozenWatch();
                 var key = new[] { new ProcessKey(p.Id, p.StartTime.ToUniversalTime()) };
                 Assert.Empty(watch.RunningAgain(key));
                 Thread.Sleep(200);
-                before = done();
-                for (var i = 0; i < 5; i++) { Assert.Empty(watch.RunningAgain(key)); Thread.Sleep(200); }
+                var before = done();
+                for (var i = 0; i < 5; i++)
+                {
+                    Assert.False(Suspension.HasRunningThread(p), "a thread runs");
+                    Assert.Empty(watch.RunningAgain(key));
+                    Thread.Sleep(200);
+                }
                 Assert.Equal(before, done());
                 Assert.True(ProcessFreezer.ResumeFully(p.Id, key[0].StartUtc));
                 Assert.True(SpinWait.SpinUntil(() => done() > before + 5, 10000), "it did not go on");

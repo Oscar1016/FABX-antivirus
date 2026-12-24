@@ -138,16 +138,30 @@ namespace Fabx.Core.Tests
             finally { if (!p.HasExited) p.Kill(); }
         }
 
+        /// <summary>
+        /// A busy helper that is only suspended, as when the service that held it ends, and to which Windows has given new threads since. It
+        /// does not when a worker of the pool was free at that moment (the work waits for that one, which is stopped): then with another helper.
+        /// </summary>
+        private static Process SuspendedWithNewThreads(out Func<int> done)
+        {
+            for (var attempt = 0; attempt < 12; attempt++)
+            {
+                var p = Busy(out done);
+                Assert.True(Suspension.Suspend(p));
+                FreezeHold.RemoveAll(p.Id);
+                if (SpinWait.SpinUntil(() => Suspension.HasRunningThread(p), 1500)) return p;
+                p.Kill();
+                p.Dispose();
+            }
+            throw new InvalidOperationException("Windows gave no new threads to any of 12 suspended helpers");
+        }
+
         [Fact] // the service was restarted: what it held is only suspended, and new threads ran in the meantime
         public void A_program_that_was_only_suspended_is_stopped_whole_again_and_not_taken_for_woken()
         {
-            using var p = Busy(out var done);
+            using var p = SuspendedWithNewThreads(out var done);
             try
             {
-                Assert.True(Suspension.Suspend(p));
-                FreezeHold.RemoveAll(p.Id);   // as when the service that held it ends
-                // Asked of the threads and not of the file: one that was stopped while it wrote the file keeps the others from writing.
-                Assert.True(SpinWait.SpinUntil(() => Suspension.HasRunningThread(p), 10000), "Windows made no new threads: the test does not show what it should");
                 var watch = new FrozenWatch();
                 var key = new[] { new ProcessKey(p.Id, p.StartTime.ToUniversalTime()) };
                 Assert.Empty(watch.RunningAgain(key));

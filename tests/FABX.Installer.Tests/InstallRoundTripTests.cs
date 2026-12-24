@@ -10,6 +10,7 @@ using System.ServiceProcess;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
+using System.Windows.Automation;
 using Fabx.Core.Ipc;
 using Fabx.Installer.Actions;
 using Microsoft.Win32;
@@ -180,6 +181,76 @@ namespace Fabx.Installer.Tests
             });
         }
 
+        [DisposableMachineFact]   // the same command line as the tray's "Actualizar" (TrayLogic.InstallArguments)
+        public void An_update_from_the_app_closes_the_old_tray_and_opens_the_new_one()
+        {
+            Guarded("update", () =>
+            {
+                var upgradeMsi = Environment.GetEnvironmentVariable("FABX_UPGRADE_MSI")!;
+                var newVersion = PropertyOf(upgradeMsi, "ProductVersion");
+                Install(EnglishMsi, "install-old");
+                Assert.Empty(Process.GetProcessesByName("FABX.Tray"));   // a plain install without pages opens nothing
+                var old = Track(Process.Start(new ProcessStartInfo(Path.Combine(InstallDir, "FABX.Tray.exe")) { UseShellExecute = false })!);
+                Thread.Sleep(5000);
+                Assert.False(old.HasExited, "the real tray ended by itself");
+
+                Assert.Equal(0, Msiexec("update", $"/i \"{upgradeMsi}\" FABX_OPEN=1", "/qb"));
+
+                Assert.True(old.WaitForExit(30000), "the old tray is still running");
+                Process? opened = null;
+                Assert.True(Until(() => (opened = Process.GetProcessesByName("FABX.Tray").FirstOrDefault()) != null, 60000), "FABX was not opened after the update");
+                Track(opened!);
+                Assert.Equal(Path.Combine(InstallDir, "FABX.Tray.exe"), opened!.MainModule!.FileName, ignoreCase: true);
+                Assert.StartsWith(newVersion, FileVersionInfo.GetVersionInfo(opened.MainModule.FileName).ProductVersion);
+                Thread.Sleep(5000);
+                Assert.False(opened.HasExited, "the new tray ended by itself");
+                using var service = new ServiceController("FABX");
+                Assert.True(Until(() => { service.Refresh(); return service.Status == ServiceControllerStatus.Running; }, 60000), "the service is not running after the update");
+            });
+        }
+
+        [DisposableMachineFact]   // the whole way, with nothing replaced: a faulty updater could not be repaired by an update
+        public void An_old_FABX_finds_the_published_version_and_its_button_installs_it()
+        {
+            Guarded("self-update", () =>
+            {
+                var oldMsi = Environment.GetEnvironmentVariable("FABX_OLD_MSI")!;
+                Assert.Equal("0.0.1", PropertyOf(oldMsi, "ProductVersion"));
+                Assert.Equal(0, Msiexec("install-old", $"/i \"{oldMsi}\""));
+                var tray = Track(Process.Start(new ProcessStartInfo(Path.Combine(InstallDir, "FABX.Tray.exe"), "--open") { UseShellExecute = false })!);
+
+                // It looks two minutes after it starts. The runner's Windows is in English.
+                AutomationElement? button = null;
+                Assert.True(Until(() => (button = ButtonOf(tray.Id, "Update", "Actualizar")) != null, 300000), "FABX did not offer the published version");
+                var watch = Stopwatch.StartNew();
+                ((InvokePattern)button!.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+
+                Version Installed() => new(FileVersionInfo.GetVersionInfo(Path.Combine(InstallDir, "FABX.Service.exe")).ProductVersion);
+                Assert.True(Until(() => InstalledProducts().Any(c => !string.Equals(c, ProductCodeOf(oldMsi), StringComparison.OrdinalIgnoreCase)) && Installed() > new Version(0, 5, 0), 300000),
+                    "the published version was not installed");
+                _output.WriteLine($"0.0.1 updated itself to {Installed()} in {watch.Elapsed.TotalSeconds:F0} s");
+                Assert.True(tray.WaitForExit(30000), "the old tray is still running");
+                using (var service = new ServiceController("FABX"))
+                    Assert.True(Until(() => { service.Refresh(); return service.Status == ServiceControllerStatus.Running; }, 60000), "the service is not running after the update");
+                Assert.Single(InstalledProducts());
+                // The installers know FABX_OPEN since 0.6.0.
+                if (Installed() >= new Version(0, 6, 0))
+                    Assert.True(Until(() => Process.GetProcessesByName("FABX.Tray").Any(p => p.Id != tray.Id), 60000), "FABX was not opened after the update");
+            });
+        }
+
+        /// <summary>A visible button of a program's windows with one of these texts.</summary>
+        private static AutomationElement? ButtonOf(int pid, params string[] texts)
+        {
+            var condition = new AndCondition(
+                new PropertyCondition(AutomationElement.ProcessIdProperty, pid),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new OrCondition(texts.Select(t => (Condition)new PropertyCondition(AutomationElement.NameProperty, t)).ToArray()));
+            foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, pid)))
+                if (window.FindFirst(TreeScope.Descendants, condition) is { } button) return button;
+            return null;
+        }
+
         [DisposableMachineFact]
         public void Uninstall_leaves_nothing()
         {
@@ -284,10 +355,10 @@ namespace Fabx.Installer.Tests
         private static string InstallDir => Path.Combine(Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FABX");
         private static string DataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "FABX");
 
-        private int Msiexec(string label, string arguments)
+        private int Msiexec(string label, string arguments, string ui = "/qn")
         {
             var log = Path.Combine(Logs, $"{_name}-{++_logCounter}-{label}.log");
-            var result = ProcessRunner.Run(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), arguments + $" /qn /norestart /l*v \"{log}\"", TimeSpan.FromMinutes(10));
+            var result = ProcessRunner.Run(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), arguments + $" {ui} /norestart /l*v \"{log}\"", TimeSpan.FromMinutes(10));
             _output.WriteLine($"msiexec {arguments}: exit {result.ExitCode}, log {log}");
             Assert.True(result.Started && !result.TimedOut, "msiexec " + arguments + " did not finish in 10 minutes (log " + log + ")");
             return result.ExitCode;
@@ -307,13 +378,21 @@ namespace Fabx.Installer.Tests
 
         private static string ProductCodeOf(string msi) => PropertyOf(msi, "ProductCode");
 
-        /// <summary>Removes the version under test and the upgrade one when installed, so a test starts (and ends) with no FABX.</summary>
+        /// <summary>Removes any FABX that is installed, so a test starts (and ends) with no FABX.</summary>
         private void RemoveAnyFabx()
         {
-            var msis = new List<string> { EnglishMsi };
-            if (Environment.GetEnvironmentVariable("FABX_UPGRADE_MSI") is { Length: > 0 } up && File.Exists(up)) msis.Add(up);
-            foreach (var code in msis.Select(ProductCodeOf).Distinct(StringComparer.OrdinalIgnoreCase))
-                if (IsInstalled(code)) Uninstall(code, "cleanup");
+            foreach (var code in InstalledProducts()) Uninstall(code, "cleanup");
+        }
+
+        [DllImport("msi.dll", CharSet = CharSet.Unicode)] private static extern uint MsiEnumRelatedProductsW(string upgradeCode, uint reserved, uint index, StringBuilder product);
+
+        /// <summary>The product codes of every installed FABX, whatever its version.</summary>
+        private static List<string> InstalledProducts()
+        {
+            var codes = new List<string>();
+            var code = new StringBuilder(39);
+            for (uint i = 0; MsiEnumRelatedProductsW(UpgradeCode, 0, i, code) == 0; i++) codes.Add(code.ToString());
+            return codes;
         }
 
         /// <summary>Runs a test body; when it fails, keeps the state and history (the uninstall deletes them) in the logs folder.</summary>

@@ -121,8 +121,21 @@ jobs:
           if (-not (Test-Path -LiteralPath $msi)) { throw "The upgrade .msi was not built: $msi" }
           "FABX_UPGRADE_MSI=$msi" >> $env:GITHUB_ENV
 
+      # The same sources as version 0.0.1: a FABX that finds the version published on GitHub and updates itself to it.
+      - name: Build the old .msi (it updates itself)
+        id: old
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          FABX_OUT: ${{ runner.temp }}\fabx-old
+        run: |
+          dotnet build installer/FABX.Installer.wixproj -c Release "-p:Version=0.0.1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = Join-Path $env:FABX_OUT "dist\FABX-0.0.1-x64-en.msi"
+          if (-not (Test-Path -LiteralPath $msi)) { throw "The old .msi was not built: $msi" }
+          "FABX_OLD_MSI=$msi" >> $env:GITHUB_ENV
+
       - name: Tests (install, upgrade, uninstall)
-        if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.upgrade.outcome == 'success' && steps.old.outcome == 'success' }}
         env:
           FABX_DISPOSABLE_MACHINE: '1'
         run: dotnet test tests/FABX.Installer.Tests --arch x64 -c Release --filter "Category=Installs" --blame-hang-timeout 20m --blame-hang-dump-type none --logger "console;verbosity=detailed" --logger "trx;LogFileName=installs.trx" --results-directory "$env:FABX_RESULTS"

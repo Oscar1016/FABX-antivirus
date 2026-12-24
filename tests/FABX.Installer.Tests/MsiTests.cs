@@ -308,6 +308,27 @@ namespace Fabx.Installer.Tests
             Assert.Equal(0, type & 0x800);   // with impersonation: the tray runs without privileges
         }
 
+        [Theory, MemberData(nameof(Languages))]   // "Actualizar": the installer runs without its pages, so the last one cannot open FABX
+        public void AnUpdateFromTheApp_OpensFabxAtTheEnd_AlsoWhenItFails(string language)
+        {
+            using var db = Open(language);
+            Assert.Contains("FABX_OPEN", db.Properties()["SecureCustomProperties"].Split(';'));
+            Assert.False(db.Properties().ContainsKey("FABX_OPEN"));   // nobody else gets it: a plain install opens nothing by itself
+            var steps = db.Query("SELECT `Action`, `Condition`, `Sequence` FROM `InstallExecuteSequence`").ToDictionary(r => r[0]!, r => (Condition: r[1], At: r[2]));
+            Assert.Equal("FABX_OPEN = 1", steps["SetOpenFabxTarget"].Condition);
+            Assert.True(int.Parse(steps["SetOpenFabxTarget"].At!) > int.Parse(steps["CostFinalize"].At!));
+            Assert.Equal("FABX_OPEN = 1 AND NOT REMOVE~=\"ALL\"", steps["OpenFabxNow"].Condition);
+            Assert.True(int.Parse(steps["OpenFabxNow"].At!) > int.Parse(steps["InstallFinalize"].At!));
+            Assert.Equal(("FABX_OPEN = 1 AND WIX_UPGRADE_DETECTED", "-3"), steps["OpenFabxAfterFailure"]);
+            Assert.Equal(("FABX_OPEN = 1 AND WIX_UPGRADE_DETECTED", "-2"), steps["OpenFabxAfterCancel"]);
+            foreach (var action in new[] { "OpenFabxNow", "OpenFabxAfterFailure", "OpenFabxAfterCancel" })
+            {
+                var type = int.Parse(db.Query($"SELECT `Type` FROM `CustomAction` WHERE `Action`='{action}'").Single()[0]!);
+                Assert.Equal(0, type & (0x800 | 0x400));   // as the user who installs, and not deferred: FABX's window never runs elevated by this
+                Assert.NotEqual(0, type & 0x40);           // and it never fails the install
+            }
+        }
+
         // ---- files ----
 
         [Theory, MemberData(nameof(Languages))]

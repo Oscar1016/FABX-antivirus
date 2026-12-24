@@ -66,6 +66,20 @@
     <!-- What WixShellExec opens: the Start-menu shortcut (a property cannot refer to another one, so a custom action sets it). -->
     <CustomAction Id="SetOpenFabxTarget" Property="WixShellExecTarget" Value="[ProgramMenuFolder]FABX.lnk" />
     <CustomAction Id="OpenFabxNow" DllEntry="WixShellExec" BinaryRef="Wix4UtilCA_X64" Impersonate="yes" Return="ignore" />
+    <!--
+      FABX_OPEN=1 (the "Actualizar" button of FABX, which installs without the pages of the installer): FABX is opened at the end as the checkbox
+      above does, as the user who installs. If the update fails or is cancelled once the old tray is closed, the old version is back by
+      then, and it is opened too: nobody is left without the icon. Immediate, so it is not elevated.
+    -->
+    <Property Id="FABX_OPEN" Secure="yes" />
+    <CustomAction Id="OpenFabxAfterFailure" DllEntry="WixShellExec" BinaryRef="Wix4UtilCA_X64" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="OpenFabxAfterCancel" DllEntry="WixShellExec" BinaryRef="Wix4UtilCA_X64" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="SetOpenFabxTarget" After="CostFinalize" Condition="FABX_OPEN = 1" />
+      <Custom Action="OpenFabxNow" After="InstallFinalize" Condition="FABX_OPEN = 1 AND NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="OpenFabxAfterFailure" OnExit="error" Condition="FABX_OPEN = 1 AND WIX_UPGRADE_DETECTED" />
+      <Custom Action="OpenFabxAfterCancel" OnExit="cancel" Condition="FABX_OPEN = 1 AND WIX_UPGRADE_DETECTED" />
+    </InstallExecuteSequence>
     <UI>
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="SetOpenFabxTarget" Order="1"
                Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />

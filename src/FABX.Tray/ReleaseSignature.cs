@@ -18,8 +18,9 @@ namespace Fabx.Tray
         /// The public keys FABX trusts: X and Y (64 bytes) in base64. More than one only while a key is being replaced: a version signed with the
         /// old one brings the new one.
         /// </summary>
-        internal static readonly IReadOnlyList<string> Keys = new string[]
+        internal static readonly IReadOnlyList<string> Keys = new[]
         {
+            "CO3vgaMiqF8BtcMlwksMkoSpWYLnKt/W7Bpc4Wz7HpPYsWGXUwsloO4642vfPM4KCEGy9Ck2JX/RdaFHQv7jAw==",   // 2026-12-25
         };
 
         /// <summary>Whether one of these keys signed exactly these bytes. Never throws.</summary>

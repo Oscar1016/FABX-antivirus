@@ -98,13 +98,16 @@ namespace Fabx.Ui.Tests
             TraitList.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "rasgos.json")).Traits
                 .Where(t => t.Id is "browser-passwords" or "browser-cookies" or "discord" or "roblox" or "send-discord" or "stays" or "defender").ToList(), FromSite: "cdn.discordapp.com");
 
+        /// <summary>One that would do everything on the list.</summary>
+        internal static readonly ProgramReport Everything = Report with { Traits = TraitList.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "rasgos.json")).Traits, Hidden = true };
+
         private static void RenderAll(string folder, string suffix, Texts t, Theme? theme)
         {
             foreach (FreezeKind kind in Enum.GetValues(typeof(FreezeKind)))
             {
                 var alert = new AlertWindow(FreezeAlertView.From(Group(kind), t), t, theme);
                 // As it opens, once with everything there may be to tell, and with the least.
-                if (kind != FreezeKind.Decoy) alert.SetReport(kind == FreezeKind.GuardedFile ? Report : new ProgramReport(ReadOutcome.Read, Report.Traits.Take(2).ToList()));
+                if (kind != FreezeKind.Decoy) alert.SetReport(kind == FreezeKind.GuardedFile ? Report : kind == FreezeKind.QuarantinedChild ? Everything : new ProgramReport(ReadOutcome.Read, Report.Traits.Take(2).ToList()));
                 Shoot(alert, folder, $"alert-{kind}_{suffix}");
             }
             var details = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.BrowserDebug), t), t, theme);

@@ -246,10 +246,10 @@ namespace Fabx.Ui.Tests
             var block = form.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine);
             var before = (form.Size, ScreenY(block), inside.Size);
 
-            form.SetReport(GalleryTests.Report);
+            form.SetReport(GalleryTests.Everything);
             Application.DoEvents();
             Assert.Equal(before, (form.Size, ScreenY(block), inside.Size));
-            var lines = ThiefStory.Inside(GalleryTests.Report, t);
+            var lines = ThiefStory.Inside(GalleryTests.Everything, t);
             Assert.All(lines, line => Assert.Contains(line, inside.AccessibleName));
             Assert.All(lines, line => Assert.Contains(line, form.Descendants<TextBox>().Single().Text));
             // The most telling ones are seen; the rest are counted.

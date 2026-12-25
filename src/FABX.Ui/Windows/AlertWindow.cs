@@ -18,7 +18,7 @@ namespace Fabx.Ui
         private readonly Button? _allow;   // none when the group's subject is gone: only "Cerrar" is offered
         private readonly TextBox _details;
         private readonly LinkLabel _toggle;
-        private const int InsideLines = 5;
+        private const int InsideLines = 7;
         private readonly FindingsPanel _inside;
         private readonly string _caption;
         private bool _announced;

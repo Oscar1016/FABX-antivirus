@@ -209,6 +209,19 @@ namespace Fabx.Ui.Tests
             Assert.Equal(before, Downloads());
         }
 
+        [Theory] // GitHub does it now and then
+        [InlineData(1, true)]
+        [InlineData(2, true)]
+        [InlineData(3, false)]
+        public void A_connection_that_is_dropped_is_tried_again_and_not_for_ever(int times, bool works)
+        {
+            using var server = Published();
+            server.Drop("/store/sig", times);
+            if (works) server.Source().Download(Next, "es", _ => { }, CancellationToken.None).Dispose();
+            else Assert.Equal(UpdateFailure.Download, Assert.Throws<UpdateException>(() => server.Source().Download(Next, "es", _ => { }, CancellationToken.None)).Failure);
+            Assert.Equal(Math.Min(times + 1, 3), server.Requests.Count(request => request.Contains(" /store/sig ")));
+        }
+
         [Fact]
         public void Leaving_stops_the_download()
         {
@@ -255,6 +268,7 @@ namespace Fabx.Ui.Tests
             private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
             private readonly ConcurrentDictionary<string, (string Head, byte[] Body)> _answers = new();
             private readonly ConcurrentQueue<string> _requests = new();
+            private readonly ConcurrentDictionary<string, int> _drops = new();
             private readonly int _port;
 
             public Server()
@@ -271,6 +285,8 @@ namespace Fabx.Ui.Tests
             public void Answer(string path, byte[] body, int? saidLength = null) => _answers[path] = ($"HTTP/1.1 200 OK\r\nContent-Length: {saidLength ?? body.Length}\r\n", body);
             public void Redirect(string path, string location) => _answers[path] = ($"HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n", Array.Empty<byte>());
             public void Remove(string path) => _answers.TryRemove(path, out _);
+            /// <summary>Hangs up without a word the first times it is asked for this.</summary>
+            public void Drop(string path, int times) => _drops[path] = times;
 
             public static IEnumerable<string> HeadersOf(string request) =>
                 request.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(l => l.Substring(0, l.IndexOf(':')));
@@ -293,6 +309,7 @@ namespace Fabx.Ui.Tests
                             var text = request.ToString();
                             _requests.Enqueue(text);
                             var line = text.Split(' ');
+                            if (_drops.TryGetValue(line[1], out var left) && left > 0) { _drops[line[1]] = left - 1; continue; }
                             var (head, body) = _answers.TryGetValue(line[1], out var known) ? known : ("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n", Array.Empty<byte>());
                             var bytes = Encoding.ASCII.GetBytes(head + "Connection: close\r\n\r\n");
                             stream.Write(bytes, 0, bytes.Length);

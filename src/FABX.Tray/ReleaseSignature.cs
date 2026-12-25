@@ -44,7 +44,7 @@ namespace Fabx.Tray
                 });
                 return ecdsa.VerifyData(signed, signature, HashAlgorithmName.SHA256);
             }
-            catch (Exception e) when (e is CryptographicException or FormatException) { return false; }
+            catch (Exception e) when (e is CryptographicException or FormatException or PlatformNotSupportedException) { return false; }   // the last one: not a point of the curve
         }
     }
 }

@@ -172,7 +172,25 @@ namespace Fabx.Tray
             return response;
         }
 
+        /// <summary>GitHub drops a connection now and then before it answers: asked again a moment later, it does.</summary>
+        internal static readonly TimeSpan[] RetryAfter = { TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(2) };
+
         private HttpWebResponse Ask(Uri address, string method, CancellationToken cancel, out CancellationTokenRegistration stop)
+        {
+            foreach (var wait in RetryAfter)
+            {
+                try { return AskOnce(address, method, cancel, out stop); }
+                catch (WebException e) when (e.Status is WebExceptionStatus.ConnectionClosed or WebExceptionStatus.ReceiveFailure or WebExceptionStatus.SendFailure or WebExceptionStatus.KeepAliveFailure
+                    && !cancel.IsCancellationRequested)
+                {
+                    cancel.WaitHandle.WaitOne(wait);
+                    cancel.ThrowIfCancellationRequested();
+                }
+            }
+            return AskOnce(address, method, cancel, out stop);
+        }
+
+        private HttpWebResponse AskOnce(Uri address, string method, CancellationToken cancel, out CancellationTokenRegistration stop)
         {
             if (!_trusted(address)) throw new IOException("not an address of FABX's releases: " + address.Host);
             var request = (HttpWebRequest)WebRequest.Create(address);

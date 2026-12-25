@@ -171,7 +171,7 @@ namespace Fabx.Ui.Tests
             Assert.Equal(Twice(15), allow.Padding.Left);
             Assert.InRange(alert.Descendants<TextBox>().Single().Width, Twice(460) - 2, Twice(460));   // its border is not scaled
             Assert.Equal(27f, alert.Descendants<Label>().First().Font.SizeInPoints);
-            Assert.InRange(alert.ClientSize.Width, Twice(504) - 2, Twice(504) + 2);   // its text and the margins: it was twice as wide
+            Assert.InRange(alert.Controls[0].Width, Twice(504) - 2, Twice(504) + 2);   // its text and the margins: it was twice as wide
 
             using var toast = new InfoToast("a", "b", t, t.Understood);
             ShowOffScreen(toast);

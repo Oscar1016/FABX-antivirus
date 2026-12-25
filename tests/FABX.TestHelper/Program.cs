@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -113,15 +114,16 @@ namespace Fabx.TestHelper
         private static TimerCallback? _callback;   // kept alive while Windows calls it
         private static int _calls;
 
-        // busy <resultFile>: Windows' thread pool always has more to do than threads, so it goes on making new ones; the file says how many
-        // jobs have started. What a program with a lot going on looks like when it is frozen.
-        private static int Busy(string resultFile)
+        // busy <name>: Windows' thread pool always has more to do than threads, so it goes on making new ones; the shared memory with that name
+        // says how many jobs have started. What a program with a lot going on looks like when it is frozen. Memory, not a file: Windows ends a
+        // write that had begun when the program was frozen, and an emptied file looked like a program that had run.
+        private static int Busy(string name)
         {
+            using var map = MemoryMappedFile.OpenExisting(name);
+            using var count = map.CreateViewAccessor(0, sizeof(int));
             _callback = (_, _, _) =>
             {
-                var calls = Interlocked.Increment(ref _calls);
-                try { File.WriteAllText(resultFile, calls.ToString(CultureInfo.InvariantCulture)); }
-                catch (IOException) { }   // two at once
+                count.Write(0, Interlocked.Increment(ref _calls));
                 Thread.Sleep(2000);
             };
             for (var i = 1; i <= 4; i++)

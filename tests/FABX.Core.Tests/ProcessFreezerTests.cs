@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -75,20 +76,12 @@ namespace Fabx.Core.Tests
         /// <summary>A helper whose thread pool always has more to do than threads; <paramref name="done"/> reads how many jobs have started.</summary>
         private static Process Busy(out Func<int> done)
         {
-            var file = TempFiles.NewPath("busy.txt");
-            int Read()
-            {
-                for (var i = 0; i < 50; i++)
-                {
-                    try { if (File.Exists(file) && int.TryParse(File.ReadAllText(file), out var n)) return n; }
-                    catch (IOException) { }
-                    Thread.Sleep(5);
-                }
-                return 0;
-            }
-            var p = TestHelper.Start("busy", file);
-            Assert.True(SpinWait.SpinUntil(() => Read() >= 15, 15000), "the busy helper did not get going");
-            done = Read;
+            var name = "FABX-Test-busy-" + Guid.NewGuid().ToString("N");
+            using var map = MemoryMappedFile.CreateNew(name, sizeof(int));   // the name is there until the helper has opened it
+            var count = map.CreateViewAccessor(0, sizeof(int));
+            var p = TestHelper.Start("busy", name);
+            Assert.True(SpinWait.SpinUntil(() => count.ReadInt32(0) >= 15, 15000), "the busy helper did not get going");
+            done = () => count.ReadInt32(0);
             return p;
         }
 

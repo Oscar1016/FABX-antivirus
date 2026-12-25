@@ -146,7 +146,7 @@ namespace Fabx.Core.Analysis
             {
                 file.Position = file.Length - MaxEnd;
                 look = look.Plus(Feed(finder, file, MaxEnd, cancel));
-                look = look with { Same = look.Same + (file.Length - MaxWhole) };   // skipped: between a start and an end this far apart there is only filling
+                look = look with { Same = look.Same + FillingBetween(file, MaxStart, file.Length - MaxEnd) };
             }
             // A Python program is packed as a whole; its scripts can be read.
             var scripts = FeedPythonScripts(finder, file, cancel);
@@ -187,6 +187,17 @@ namespace Fabx.Core.Analysis
                 finder.Feed(buffer, read);
             }
             return new Look(said, packed, same);
+        }
+
+        /// <summary>How much of what is not read is filling, from a few pieces of it.</summary>
+        private static long FillingBetween(FileStream file, long from, long to)
+        {
+            const int pieces = 64;
+            var piece = new byte[Block];
+            var filling = 0;
+            for (var i = 0; i < pieces; i++)
+                if (ReadAt(file, from + (to - from) / pieces * i, piece) && IsFilling(piece, piece.Length)) filling++;
+            return (to - from) / pieces * filling;
         }
 
         private static bool IsFilling(byte[] bytes, int count)

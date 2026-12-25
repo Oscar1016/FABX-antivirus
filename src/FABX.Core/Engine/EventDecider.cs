@@ -111,17 +111,15 @@ namespace Fabx.Core.Engine
                 if (preFrozen) held?.Hold();   // no decision: the pool undoes the pre-freeze
                 throw;
             }
-            foreach (var alert in said) SafeAlert(alert);
-            if (said.Any(alert => alert.Verdict == Verdict.Freeze))
-            {
-                Bump();   // again: who came for the history before that line was in it comes back
-                Flush();
-            }
-            // A thief that is caught also loses its internet at once (a firewall call, so never under the lock).
-            if (toBlock.Count > 0) _network.CutNetwork(toBlock);
             // The owner itself is reading its file: it is open now, so its files are no longer held.
             if (disarm is not null) _realFiles.LetGo(disarm);
+            foreach (var alert in said) SafeAlert(alert);
+            // A thief that is caught also loses its internet at once (a firewall call, so never under the lock).
+            if (toBlock.Count > 0) _network.CutNetwork(toBlock);
             if (retire is not null) _decoys.RetireDecoyAt(retire);
+            if (!said.Any(alert => alert.Verdict == Verdict.Freeze)) return;
+            Bump();    // again: who came for the history before that line was in it comes back
+            Flush();   // last: nothing that stops a thief waits for the disk
         }
 
         /// <returns>A decoy path to retire and real files to let go of, once the lock is released.</returns>

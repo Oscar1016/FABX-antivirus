@@ -145,6 +145,19 @@ namespace Fabx.Core.Tests
             File.Delete(path);
         }
 
+        [Fact] // a big game is not a padded thief
+        public void A_big_program_that_says_something_everywhere_is_not_padded()
+        {
+            var path = Write(new byte[0]);
+            var piece = Code(1024 * 1024);
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
+                for (var i = 0; i < 160; i++) file.Write(piece, 0, piece.Length);
+            var report = Read(path);
+            File.Delete(path);
+            Assert.Equal(0, report.PaddingBytes);
+            Assert.False(report.Hidden);
+        }
+
         [Fact]
         public void Another_file_in_its_place_says_nothing_about_the_program()
         {

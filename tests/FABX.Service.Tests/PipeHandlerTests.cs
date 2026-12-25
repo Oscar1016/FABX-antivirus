@@ -79,6 +79,7 @@ namespace Fabx.Service.Tests
             state.Pending.Add(Pending(901, "g-mine", MySession));
             state.Pending.Add(Pending(902, "g-other", OtherSession));
             for (var i = 0; i < extraGroups; i++) state.Pending.Add(Pending(1000 + i, "extra" + i, MySession));
+            state.KeptBlocks.Add(new KeptBlock { Path = @"C:\Users\x\Downloads\ladron.exe", Sha256 = new string('c', 64), TimeUtc = Start });
             state.Approvals.Add(new Approval { Id = "ap-1", Kind = ApprovalKind.AdminRun, Sha256 = new string('b', 64), CreatedUtc = Start });
             store.Save(state);
             var f = new Fixture { History = new History(dir) };
@@ -91,6 +92,21 @@ namespace Fabx.Service.Tests
         private static PipeResponse Ask(Fixture f, PeerInfo peer, PeerLevel level, string op, string? id = null, int count = 0, long after = -1,
             System.Threading.CancellationToken stop = default, string? expectedPath = null) =>
             PipeHandler.Handle(f.Engine, f.History, new PipeRequest { Op = op, Id = id, Count = count, AfterVersion = after, ExpectedPath = expectedPath }, peer, level, stop);
+
+        [Fact] // the tray sees them; giving the internet back is the elevated helper's (Ops.MinLevel)
+        public void Every_tray_sees_the_programs_without_internet_and_the_helper_gives_it_back()
+        {
+            using var f = NewFixture();
+            const string path = @"C:\Users\x\Downloads\ladron.exe";
+            f.Actions.Blocked.Add(path);
+            Assert.Equal(path, Assert.Single(Ask(f, Tray, PeerLevel.Tray, Ops.Status).Status!.Blocked).ImagePath);
+            Assert.False(Authorization.Allows(PeerLevel.Tray, Ops.ReturnNetwork));
+            Assert.Equal("no encontrado", Ask(f, Approver, PeerLevel.Elevated, Ops.ReturnNetwork, @"C:\otro.exe").Error);
+            var answer = Ask(f, Approver, PeerLevel.Elevated, Ops.ReturnNetwork, path);
+            Assert.True(answer.Ok);
+            Assert.Empty(answer.Status!.Blocked);
+            Assert.Empty(f.Actions.Blocked);
+        }
 
         [Fact] // M2: a group the capped status left out can still be closed
         public void A_group_left_out_of_the_capped_status_is_still_found_by_the_service()

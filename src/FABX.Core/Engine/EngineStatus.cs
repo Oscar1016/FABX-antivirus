@@ -30,6 +30,9 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "guardedFiles")] public int GuardedFiles { get; set; }
         [DataMember(Name = "frozen")] public List<FrozenGroupView> Frozen { get; set; } = new();
         [DataMember(Name = "approvals")] public List<ApprovalView> Approvals { get; set; } = new();
+        /// <summary>Programs that are closed and still without internet (see <see cref="KeptBlock"/>), the latest first.</summary>
+        [DataMember(Name = "blocked", EmitDefaultValue = false)] private List<BlockedProgramView>? _blocked;
+        public List<BlockedProgramView> Blocked { get => _blocked ??= new List<BlockedProgramView>(); set => _blocked = value; }
         /// <summary>The last 50 alerts that did not freeze anything, oldest first.</summary>
         [DataMember(Name = "recentAlerts")] public List<AlertView> RecentAlerts { get; set; } = new();
         // A status has to fit in one pipe message: the lists keep the newest items, and these say how many older ones were left out
@@ -86,6 +89,16 @@ namespace Fabx.Core.Engine
         [DataMember(Name = "quarantinesFile")] public bool QuarantinesFile { get; set; }
         /// <summary>True when the culprit's row is gone: there is no program to show, so the helper must not release the group.</summary>
         [DataMember(Name = "subjectMissing")] public bool SubjectMissing { get; set; }
+    }
+
+    /// <summary>A thief that somebody woke: FABX closed it, could not move its file, and keeps it without internet.</summary>
+    [DataContract]
+    public sealed class BlockedProgramView
+    {
+        [DataMember(Name = "imagePath")] public string ImagePath { get; set; } = "";
+        [DataMember(Name = "sha256")] public string Sha256 { get; set; } = "";
+        [DataMember(Name = "sinceUtc")] public DateTime SinceUtc { get => _SinceUtc; set => _SinceUtc = UtcTime.Of(value); }
+        private DateTime _SinceUtc = UtcTime.Min;
     }
 
     [DataContract]

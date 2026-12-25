@@ -15,6 +15,7 @@ namespace Fabx.Core.Engine
         // What one status carries at most (it must fit in the pipe's 1 MiB message), the newest first kept; the rest is in the history.
         internal const int MaxStatusGroups = 100;
         internal const int MaxStatusApprovals = 200;
+        internal const int MaxStatusBlocked = 100;
         internal const int MaxStatusMembers = 50;
         /// <summary>Members listed across all the groups of one status (about 700 bytes each): with the other lists it stays well under the pipe's 1 MiB.</summary>
         internal const int MaxStatusTotalMembers = 600;
@@ -91,6 +92,8 @@ namespace Fabx.Core.Engine
                         status.Frozen.RemoveRange(0, keepFrom);
                     }
                 }
+                status.Blocked = _state.KeptBlocks.OrderByDescending(k => k.TimeUtc).Take(capped ? MaxStatusBlocked : int.MaxValue)
+                    .Select(k => new BlockedProgramView { ImagePath = k.Path, Sha256 = k.Sha256, SinceUtc = k.TimeUtc }).ToList();
                 var approvals = _state.Approvals.OrderBy(a => a.CreatedUtc).ToList();
                 if (capped && approvals.Count > MaxStatusApprovals)
                 {

@@ -43,6 +43,8 @@ namespace Fabx.Core.Ipc
         public const string CloseGroup = "close-group";
         public const string RemoveApproval = "remove-approval";
         public const string ReleaseGroup = "release-group";
+        /// <summary>Gives a closed program its internet back; the id is its path (<see cref="BlockedProgramView.ImagePath"/>).</summary>
+        public const string ReturnNetwork = "return-network";
         /// <summary>Whether the tray looks for new versions; the id is <see cref="On"/> or <see cref="Off"/>.</summary>
         public const string UpdateNotices = "update-notices";
         public const string On = "on";
@@ -66,15 +68,16 @@ namespace Fabx.Core.Ipc
                 case UpdateNotices:
                     return PeerLevel.Tray;
                 case ReleaseGroup:
+                case ReturnNetwork:
                     return PeerLevel.Elevated;
                 default:
                     return null;
             }
         }
 
-        /// <summary>Whether the operation names something: a group, an approval, or on/off.</summary>
+        /// <summary>Whether the operation names something: a group, an approval, a program, or on/off.</summary>
         public static bool NeedsId(string op) =>
-            op == CloseGroup || op == RemoveApproval || op == ReleaseGroup || op == UpdateNotices;
+            op == CloseGroup || op == RemoveApproval || op == ReleaseGroup || op == ReturnNetwork || op == UpdateNotices;
     }
 
     public enum PeerLevel { Refused = 0, Tray = 1, Elevated = 2 }

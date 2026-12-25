@@ -66,7 +66,7 @@ namespace Fabx.Ui.Tests
         private static MainWindow Page(Texts t, MainPage page, Theme? theme = null, string level = "protected")
         {
             var main = Main(t, level, theme);
-            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals());
+            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals(), page == MainPage.Blocked ? DashboardSamples.Blocked() : new List<BlockedProgramView>());
             main.ShowPage(page);
             return main;
         }
@@ -82,6 +82,8 @@ namespace Fabx.Ui.Tests
             t => Page(t, MainPage.History),
             t => Page(t, MainPage.Approvals),
             t => Page(t, MainPage.Approvals, level: "offline"),
+            t => Page(t, MainPage.Blocked),
+            t => new ConfirmWindow(ConfirmView.ForNetwork(DashboardSamples.Blocked()[0], t), t),
             t => Page(t, MainPage.Settings),
             t => Page(t, MainPage.Settings, level: "offline"),
             t => new MainWindow(t),
@@ -398,7 +400,7 @@ namespace Fabx.Ui.Tests
             Assert.Null(Named(alert, t.CloseAndQuarantine).AccessibleDescription);
             Assert.Equal(t.DetailsName, alert.Descendants<TextBox>().Single().AccessibleName);
             using var main = Main(t);
-            Assert.Equal(new[] { t.TabHistory, t.TabApprovals }, main.Descendants<ListView>().Select(l => l.AccessibleName).ToArray());
+            Assert.Equal(new[] { t.TabHistory, t.TabApprovals, t.BlockedTitle }, main.Descendants<ListView>().Select(l => l.AccessibleName).ToArray());
             Assert.Equal(t.SettingsNoticesDetail, main.Descendants<CheckBox>().Single().AccessibleDescription);
         });
 

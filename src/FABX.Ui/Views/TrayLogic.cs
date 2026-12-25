@@ -79,10 +79,14 @@ namespace Fabx.Ui
         /// </summary>
         public static bool IsSafeId(string id) => id.Length > 0 && id[id.Length - 1] != '\\' && !id.Any(c => c == '"' || char.IsControl(c));
 
+        /// <summary>What <c>FABX.Approve.exe</c> is asked to do: let a frozen group go on, or give a closed program its internet back.</summary>
+        public const string ReleaseVerb = "release";
+        public const string NetworkVerb = "network";
+
         /// <summary>
-        /// The arguments for <c>FABX.Approve.exe</c>: <c>release</c> and the id as one quoted token. Null when the
+        /// The arguments for <c>FABX.Approve.exe</c>: the verb and the id as one quoted token. Null when the
         /// id could not be one single safe token (see <see cref="IsSafeId"/>: empty, a quote, a trailing backslash or a control character).
         /// </summary>
-        public static string? ApproveArguments(string id) => IsSafeId(id) ? "release \"" + id + "\"" : null;
+        public static string? ApproveArguments(string id, string verb = ReleaseVerb) => IsSafeId(id) ? verb + " \"" + id + "\"" : null;
     }
 }

@@ -356,7 +356,7 @@ namespace Fabx.Ui.Tests
             form.SetData(DashboardSamples.View("protected", t));
             form.SetRecords(
                 new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "otro" }, new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "motivo", ImagePath = @"C:\a.exe" } },
-                new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "a.exe", Signer = "Acme" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } });
+                new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "a.exe", Signer = "Acme" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } }, DashboardSamples.Blocked());
             form.ShowPage(page);
             return form;
         }
@@ -369,12 +369,12 @@ namespace Fabx.Ui.Tests
         {
             using var form = Sample(t);
             ShowOffScreen(form);
-            var names = new[] { t.PageStatus, t.TabHistory, t.TabApprovals, t.PageSettings };
+            var names = new[] { t.PageStatus, t.TabHistory, t.TabApprovals, t.PageBlocked(1), t.PageSettings };
             Assert.Equal(names, form.Descendants<RadioButton>().Select(r => r.Text));
             // Something only that page has.
             var inside = new Control[]
             {
-                form.Descendants<LinkLabel>().Single(l => l.Text == t.RecentAll), ListOf(form, t.TabHistory), ListOf(form, t.TabApprovals), form.Descendants<CheckBox>().Single(),
+                form.Descendants<LinkLabel>().Single(l => l.Text == t.RecentAll), ListOf(form, t.TabHistory), ListOf(form, t.TabApprovals), ListOf(form, t.BlockedTitle), form.Descendants<CheckBox>().Single(),
             };
             for (var i = 0; i < names.Length; i++)
             {
@@ -388,6 +388,30 @@ namespace Fabx.Ui.Tests
             Assert.True(MenuOf(form, t.PageStatus).Checked);
             ClickLink((LinkLabel)inside[0]);
             Assert.Equal(MainPage.History, form.Page);
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void The_programs_without_internet_have_a_page_only_while_there_are_any(string culture) => Sta(culture, t =>
+        {
+            using var form = Sample(t);
+            var chosen = new List<string>();
+            form.Chosen += chosen.Add;
+            ShowOffScreen(form);
+            Assert.True(MenuOf(form, t.PageBlocked(1)).Visible);
+            var give = form.Descendants<Button>().Single(b => b.Text == t.ReturnNetwork);
+            form.SelectBlocked(0);
+            Assert.Equal(MainPage.Blocked, form.Page);
+            Assert.True(give.Enabled);
+            Assert.Equal(t.NeedsUacHint, give.AccessibleDescription);
+            Click(give);
+            var path = DashboardSamples.Blocked()[0].ImagePath;
+            Assert.Equal(new[] { Actions.ReturnNetwork + ":" + path }, chosen);
+
+            form.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals(), DashboardSamples.Blocked());
+            Assert.Equal(path, form.SelectedBlocked);   // the same data again
+            form.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals(), new BlockedProgramView[0]);
+            Assert.False(MenuOf(form, t.PageBlocked(0)).Visible);
+            Assert.Equal(MainPage.Status, form.Page);
         });
 
         [Theory, MemberData(nameof(Cultures))]
@@ -418,7 +442,7 @@ namespace Fabx.Ui.Tests
             var form = new MainWindow(t);
             form.SetRecords(
                 Enumerable.Range(0, 300).Select(i => new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "motivo " + i, ImagePath = @"C:\a.exe" }),
-                Enumerable.Range(0, 100).Select(i => new ApprovalView { Id = "a" + i, Kind = ApprovalKind.Resource, ExeName = "a" + i + ".exe", Signer = "Acme", CreatedUtc = DateTime.UtcNow }));
+                Enumerable.Range(0, 100).Select(i => new ApprovalView { Id = "a" + i, Kind = ApprovalKind.Resource, ExeName = "a" + i + ".exe", Signer = "Acme", CreatedUtc = DateTime.UtcNow }), new BlockedProgramView[0]);
             ShowOffScreen(form);
             foreach (var (page, name, date) in new[] { (MainPage.History, t.TabHistory, 0), (MainPage.Approvals, t.TabApprovals, 2) })
             {
@@ -481,11 +505,11 @@ namespace Fabx.Ui.Tests
 
             // The same data again, in another order: the selection follows the ids.
             form.SetRecords(new HistoryEntry[0],
-                new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } });
+                new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } }, new BlockedProgramView[0]);
             Assert.Equal("a2", form.SelectedApprovalId);
 
             // What was selected is gone: nothing is selected (never another item).
-            form.SetRecords(new HistoryEntry[0], new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" } });
+            form.SetRecords(new HistoryEntry[0], new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" } }, new BlockedProgramView[0]);
             Assert.Null(form.SelectedApprovalId);
             Assert.False(form.Descendants<Button>().Single(b => b.Text == t.RemoveApproval).Enabled);
         });
@@ -643,8 +667,8 @@ namespace Fabx.Ui.Tests
                     for (var i = 0; i < 2; i++)
                     {
                         form.SetData(DashboardSamples.View(level, t));
-                        form.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals());
-                        form.ShowPage((MainPage)((int)(form.Page + 1) % 4));
+                        form.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals(), DashboardSamples.Blocked());
+                        form.ShowPage((MainPage)((int)(form.Page + 1) % 5));
                         Application.DoEvents();
                     }
                 form.Close();
@@ -666,11 +690,11 @@ namespace Fabx.Ui.Tests
             main.ActivateOnShow = false;
             main.Show();
             main.ClientSize = main.MinimumSize;
-            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals());
+            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals(), DashboardSamples.Blocked());
             // The state's action, and "Reintentar"; the button of each list; none in the settings.
             foreach (var (level, page, buttons) in new[]
             {
-                ("update-failed", MainPage.Status, 2), ("attention", MainPage.Status, 1), ("protected", MainPage.History, 1), ("offline", MainPage.Approvals, 1), ("offline", MainPage.Settings, 0),
+                ("update-failed", MainPage.Status, 2), ("attention", MainPage.Status, 1), ("protected", MainPage.History, 1), ("offline", MainPage.Approvals, 1), ("protected", MainPage.Blocked, 1), ("offline", MainPage.Settings, 0),
             })
             {
                 main.ShowPage(page);

@@ -181,6 +181,25 @@ namespace Fabx.Core.Engine
         }
 
         /// <summary>
+        /// "Devolver internet": the user does not want the kept rule of this program any more. If a group that is frozen now needs the same
+        /// rule, it stays until that group ends.
+        /// </summary>
+        /// <returns>False when no kept rule is for this path.</returns>
+        internal bool ReturnNetwork(string path)
+        {
+            lock (_gate)
+            {
+                if (_state.KeptBlocks.RemoveAll(k => SamePath(k.Path, path)) == 0) return false;
+                Save();
+                Bump();
+            }
+            Flush();
+            SafeAlert(new EngineAlert(Verdict.LogOnly, Reasons.NetworkReturned.With(ExeNameOf(path)), null, path, DateTime.UtcNow));
+            ReleaseNetwork(new[] { path });
+            return true;
+        }
+
+        /// <summary>
         /// The self-check ends the kept rules (<see cref="FabxState.KeptBlocks"/>) of programs whose file is gone, or is another program by now:
         /// a rule is per path, and a name like setup.exe is used again.
         /// </summary>

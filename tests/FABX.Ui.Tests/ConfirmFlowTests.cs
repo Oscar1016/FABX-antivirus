@@ -81,6 +81,29 @@ namespace Fabx.Ui.Tests
         }
 
         [Fact]
+        public void Giving_the_internet_back_is_asked_too_and_names_the_program()
+        {
+            const string path = @"C:\Users\ana\Downloads\Hack Launcher.exe";
+            var no = new Harness { Answer = false };
+            no.Status.Blocked.Add(new BlockedProgramView { ImagePath = path, Sha256 = "ABCD" });
+            Assert.Equal(1, no.Run("network", path));
+            Assert.Empty(no.Decisions);
+            var asked = Assert.Single(no.Asked);
+            Assert.Equal("¿Devolver internet a este programa?", asked.Title);
+            Assert.Equal(new[] { "Programa: Hack Launcher.exe", "Ruta: " + path, "SHA-256: ABCD" }, asked.Facts(Es).Select(f => f[0].Text + ": " + f[1].Text));   // nothing is said of a signature nobody knows
+
+            var yes = new Harness { Answer = true };
+            yes.Status.Blocked.Add(new BlockedProgramView { ImagePath = path, Sha256 = "ABCD" });
+            Assert.Equal(0, yes.Run("network", path));
+            var sent = Assert.Single(yes.Decisions);
+            Assert.Equal((Ops.ReturnNetwork, path), (sent.Op, sent.Id));
+
+            var gone = new Harness { Answer = true };
+            Assert.Equal(3, gone.Run("network", path));
+            Assert.Empty(gone.Decisions);
+        }
+
+        [Fact]
         public void Status_is_asked_for_every_session()
         {
             var h = new Harness { Answer = false };

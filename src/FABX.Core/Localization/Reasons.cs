@@ -124,7 +124,8 @@ namespace Fabx.Core.Localization
         public static readonly Template NetworkCutFailed = T("network.failed", "no se pudo dejar sin internet a {0}", "could not cut off the internet of {0}");
         public static readonly Template NetworkRuleLeft = T("network.rule-left",
             "{0}: no se pudo quitar su regla del firewall; se reintentará en la próxima comprobación", "{0}: its firewall rule could not be removed; the next check will try again");
-        public static readonly Template NetworkBack = T("network.back", "{0}: vuelve a tener internet (su grupo ya no está congelado)", "{0}: it has internet again (its group is no longer frozen)");
+        public static readonly Template NetworkReturned = T("network.returned", "el usuario devolvió internet a {0}", "the user gave {0} its internet back");
+        public static readonly Template NetworkBack = T("network.back", "{0}: vuelve a tener internet", "{0}: it has internet again");
 
         // ---- decisions on a frozen group ----
         public static readonly Template ProcessNumber = T("process.number", "proceso {0}", "process {0}");

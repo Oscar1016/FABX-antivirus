@@ -120,6 +120,10 @@ namespace Fabx.Ui.Tests
             var approvals = Main(t, theme, "protected", MainPage.Approvals);
             approvals.SelectApproval(0);
             Shoot(approvals, folder, $"main-approvals_{suffix}");
+            var blocked = Main(t, theme, "protected", MainPage.Blocked);
+            blocked.SelectBlocked(0);
+            Shoot(blocked, folder, $"main-blocked_{suffix}");
+            Shoot(new ConfirmWindow(ConfirmView.ForNetwork(DashboardSamples.Blocked()[0], t), t, theme), folder, $"confirm-network_{suffix}");
             Shoot(Main(t, theme, "offline", MainPage.Settings), folder, $"main-settings-offline_{suffix}");
             Shoot(Main(t, theme, "protected", MainPage.Settings), folder, $"main-settings_{suffix}");
             Shoot(new MainWindow(t, theme), folder, $"main-empty_{suffix}");
@@ -129,7 +133,7 @@ namespace Fabx.Ui.Tests
         {
             var main = new MainWindow(t, theme);
             main.SetData(DashboardSamples.View(level, t));
-            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals());
+            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals(), page == MainPage.Blocked ? DashboardSamples.Blocked() : new List<BlockedProgramView>());
             main.ShowPage(page);
             return main;
         }

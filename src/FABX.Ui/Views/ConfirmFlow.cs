@@ -37,8 +37,8 @@ namespace Fabx.Ui
 
         public int Run(string[] args)
         {
-            // release <id>; anything else does nothing.
-            if (args.Length != 2 || args[0] != "release") return BadArguments();
+            // release <group> or network <path>; anything else does nothing.
+            if (args.Length != 2 || args[0] is not (TrayLogic.ReleaseVerb or TrayLogic.NetworkVerb)) return BadArguments();
             var id = args[1];
             if (!TrayLogic.IsSafeId(id)) return BadArguments();
 
@@ -51,16 +51,29 @@ namespace Fabx.Ui
             }
             catch (Exception e) when (IsTransportError(e)) { return Fail(e.Message); }
 
-            var group = status.Frozen.FirstOrDefault(g => g.Group == id);
-            if (group == null) return Missing();
-            var shownPath = ConfirmView.SubjectOf(group).ImagePath;
-            if (group.SubjectMissing || string.IsNullOrWhiteSpace(shownPath)) { _notify(_t.ApproveSubjectGone); return Failed; }
-            var view = ConfirmView.ForRelease(group, _t);
+            ConfirmView view;
+            PipeRequest request;
+            if (args[0] == TrayLogic.NetworkVerb)
+            {
+                var blocked = status.Blocked.FirstOrDefault(b => b.ImagePath == id);
+                if (blocked == null) return Missing();
+                view = ConfirmView.ForNetwork(blocked, _t);
+                request = new PipeRequest { Op = Ops.ReturnNetwork, Id = id };
+            }
+            else
+            {
+                var group = status.Frozen.FirstOrDefault(g => g.Group == id);
+                if (group == null) return Missing();
+                var shownPath = ConfirmView.SubjectOf(group).ImagePath;
+                if (group.SubjectMissing || string.IsNullOrWhiteSpace(shownPath)) { _notify(_t.ApproveSubjectGone); return Failed; }
+                view = ConfirmView.ForRelease(group, _t);
+                request = new PipeRequest { Op = Ops.ReleaseGroup, Id = id, ExpectedPath = shownPath };
+            }
 
             if (!_askUser(view)) return Cancelled;
 
             PipeResponse decision;
-            try { decision = _send(new PipeRequest { Op = Ops.ReleaseGroup, Id = id, ExpectedPath = shownPath }); }
+            try { decision = _send(request); }
             catch (AnswerLostException e)
             {
                 // The request was written completely and may have been carried out; only the answer is missing.

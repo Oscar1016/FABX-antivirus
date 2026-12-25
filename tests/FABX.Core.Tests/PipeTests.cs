@@ -178,7 +178,7 @@ namespace Fabx.Core.Tests
             try
             {
                 var client = TestClient(name);
-                foreach (var op in new[] { Ops.ReleaseGroup })
+                foreach (var op in new[] { Ops.ReleaseGroup, Ops.ReturnNetwork })
                 {
                     var r = client.Send(new PipeRequest { Op = op, Id = "g1" }, TimeSpan.FromSeconds(10));
                     Assert.False(r.Ok);
@@ -194,10 +194,10 @@ namespace Fabx.Core.Tests
         [Theory]
         [InlineData(PeerLevel.Refused, new string[0])]
         [InlineData(PeerLevel.Tray, new[] { "status", "history", "close-group", "remove-approval" })]
-        [InlineData(PeerLevel.Elevated, new[] { "status", "history", "close-group", "remove-approval", "release-group" })]
+        [InlineData(PeerLevel.Elevated, new[] { "status", "history", "close-group", "remove-approval", "release-group", "return-network" })]
         public void Authorization_matrix(PeerLevel level, string[] allowed)
         {
-            var all = new[] { "status", "history", "close-group", "remove-approval", "release-group" };
+            var all = new[] { "status", "history", "close-group", "remove-approval", "release-group", "return-network" };
             foreach (var op in all)
                 Assert.Equal(Array.IndexOf(allowed, op) >= 0, Authorization.Allows(level, op));
             Assert.False(Authorization.Allows(level, "made-up"));

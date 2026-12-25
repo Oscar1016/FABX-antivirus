@@ -67,6 +67,7 @@ namespace Fabx.Ui.Tests
         public void Approve_arguments_accept_path_keyed_ids_with_inner_backslashes()
         {
             Assert.Equal(@"release ""C:\USERS\ANA\TOOL.EXE""", TrayLogic.ApproveArguments(@"C:\USERS\ANA\TOOL.EXE"));
+            Assert.Equal(@"network ""C:\a b\x.exe""", TrayLogic.ApproveArguments(@"C:\a b\x.exe", TrayLogic.NetworkVerb));
             Assert.True(TrayLogic.IsSafeId(@"C:\a\b"));
             Assert.False(TrayLogic.IsSafeId(@"C:\a\b\"));
         }

@@ -51,6 +51,9 @@ namespace Fabx.Service
                     if (!SeesGroup(engine, session, r.Id!)) return PipeResponse.Fail(NotFound);
                     return Outcome(engine, session, engine.Release(r.Id!, r.ExpectedPath));
 
+                case Ops.ReturnNetwork:
+                    return Outcome(engine, session, engine.ReturnNetwork(r.Id!), failure: NotFound);
+
                 case Ops.RemoveApproval:
                     return Outcome(engine, session, engine.RemoveApproval(r.Id!), failure: NotFound);
 

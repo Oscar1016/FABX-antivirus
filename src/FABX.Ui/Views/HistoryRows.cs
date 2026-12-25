@@ -67,6 +67,11 @@ namespace Fabx.Ui
         internal static bool IsAlert(HistoryEntry e) =>
             e.Verdict is nameof(Verdict.Freeze) or nameof(Verdict.AlertOnly) && e.Code != Reasons.ChildOfFrozen.Code;
 
+        /// <summary>A program without internet: name, path, since when.</summary>
+        public static ListRow Blocked(BlockedProgramView b) => new(
+            new[] { new Cell(Fmt.FileName(b.ImagePath)), new Cell(Fmt.OrDash(b.ImagePath)), new Cell(Fmt.IsSet(b.SinceUtc) ? Fmt.LocalDateTime(b.SinceUtc) : Texts.Dash, Tone.Muted) },
+            Fmt.OrDash(b.ImagePath));
+
         /// <summary>Program and what for, kind, date.</summary>
         public static Cell[] Approval(ApprovalView a, Texts t)
         {

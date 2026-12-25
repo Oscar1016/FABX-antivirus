@@ -11,6 +11,8 @@ namespace Fabx.Ui
         public const string Update = "update";
         /// <summary>Followed by ":" and the approval id.</summary>
         public const string RemoveApproval = "removeApproval";
+        /// <summary>Followed by ":" and the path of the program that gets its internet back.</summary>
+        public const string ReturnNetwork = "returnNetwork";
     }
 
     /// <summary>A button: what it says, what it returns and whether the service will ask Windows (UAC) for it.</summary>

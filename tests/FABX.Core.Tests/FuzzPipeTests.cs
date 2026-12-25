@@ -15,7 +15,7 @@ namespace Fabx.Core.Tests
     public class FuzzPipeTests
     {
         private static readonly string[] Operations =
-            { Ops.Status, Ops.History, Ops.CloseGroup, Ops.RemoveApproval, Ops.ReleaseGroup, Ops.UpdateNotices };
+            { Ops.Status, Ops.History, Ops.CloseGroup, Ops.RemoveApproval, Ops.ReleaseGroup, Ops.ReturnNetwork, Ops.UpdateNotices };
 
         private static byte[] Body(Random r)
         {

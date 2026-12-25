@@ -85,6 +85,13 @@ namespace Fabx.Ui
         public string HistoryEmpty => Get();
         public string ApprovalsIntro => Get();
         public string ApprovalsEmpty => Get();
+        public string PageBlockedFormat => Get();
+        public string BlockedTitle => Get();
+        public string BlockedIntro => Get();
+        public string BlockedEmpty => Get();
+        public string ColPath => Get();
+        public string ColSince => Get();
+        public string ReturnNetwork => Get();
         public string ColKind => Get();
         public string ColDetail => Get();
         public string RemoveApproval => Get();
@@ -106,6 +113,9 @@ namespace Fabx.Ui
         public string ConfirmAdminTitle => Get();
         public string YesRelease => Get();
         public string YesTrust => Get();
+        public string ConfirmNetworkTitle => Get();
+        public string YesReturnNetwork => Get();
+        public string ConsequenceNetwork => Get();
         public string ConsequenceDecoy => Get();
         public string ConsequenceGuardedFile => Get();
         public string ConsequenceAdmin => Get();
@@ -251,6 +261,7 @@ namespace Fabx.Ui
         public string UpdateFailedInstall(int code) => F(UpdateFailedInstallFormat, code);
         public string UpdateNotice(string installed) => F(UpdateNoticeFormat, installed);
         public string MenuUpdate(string version) => F(MenuUpdateFormat, version);
+        public string PageBlocked(int count) => F(PageBlockedFormat, count);
         public string DashFrozen(int count) => count == 1 ? DashFrozenOne : F(DashFrozenFormat, count);
         public string DashWaiting(int count) => count == 1 ? DashWaits : DashWaitMany;
 
@@ -293,6 +304,13 @@ namespace Fabx.Ui
             ["HistoryEmpty"] = "Aquí saldrá lo que haga FABX.",
             ["ApprovalsIntro"] = "Programas que has dejado seguir. Si quitas uno, FABX volverá a avisarte cuando haga lo mismo.",
             ["ApprovalsEmpty"] = "No hay ninguno.",
+            ["PageBlockedFormat"] = "Sin internet ({0})",
+            ["BlockedTitle"] = "Sin internet",
+            ["BlockedIntro"] = "Otro programa intentó despertar a estos mientras estaban congelados, como haría un ladrón. FABX los cerró, pero no pudo mover su archivo. Siguen sin internet hasta que borres el archivo o se lo devuelvas.",
+            ["BlockedEmpty"] = "Ninguno.",
+            ["ColPath"] = "Ruta",
+            ["ColSince"] = "Desde",
+            ["ReturnNetwork"] = "Devolver internet",
             ["ColKind"] = "Permiso",
             ["ColDetail"] = "Detalle",
             ["RemoveApproval"] = "Quitar aprobación",
@@ -312,6 +330,9 @@ namespace Fabx.Ui
             ["ConfirmAdminTitle"] = "¿Confiar en este programa con permisos de administrador?",
             ["YesRelease"] = "Sí, dejarlo seguir",
             ["YesTrust"] = "Sí, confío",
+            ["ConfirmNetworkTitle"] = "¿Devolver internet a este programa?",
+            ["YesReturnNetwork"] = "Sí, devolver internet",
+            ["ConsequenceNetwork"] = "Podrá conectarse otra vez si se abre. Alguien intentó despertarlo mientras estaba congelado, que es lo que haría un ladrón: hazlo solo si estás seguro de que es tuyo.",
             ["ConsequenceDecoy"] = "Se reanuda y FABX retira este cebo, porque lo toma por la aplicación real. No se recuerda nada más.",
             ["ConsequenceGuardedFile"] = "Se reanuda y se recuerda como permitido para este archivo: no volverá a avisarte de que lo lea. Si es un ladrón, podrá leer tus archivos protegidos.",
             ["ConsequenceAdmin"] = "Se recordará que puede ejecutarse como administrador.",
@@ -446,6 +467,13 @@ namespace Fabx.Ui
             ["HistoryEmpty"] = "What FABX does will show here.",
             ["ApprovalsIntro"] = "Programs you have let run. If you remove one, FABX will warn you when it does the same again.",
             ["ApprovalsEmpty"] = "There are none.",
+            ["PageBlockedFormat"] = "No internet ({0})",
+            ["BlockedTitle"] = "No internet",
+            ["BlockedIntro"] = "Another program tried to wake these while they were frozen, as a thief would. FABX closed them but could not move their file. They stay without internet until you delete the file or give it back.",
+            ["BlockedEmpty"] = "None.",
+            ["ColPath"] = "Path",
+            ["ColSince"] = "Since",
+            ["ReturnNetwork"] = "Give internet back",
             ["ColKind"] = "Permission",
             ["ColDetail"] = "Detail",
             ["RemoveApproval"] = "Remove approval",
@@ -465,6 +493,9 @@ namespace Fabx.Ui
             ["ConfirmAdminTitle"] = "Trust this program with administrator rights?",
             ["YesRelease"] = "Yes, let it run",
             ["YesTrust"] = "Yes, I trust it",
+            ["ConfirmNetworkTitle"] = "Give this program its internet back?",
+            ["YesReturnNetwork"] = "Yes, give it back",
+            ["ConsequenceNetwork"] = "It will be able to connect again if it is opened. Somebody tried to wake it while it was frozen, which is what a thief would do: do it only if you are sure that it is yours.",
             ["ConsequenceDecoy"] = "It resumes and FABX removes this decoy, because it takes the program for the real application. Nothing else is remembered.",
             ["ConsequenceGuardedFile"] = "It resumes and is remembered as allowed for this file: FABX will not warn you when it reads it again. If it is a thief, it will be able to read your protected files.",
             ["ConsequenceAdmin"] = "It will be remembered as allowed to run as administrator.",

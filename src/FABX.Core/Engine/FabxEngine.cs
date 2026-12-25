@@ -253,6 +253,9 @@ namespace Fabx.Core.Engine
             _core.Alert(new EngineAlert(Verdict.LogOnly, (on ? Reasons.UpdateNoticesOn : Reasons.UpdateNoticesOff).With(), null, null, DateTime.UtcNow));
         }
 
+        /// <summary>"Devolver internet": see <see cref="ThiefNetwork.ReturnNetwork"/>.</summary>
+        public bool ReturnNetwork(string path) => _network.ReturnNetwork(path);
+
         /// <summary>Waits for something the tray shows to change: see <see cref="ChangeSignal.WaitForChange"/>.</summary>
         public bool WaitForChange(long afterVersion, TimeSpan timeout) => _core.Changes.WaitForChange(afterVersion, timeout);
 

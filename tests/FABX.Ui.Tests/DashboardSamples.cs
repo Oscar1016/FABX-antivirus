@@ -34,6 +34,11 @@ namespace Fabx.Ui.Tests
             new ApprovalView { Id = "a2", Kind = Fabx.Core.State.ApprovalKind.Resource, Sha256 = "9F2C41D7A0B35E86C1D4F7A92B6E03C85A17D4E9B2F60C38A1D5E7F94B20C6A3", CreatedUtc = Now.AddDays(-2) },
         };
 
+        public static List<BlockedProgramView> Blocked() => new()
+        {
+            new BlockedProgramView { ImagePath = @"C:\Users\ana\Downloads\Hack Launcher.exe", Sha256 = "9F2C41D7A0B35E86C1D4F7A92B6E03C85A17D4E9B2F60C38A1D5E7F94B20C6A3", SinceUtc = Now.AddMinutes(-17) },
+        };
+
         public static List<AlertView> Alerts(int count) => Enumerable.Range(0, count).Select(i =>
         {
             var reason = i % 2 == 0

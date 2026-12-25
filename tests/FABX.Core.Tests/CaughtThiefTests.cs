@@ -411,6 +411,43 @@ namespace Fabx.Core.Tests
             finally { again.Kill(); }
         }
 
+        [Fact] // point 2 of the third review: a kept rule can be seen and taken back
+        public void The_status_lists_the_programs_without_internet_and_the_user_can_give_it_back()
+        {
+            var (engine, fake, thief, state) = WokenThiefWhoseFileStayed();
+            var version = engine.Status(1).Version;
+            var blocked = Assert.Single(engine.Status(1).Blocked);
+            Assert.Equal(thief, blocked.ImagePath);
+            Assert.Equal(64, blocked.Sha256.Length);
+            Assert.InRange(DateTime.UtcNow - blocked.SinceUtc, TimeSpan.Zero, TimeSpan.FromMinutes(5));
+
+            Assert.False(engine.ReturnNetwork(@"C:\otro.exe"));
+            Assert.True(Blocks(fake, thief));
+            Assert.True(engine.ReturnNetwork(thief.ToUpperInvariant()));
+            Assert.False(Blocks(fake, thief));
+            Assert.Empty(engine.Status(1).Blocked);
+            Assert.True(engine.Status(1).Version > version, "the tray hears about it");
+            Assert.False(engine.ReturnNetwork(thief));
+            Assert.Contains(fake.Alerts, a => a.Verdict == Verdict.LogOnly && a.Reason == "el usuario devolvió internet a LADRON.EXE");
+            Assert.Empty(new StateStore(state).Load().KeptBlocks);
+        }
+
+        [Fact] // the same program is caught again: its group needs the rule until it ends
+        public void Giving_the_internet_back_does_not_touch_the_rule_of_a_group_that_is_frozen_now()
+        {
+            var (engine, fake, thief, _) = WokenThiefWhoseFileStayed();
+            using var again = Process.Start(new ProcessStartInfo(thief, "wait") { UseShellExecute = false, CreateNoWindow = true })!;
+            try
+            {
+                Thread.Sleep(100);
+                FreezeByDecoy(engine, again);
+                Assert.True(engine.ReturnNetwork(thief));
+                Assert.True(Blocks(fake, thief));
+                Assert.Empty(engine.Status(1).Blocked);
+            }
+            finally { again.Kill(); }
+        }
+
         [Fact]
         public void Closing_the_same_thief_again_without_moving_its_file_keeps_the_rule()
         {

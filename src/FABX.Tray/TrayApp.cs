@@ -403,6 +403,8 @@ namespace Fabx.Tray
                 default:
                     if (id.StartsWith(Actions.RemoveApproval + ":", StringComparison.Ordinal))
                         RunAction(new PipeRequest { Op = Ops.RemoveApproval, Id = id.Substring(Actions.RemoveApproval.Length + 1) });
+                    else if (id.StartsWith(Actions.ReturnNetwork + ":", StringComparison.Ordinal))
+                        Approve(id.Substring(Actions.ReturnNetwork.Length + 1), TrayLogic.NetworkVerb);
                     break;
             }
         }
@@ -429,7 +431,7 @@ namespace Fabx.Tray
         private void ShowRecords()
         {
             if (_main == null || _main.IsDisposed) return;
-            _main.SetRecords(_history ?? new List<HistoryEntry>(), _status?.Approvals ?? new List<ApprovalView>());
+            _main.SetRecords(_history ?? new List<HistoryEntry>(), _status?.Approvals ?? new List<ApprovalView>(), _status?.Blocked ?? new List<BlockedProgramView>());
         }
 
         /// <summary>Asks for the history while the main window is open (it shows the latest alerts and the whole list).</summary>
@@ -488,17 +490,17 @@ namespace Fabx.Tray
         /// What lets something pass is done by the helper, which asks Windows (UAC) and then asks the user. This only starts it;
         /// when it ends, the next status carries the change.
         /// </summary>
-        private void Approve(string id)
+        private void Approve(string id, string verb = TrayLogic.ReleaseVerb)
         {
             if (!_online) { ShowError(OfflineText); return; }
-            var arguments = TrayLogic.ApproveArguments(id);
+            var arguments = TrayLogic.ApproveArguments(id, verb);
             if (arguments == null)
             {
                 ShowError(_t.ApproveLaunchFailed);
                 return;
             }
             // One helper at a time per request: a double click must not open two UAC prompts.
-            var key = "approve|" + id;
+            var key = verb + "|" + id;
             if (!_busy.Add(key)) return;
             var released = false;
             void Release() { if (released) return; released = true; Post(() => _busy.Remove(key)); }

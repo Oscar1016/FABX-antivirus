@@ -32,7 +32,9 @@ if ($RestoreFrom) {
 else {
     $once = New-Object System.Security.Cryptography.CngKeyCreationParameters
     $once.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
-    $key = [System.Security.Cryptography.CngKey]::Create($kind, $null, $once)   # solo en memoria
+    # [NullString]: PowerShell convierte $null en un nombre vacío, y Windows guardaría esta clave en el disco, sin contraseña.
+    $key = [System.Security.Cryptography.CngKey]::Create($kind, [NullString]::Value, $once)
+    if (-not $key.IsEphemeral) { $key.Delete(); throw 'La clave temporal no se ha quedado solo en memoria. No se ha hecho nada.' }
     $blob = $key.Export($private)
     $key.Dispose()
 
@@ -48,6 +50,7 @@ else {
         'Para usarla en otro PC: tools\release\New-SigningKey.ps1 -RestoreFrom <este archivo>',
         [Convert]::ToBase64String($blob))
     [System.IO.File]::WriteAllLines($dialog.FileName, $text, (New-Object System.Text.UTF8Encoding($true)))
+    $RestoreFrom = $dialog.FileName
 }
 
 $settings = New-Object System.Security.Cryptography.CngKeyCreationParameters
@@ -57,8 +60,12 @@ $settings.UIPolicy = New-Object System.Security.Cryptography.CngUIPolicy(
     [System.Security.Cryptography.CngUIProtectionLevels]::ForceHighProtection, $name, 'La clave con la que firmas las versiones de FABX.')
 $settings.Parameters.Add((New-Object System.Security.Cryptography.CngProperty('ECCPRIVATEBLOB', $blob, [System.Security.Cryptography.CngPropertyOptions]::None)))
 Write-Host 'Windows te va a pedir una contraseña para la clave: te la pedirá cada vez que firmes una versión.'
-$kept = [System.Security.Cryptography.CngKey]::Create($kind, $name, $settings)
-[Array]::Clear($blob, 0, $blob.Length)
+try { $kept = [System.Security.Cryptography.CngKey]::Create($kind, $name, $settings) }
+catch {
+    Write-Host "La copia de seguridad está guardada, pero Windows no ha guardado la clave (¿cancelaste la contraseña?). Para seguir con la misma, repite la orden añadiendo:  -RestoreFrom `"$RestoreFrom`""
+    throw
+}
+finally { [Array]::Clear($blob, 0, $blob.Length) }
 
 $point = $kept.Export($public)   # cabecera de 8 bytes, X e Y
 $kept.Dispose()

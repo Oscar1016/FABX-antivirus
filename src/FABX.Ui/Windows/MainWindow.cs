@@ -181,6 +181,8 @@ namespace Fabx.Ui
                 AccessibleRole = AccessibleRole.Grouping;
                 var names = new[] { t.PageStatus, t.TabHistory, t.TabApprovals, t.PageSettings };
                 _items = names.Select((name, i) => new MenuItemButton(_look, name, Icons[i]) { TabIndex = i }).ToArray();
+                _version = window.NewText("", _look.Small, c => c.Muted);
+                Controls.Add(_version);   // from here on it is laid out: everything it places exists
                 for (var i = 0; i < _items.Length; i++)
                 {
                     var page = (MainPage)i;
@@ -188,8 +190,6 @@ namespace Fabx.Ui
                     item.CheckedChanged += (_, _) => { if (item.Checked) choose(page); };
                     Controls.Add(item);
                 }
-                _version = window.NewText("", _look.Small, c => c.Muted);
-                Controls.Add(_version);
                 window.Themed(() =>
                 {
                     BackColor = _look.Theme.Side;

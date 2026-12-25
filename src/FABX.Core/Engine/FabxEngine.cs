@@ -66,9 +66,12 @@ namespace Fabx.Core.Engine
         private readonly object _selfCheckGate = new();
         private Timer? _selfCheckTimer;
 
-        public FabxEngine(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options)
+        public FabxEngine(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options) : this(config, store, actions, options, null) { }
+
+        /// <param name="write">Tests only: what puts the state on disk.</param>
+        internal FabxEngine(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options, Action<byte[]>? write)
         {
-            var core = _core = new EngineCore(config, store, actions, options);
+            var core = _core = new EngineCore(config, store, actions, options, write);
             _gate = core.Gate;
             _state = core.State;
             _known = core.Known;
@@ -96,7 +99,9 @@ namespace Fabx.Core.Engine
                 approval.Id = Approvals.NewId();
                 missing = true;
             }
-            if (missing) _core.Save();
+            if (!missing) return;
+            _core.Save();
+            _core.Flush();
         }
 
         /// <summary>Starts the watchers and the oplock guards on the decoys FABX created. Needs administrator rights.</summary>
@@ -157,6 +162,7 @@ namespace Fabx.Core.Engine
                 }
                 _watchdog.EnsureWatchdogLocked();
             }
+            _core.Flush();
             _network.ReleaseNetwork(unblock);
         }
 
@@ -192,6 +198,7 @@ namespace Fabx.Core.Engine
 
                 _network.SelfCheck();
                 lock (_gate) _core.Save();
+                _core.Flush();
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
@@ -241,6 +248,7 @@ namespace Fabx.Core.Engine
                 _state.UpdateNoticesOff = !on;
                 _core.Save();
             }
+            _core.Flush();
             _core.Changes.Bump();
             _core.Alert(new EngineAlert(Verdict.LogOnly, (on ? Reasons.UpdateNoticesOn : Reasons.UpdateNoticesOff).With(), null, null, DateTime.UtcNow));
         }
@@ -279,6 +287,7 @@ namespace Fabx.Core.Engine
             _watchers.Dispose();
             _intake.StopAll();
             lock (_gate) _core.Save();
+            _core.Flush();
         }
 
         // ---- for the tests: the parts, one by one, without the watchers ----

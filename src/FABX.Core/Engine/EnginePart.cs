@@ -27,6 +27,8 @@ namespace Fabx.Core.Engine
 
         /// <summary>Under the gate.</summary>
         protected void Save() => _core.Save();
+        /// <summary>Not under the gate: waits for the disk.</summary>
+        protected void Flush() => _core.Flush();
         protected void Bump() => _core.Changes.Bump();
         protected void SafeAlert(EngineAlert alert) => _core.Alert(alert);
     }

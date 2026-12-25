@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Fabx.Core.Config;
 using Fabx.Core.Identity;
 using Fabx.Core.Localization;
@@ -100,14 +101,21 @@ namespace Fabx.Core.Engine
             var parentFrozen = isStart && _inspector.IsParentFrozen(identity);
 
             var toBlock = new List<ProcessIdentity>();
+            var said = new List<EngineAlert>();   // written to the history once the gate is free
             if (held?.Take() == true) preFrozen = true;
             string? retire;
             GuardedFileSpec? disarm;
-            try { (retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentFrozen, toBlock); }
+            try { (retire, disarm) = DecideAndAct(e, identity, preFrozen, gone, parentFrozen, toBlock, said); }
             catch
             {
                 if (preFrozen) held?.Hold();   // no decision: the pool undoes the pre-freeze
                 throw;
+            }
+            foreach (var alert in said) SafeAlert(alert);
+            if (said.Any(alert => alert.Verdict == Verdict.Freeze))
+            {
+                Bump();   // again: who came for the history before that line was in it comes back
+                Flush();
             }
             // A thief that is caught also loses its internet at once (a firewall call, so never under the lock).
             if (toBlock.Count > 0) _network.CutNetwork(toBlock);
@@ -117,7 +125,7 @@ namespace Fabx.Core.Engine
         }
 
         /// <returns>A decoy path to retire and real files to let go of, once the lock is released.</returns>
-        private (string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentFrozen, List<ProcessIdentity> toBlock)
+        private (string? Retire, GuardedFileSpec? Disarm) DecideAndAct(SecurityEvent e, ProcessIdentity identity, bool preFrozen, bool gone, bool parentFrozen, List<ProcessIdentity> toBlock, List<EngineAlert> said)
         {
             lock (_gate)
             {
@@ -157,11 +165,11 @@ namespace Fabx.Core.Engine
                 _known.SetRank(key, rank);
                 if (rank == FreezeRank)
                 {
-                    _freezer.Freeze(e, decision, identity, preFrozen, toBlock, joined);
+                    _freezer.Freeze(e, decision, identity, preFrozen, toBlock, said, joined);
                     return (retire, disarm);
                 }
                 if (preFrozen) _act.Resume(identity.Pid);
-                SafeAlert(new EngineAlert(decision.Verdict, decision.Text, identity, ResourceOf(e), DateTime.UtcNow));
+                said.Add(new EngineAlert(decision.Verdict, decision.Text, identity, ResourceOf(e), DateTime.UtcNow));
                 return (retire, disarm);
             }
         }

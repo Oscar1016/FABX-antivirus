@@ -89,6 +89,7 @@ namespace Fabx.Core.Engine
                         break;
                 }
             }
+            Flush();
         }
 
         /// <summary>
@@ -119,6 +120,7 @@ namespace Fabx.Core.Engine
                     if (!_state.PendingUnblocks.Any(u => SamePath(u.Path, path))) _state.PendingUnblocks.Add(new PendingUnblock { ApprovalId = FreezeApprovalId, Path = path });
                 if (left.Count > 0) Save();
             }
+            Flush();
             foreach (var path in paths)
                 SafeAlert(new EngineAlert(Verdict.LogOnly,
                     (left.Contains(path, StringComparer.OrdinalIgnoreCase) ? Reasons.NetworkRuleLeft : Reasons.NetworkBack).With(ExeNameOf(path)),

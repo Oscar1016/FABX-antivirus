@@ -163,7 +163,18 @@ namespace Fabx.Core.State
         /// Throws only if the disk fails, or (IOException) when the last load could not read an existing file:
         /// a state that was only locked for a moment is never replaced by an empty one.
         /// </summary>
-        public void Save(FabxState state)
+        public void Save(FabxState state) => Write(Serialize(state));
+
+        /// <summary>The state as it goes to disk.</summary>
+        internal static byte[] Serialize(FabxState state)
+        {
+            using var stream = new MemoryStream();
+            Serializer.WriteObject(stream, state);
+            return stream.ToArray();
+        }
+
+        /// <summary><see cref="Save"/> of a state that is bytes already.</summary>
+        internal void Write(byte[] state)
         {
             lock (_lock)
             {
@@ -172,7 +183,7 @@ namespace Fabx.Core.State
                 var tmp = StatePath + ".tmp";
                 using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                 {
-                    Serializer.WriteObject(stream, state);
+                    stream.Write(state, 0, state.Length);
                     stream.Flush(flushToDisk: true);
                 }
                 if (File.Exists(StatePath)) File.Replace(tmp, StatePath, destinationBackupFileName: null);

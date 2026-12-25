@@ -17,7 +17,8 @@ namespace Fabx.Core.Engine
     /// version the tray waits for. It decides nothing.
     /// </summary>
     /// <remarks>
-    /// Lock order: a part's own lock first, then <see cref="Gate"/>. Under it: no file is hashed, no firewall is asked, no other part's lock is taken.
+    /// Lock order: a part's own lock first, then <see cref="Gate"/>. Under it nothing waits: no file is hashed or written, no firewall is asked, no
+    /// other part's lock is taken.
     /// </remarks>
     internal sealed class EngineCore
     {
@@ -26,18 +27,19 @@ namespace Fabx.Core.Engine
         private static readonly TimeSpan ErrorInterval = TimeSpan.FromMinutes(1);
 
         private readonly StateStore _store;
-        private readonly IEngineActions _actions;
         private readonly AlertList _recent = new();
+        private readonly StateWriter _writer;
         private DateTime _lastError = DateTime.MinValue;
 
-        public EngineCore(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options)
+        /// <param name="write">Tests only: what puts the state on disk.</param>
+        public EngineCore(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options, Action<byte[]>? write = null)
         {
             Config = config;
             Options = options;
             _store = store;
-            _actions = actions;
             Act = new SafeActions(actions);
             State = store.Load();
+            _writer = new StateWriter(write ?? store.Write, NotSaved);
         }
 
         public FabxConfig Config { get; }
@@ -76,15 +78,14 @@ namespace Fabx.Core.Engine
             Act.Alert(alert);
         }
 
-        /// <summary>Under <see cref="Gate"/>.</summary>
-        public void Save()
-        {
-            try { _store.Save(State); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                Alert(new EngineAlert(Verdict.LogOnly, Reasons.StateNotSaved.With(Reasons.ArgOf(e)), null, null, DateTime.UtcNow));
-            }
-        }
+        /// <summary>Under <see cref="Gate"/>: takes a copy of the state, which goes to disk outside it.</summary>
+        public void Save() => _writer.Post(StateStore.Serialize(State));
+
+        /// <summary>Waits until what was saved is on disk. Never under <see cref="Gate"/>.</summary>
+        public void Flush() => _writer.Flush();
+
+        private void NotSaved(Exception e) =>
+            Alert(new EngineAlert(Verdict.LogOnly, Reasons.StateNotSaved.With(Reasons.ArgOf(e)), null, null, DateTime.UtcNow));
 
         /// <summary>A program of Windows itself, by path and name, that is never frozen (nor stopped while it is identified).</summary>
         public bool IsNeverFreezeImage(string imagePath)

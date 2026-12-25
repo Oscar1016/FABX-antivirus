@@ -109,6 +109,7 @@ namespace Fabx.Core.Engine
                 _state.QuarantinedNetwork.Clear();
                 if (notices.Count > 0 || resumed.Count > 0 || hadQuarantinedHashes || strays > 0) Save();
             }
+            Flush();
             if (notices.Count > 0 || resumed.Count > 0 || strays > 0) Bump();
         }
 

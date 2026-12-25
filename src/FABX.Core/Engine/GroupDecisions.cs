@@ -126,6 +126,7 @@ namespace Fabx.Core.Engine
                 Save();
                 Bump();
             }
+            Flush();
             _network.ReleaseNetwork(unblock);
         }
 
@@ -334,6 +335,7 @@ namespace Fabx.Core.Engine
                 _state.Approvals.Remove(removed);
                 Save();
             }
+            Flush();
             Bump();
             var what = removed.Folder ?? removed.Signer ?? removed.Sha256 ?? removed.Resource ?? "";
             SafeAlert(new EngineAlert(Verdict.LogOnly, Reasons.ApprovalRemoved.With(removed.Kind, removed.ExeName ?? what), null, removed.Resource, DateTime.UtcNow));

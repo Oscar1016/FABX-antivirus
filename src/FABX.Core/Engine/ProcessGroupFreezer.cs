@@ -26,7 +26,7 @@ namespace Fabx.Core.Engine
         }
 
         /// <param name="joined">The pending of the frozen parent: the process joins its group instead of starting one.</param>
-        internal void Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen, List<ProcessIdentity> toBlock, PendingFreeze? joined = null)
+        internal void Freeze(SecurityEvent e, Decision decision, ProcessIdentity who, bool preFrozen, List<ProcessIdentity> toBlock, List<EngineAlert> said, PendingFreeze? joined = null)
         {
             var now = DateTime.UtcNow;
             var key = (who.Pid, who.StartTimeUtc);
@@ -34,7 +34,7 @@ namespace Fabx.Core.Engine
             if (!culpritFrozen)
             {
                 // Refused (explorer, a critical process) or gone: its children are left alone too.
-                SafeAlert(new EngineAlert(decision.Verdict, Reasons.NotFrozen.With(decision.Text), who, ResourceOf(e), now));
+                said.Add(new EngineAlert(decision.Verdict, Reasons.NotFrozen.With(decision.Text), who, ResourceOf(e), now));
                 return;
             }
             _known.MarkFrozen(key);
@@ -74,7 +74,7 @@ namespace Fabx.Core.Engine
             }
             Save();
             Bump();
-            SafeAlert(new EngineAlert(decision.Verdict, decision.Text, who, ResourceOf(e), now));
+            said.Add(new EngineAlert(decision.Verdict, decision.Text, who, ResourceOf(e), now));
         }
 
         // Every descendant the tree saw start, except Windows processes that are never frozen.

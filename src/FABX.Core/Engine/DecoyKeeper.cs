@@ -78,6 +78,7 @@ namespace Fabx.Core.Engine
                 if (_state.Inventory.Count == 0) _state.DecoyGeneration = FabxState.CurrentDecoyGeneration;
                 Save();
             }
+            Flush();
             if (retired > 0) SafeAlert(new EngineAlert(Verdict.LogOnly, Reasons.DecoysRenewed.With(retired), null, null, DateTime.UtcNow));
         }
 
@@ -93,6 +94,7 @@ namespace Fabx.Core.Engine
                 report = DecoyPlanter.Plant(_config, _options.Profiles, _state, DateTime.UtcNow);
                 if (report.Created.Count > 0) Save();
             }
+            Flush();   // a decoy that is not in the saved inventory would be taken for a real file after a power cut
             SafeAlert(new EngineAlert(Verdict.LogOnly, PlantSummary(report), null, null, DateTime.UtcNow));
             foreach (var path in LoadDecoys())
                 SafeAlert(new EngineAlert(Verdict.LogOnly, Reasons.DecoyOnRealFile.With(path), null, path, DateTime.UtcNow));
@@ -236,6 +238,7 @@ namespace Fabx.Core.Engine
                     || (i.Kind == CreatedKind.Folder && planted.Root is not null && DecoyPlanter.IsSameOrUnderFolder(i.Path, planted.Root)));
                 Save();
             }
+            Flush();
             WatchedChanged();
             SafeAlert(new EngineAlert(Verdict.LogOnly, reason ?? Reasons.DecoyRetiredRealApp.With(planted.Spec.Label), null, path, DateTime.UtcNow));
         }
@@ -249,7 +252,12 @@ namespace Fabx.Core.Engine
         {
             RetireRealAppRoots();
             PlantReport report;
-            lock (_gate) report = DecoyPlanter.Plant(_config, _options.Profiles, _state, DateTime.UtcNow);
+            lock (_gate)
+            {
+                report = DecoyPlanter.Plant(_config, _options.Profiles, _state, DateTime.UtcNow);
+                if (report.Created.Count > 0) Save();
+            }
+            Flush();
             LoadDecoys();   // real files at decoy paths were reported at start; not again every few minutes
             foreach (var path in report.Created)
                 SafeAlert(new EngineAlert(Verdict.LogOnly, Reasons.DecoyCreated.With(_decoys.TryGetValue(path, out var p) ? p.Spec.Label : path), null, path, DateTime.UtcNow));

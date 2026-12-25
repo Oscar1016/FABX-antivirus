@@ -73,15 +73,17 @@ namespace Fabx.Ui.Tests
             Assert.Equal(block, v.Block.Text);
             Assert.Equal(allow, v.Allow.Text);
             Assert.Equal(kind == FreezeKind.AdminRun ? Es.AdminWarning : null, v.Warning);
-            Assert.Equal(kind switch
+            Assert.Equal(kind == FreezeKind.BrowserDebug ? "Seguirán congelados hasta que decidas." : "Seguirá congelado hasta que decidas.", v.Message);
+            Assert.StartsWith(kind switch
             {
-                FreezeKind.Decoy => "Intentó abrir un cebo: contraseñas de Chrome. No había datos tuyos. Seguirá congelado hasta que decidas.",
+                FreezeKind.Decoy => "Abrió un cebo: contraseñas de Chrome.",
+                FreezeKind.GuardedFile => "Abrió un archivo tuyo: contraseñas de Chrome.",
                 FreezeKind.AdminRun => "",
-                FreezeKind.BrowserDebug => "Parent.exe abrió Hack Launcher.exe oculto para leer tus cookies. Seguirán congelados hasta que decidas.",
+                FreezeKind.BrowserDebug => "Parent.exe abrió Hack Launcher.exe a escondidas",
                 FreezeKind.QuarantinedChild => "Parent.exe (sin internet) intentó usar Hack Launcher.exe.",
-                _ => "Intentó abrir: contraseñas de Chrome. Seguirá congelado hasta que decidas.",
-            }, v.Message);
-            foreach (var text in new[] { v.Message, v.Warning ?? "", subject, "Firma: Sin firmar." }) Assert.Contains(text, v.Spoken());
+                _ => "Motivo del motor",
+            }, v.Why);
+            foreach (var text in new[] { v.Message, v.Warning ?? "", v.Why, v.Wanted, subject, "Firma: Sin firmar." }) Assert.Contains(text, v.Spoken());
             Assert.Contains("motivo del motor", v.Details);
             Assert.Equal("g1", v.GroupId);
         }
@@ -148,7 +150,6 @@ namespace Fabx.Ui.Tests
             Assert.Equal("He congelado un programa sospechoso", v.Title);   // no name to say
             Assert.Equal("—", Fact(v, "Ruta"));
             Assert.Contains("—", v.Details);
-            Assert.Equal("", v.Message);
         }
 
         private static string Csv(IEnumerable<HistoryEntry> entries, string user = "lucia", string root = @"C:\Users", string? leaf = null, Func<string, string?>? shortName = null, string[]? others = null)

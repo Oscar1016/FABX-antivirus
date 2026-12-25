@@ -18,8 +18,8 @@ namespace Fabx.Ui.Tests
         public void The_alert_names_what_it_tried_to_open_in_the_language()
         {
             var group = new FrozenGroupView { Group = "g", Kind = Fabx.Core.State.FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\x.exe" }, ResourceLabel = "contraseñas de Chrome" };
-            Assert.StartsWith("Tried to open a decoy: Chrome passwords.", FreezeAlertView.From(group, En).Message);
-            Assert.StartsWith("Intentó abrir un cebo: contraseñas de Chrome.", FreezeAlertView.From(group, Es).Message);
+            Assert.StartsWith("It opened a decoy: Chrome passwords.", FreezeAlertView.From(group, En).Why);
+            Assert.StartsWith("Abrió un cebo: contraseñas de Chrome.", FreezeAlertView.From(group, Es).Why);
         }
 
         private static AlertView Alert() => new() { Seq = 1, Reason = Opened.Es, Code = Opened.Code, Args = Opened.Args };

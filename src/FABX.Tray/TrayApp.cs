@@ -8,7 +8,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Fabx.Core.Analysis;
 using Fabx.Core.Engine;
+using Fabx.Core.Identity;
 using Fabx.Core.Ipc;
 using Fabx.Ui;
 using Timer = System.Windows.Forms.Timer;
@@ -50,6 +52,8 @@ namespace Fabx.Tray
         private DateTime _mainRefreshedUtc = DateTime.MinValue;
         private readonly ToolStripMenuItem _miOpen;
         private List<HistoryEntry>? _history;   // null until the service gives it
+        // Read once, and only if something is ever frozen.
+        private readonly Lazy<ProgramReader> _reader;
         private readonly UpdateWatch _updates;
         private readonly UpdateSource _releases = new();
         private readonly CancellationTokenSource _leaving = new();
@@ -64,6 +68,7 @@ namespace Fabx.Tray
             _version = ProductVersion();
             _updates = new UpdateWatch(_version, DateTime.UtcNow);
             _folder = Path.GetDirectoryName(Path.GetFullPath(Application.ExecutablePath)) ?? AppDomain.CurrentDomain.BaseDirectory;
+            _reader = new Lazy<ProgramReader>(() => new ProgramReader(TraitList.Load(Path.Combine(_folder, "config", "rasgos.json"))));
             _client = new FabxPipeClient(PipeNames.Main, TrayLogic.ServerImageIn(_folder));
             _session = Process.GetCurrentProcess().SessionId;
 
@@ -307,6 +312,21 @@ namespace Fabx.Tray
                 window.Dispose();
             };
             window.Show();
+            Explain(window, group);
+        }
+
+        /// <summary>Reads the program's file, off the UI thread and without running it, and tells the window what it is made for.</summary>
+        private void Explain(AlertWindow window, FrozenGroupView group)
+        {
+            var subject = FreezeAlertView.SubjectOf(group);
+            var cancel = _leaving.Token;
+            Task.Run(() =>
+            {
+                var commandLine = ProcessIdentity.StartTimeOf(subject.Pid) is { } start && (start - subject.StartTimeUtc).Duration() < TimeSpan.FromSeconds(1)
+                    ? ProcessIdentity.CommandLineOf(subject.Pid) : null;
+                var report = _reader.Value.Read(subject.ImagePath, subject.Sha256, commandLine, cancel);
+                Post(() => { if (!window.IsDisposed) window.SetReport(report); });
+            }, cancel);
         }
 
         private void OnAlertChosen(AlertWindow window, string group, string action)

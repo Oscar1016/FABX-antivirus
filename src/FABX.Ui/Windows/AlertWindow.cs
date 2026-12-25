@@ -1,14 +1,16 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Media;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using Fabx.Core.Analysis;
 
 namespace Fabx.Ui
 {
     /// <summary>
-    /// The big alert for a frozen group (diseno 5.6): always on top and active. A red line, which program was frozen, what it did and how to
-    /// recognise it; then a bar with "Ver detalles" at the left and the two decisions at the right, the main one (closing it) last.
+    /// The big alert for a frozen group (diseno 5.6): always on top and active. A red line, which program was frozen and how to recognise it, why,
+    /// what it was after and, once its file has been read (<see cref="SetReport"/>), what else it is made for; then a bar with "Ver detalles" at the left and the two decisions at the right, the main one (closing it) last.
     /// </summary>
     public sealed class AlertWindow : ThemedForm
     {
@@ -16,6 +18,8 @@ namespace Fabx.Ui
         private readonly Button? _allow;   // none when the group's subject is gone: only "Cerrar" is offered
         private readonly TextBox _details;
         private readonly LinkLabel _toggle;
+        private const int InsideLines = 5;
+        private readonly FindingsPanel _inside;
         private readonly string _caption;
         private bool _announced;
 
@@ -37,9 +41,23 @@ namespace Fabx.Ui
 
             var column = NewColumn(new Padding(22, 18, 22, 18));
             column.Controls.Add(NewText(view.Title, Look.Heading, width: ContentWidth));
-            if (view.Message.Length > 0) column.Controls.Add(Below(NewText(view.Message, width: ContentWidth), 4));
+            column.Controls.Add(Below(NewText(view.Message, color: c => c.Muted, width: ContentWidth), 2));
             if (view.Warning != null) column.Controls.Add(Below(NewText(view.Warning, Look.Strong, c => c.Danger, ContentWidth), 8));
-            column.Controls.Add(Below(NewFacts(T.DetailsName, view.Facts), 12));
+            column.Controls.Add(Below(NewFacts(T.DetailsName, view.Facts), 10));
+            Tell(T.StoryWhy, view.Why);
+            Tell(T.StoryWanted, view.Wanted);
+            column.Controls.Add(Below(NewText(T.StoryInside, Look.Strong, width: ContentWidth), 12));
+            _inside = Below(new FindingsPanel(Look, T.StoryInside, ContentWidth, InsideLines, T.InsideMore), 3);
+            _inside.SetLines(new[] { T.InsideReading }, waiting: true);
+            column.Controls.Add(_inside);
+            column.Controls.Add(NewText(T.InsideNoteText, Look.Small, c => c.Muted, ContentWidth));
+
+            void Tell(string heading, string text)
+            {
+                if (text.Length == 0) return;
+                column.Controls.Add(Below(NewText(heading, Look.Strong, width: ContentWidth), 12));
+                column.Controls.Add(Below(NewText(text, width: ContentWidth), 1));
+            }
 
             _block = MakeButton(view.Block.Text, primary: true, uac: view.Block.NeedsUac);
             _block.Click += (_, _) => Choose(view.Block.Id);
@@ -68,6 +86,15 @@ namespace Fabx.Ui
             BuildDialog(column, c => c.Danger, _toggle, _allow, _block);
             // The first focus is on something harmless: a stray Enter or space must never close or approve a program.
             ActiveControl = _toggle;
+        }
+
+        /// <summary>What the program's file says about it: read elsewhere, it arrives when the window is open already.</summary>
+        public void SetReport(ProgramReport report)
+        {
+            var lines = ThiefStory.Inside(report, T);
+            _inside.SetLines(lines);
+            AccessibleDescription += " " + T.StoryInside + ": " + string.Join(" ", lines);
+            _details.Text = T.StoryInside + ":\r\n" + string.Join("\r\n", lines.Select(line => "- " + line)) + "\r\n\r\n" + _details.Text;
         }
 
         private void ToggleDetails()

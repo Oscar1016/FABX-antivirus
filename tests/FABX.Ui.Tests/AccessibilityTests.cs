@@ -74,6 +74,7 @@ namespace Fabx.Ui.Tests
         private static IEnumerable<Func<Texts, Form>> EveryWindow() => new Func<Texts, Form>[]
         {
             t => Alert(t),
+            t => { var alert = Alert(t); alert.SetReport(GalleryTests.Report); return alert; },
             t => new AlertWindow(FreezeAlertView.From(GalleryTests.Group(FreezeKind.AdminRun), t), t),
             t => Confirm(t),
             t => new ConfirmWindow(ConfirmView.ForRelease(GalleryTests.Group(FreezeKind.BrowserDebug), t), t),

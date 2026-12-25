@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using Fabx.Core.Analysis;
 using Fabx.Core.Engine;
 using Fabx.Core.State;
 using Xunit;
@@ -233,6 +234,30 @@ namespace Fabx.Ui.Tests
             Assert.True(details.Visible);
             Assert.Equal(t.HideDetails, link.Text);
             form.Close(); form.Dispose();
+        });
+
+        [Theory, MemberData(nameof(Cultures))] // a button that moves is a button pressed by mistake
+        public void What_is_found_in_the_file_arrives_without_moving_the_buttons(string culture) => Sta(culture, t =>
+        {
+            using var form = new AlertWindow(FreezeAlertView.From(GalleryTests.Group(FreezeKind.GuardedFile), t), t);
+            ShowOffScreen(form);
+            var inside = form.Descendants<FindingsPanel>().Single();
+            Assert.Contains(t.InsideReading, inside.AccessibleName);
+            var block = form.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine);
+            var before = (form.Size, ScreenY(block), inside.Size);
+
+            form.SetReport(GalleryTests.Report);
+            Application.DoEvents();
+            Assert.Equal(before, (form.Size, ScreenY(block), inside.Size));
+            var lines = ThiefStory.Inside(GalleryTests.Report, t);
+            Assert.All(lines, line => Assert.Contains(line, inside.AccessibleName));
+            Assert.All(lines, line => Assert.Contains(line, form.Descendants<TextBox>().Single().Text));
+            // The most telling ones are seen; the rest are counted.
+            var shown = inside.Shown();
+            Assert.Equal(lines.Take(shown.Count - 1), shown.Take(shown.Count - 1));
+            Assert.Equal(t.InsideMore(lines.Count - (shown.Count - 1)), shown.Last());
+            form.SetReport(new ProgramReport(ReadOutcome.Missing, new Trait[0]));
+            Assert.Equal(new[] { t.InsideMissing }, inside.Shown());
         });
 
         [Theory, MemberData(nameof(Cultures))]

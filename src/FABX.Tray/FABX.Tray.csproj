@@ -15,4 +15,7 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="config\rasgos.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

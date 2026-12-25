@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
+using Fabx.Core.Analysis;
 using Fabx.Core.Engine;
 using Fabx.Core.Localization;
 using Fabx.Core.State;
@@ -92,13 +93,22 @@ namespace Fabx.Ui.Tests
             return g;
         }
 
+        /// <summary>What the reader would say of a typical thief, with the shipped list.</summary>
+        internal static readonly ProgramReport Report = new(ReadOutcome.Read,
+            TraitList.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "rasgos.json")).Traits
+                .Where(t => t.Id is "browser-passwords" or "browser-cookies" or "discord" or "roblox" or "send-discord" or "stays" or "defender").ToList(), FromSite: "cdn.discordapp.com");
+
         private static void RenderAll(string folder, string suffix, Texts t, Theme? theme)
         {
             foreach (FreezeKind kind in Enum.GetValues(typeof(FreezeKind)))
             {
-                Shoot(new AlertWindow(FreezeAlertView.From(Group(kind), t), t, theme), folder, $"alert-{kind}_{suffix}");
+                var alert = new AlertWindow(FreezeAlertView.From(Group(kind), t), t, theme);
+                // As it opens, once with everything there may be to tell, and with the least.
+                if (kind != FreezeKind.Decoy) alert.SetReport(kind == FreezeKind.GuardedFile ? Report : new ProgramReport(ReadOutcome.Read, Report.Traits.Take(2).ToList()));
+                Shoot(alert, folder, $"alert-{kind}_{suffix}");
             }
             var details = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.BrowserDebug), t), t, theme);
+            details.SetReport(Report);
             WindowsSmokeTests.ShowOffScreen(details);
             WindowsSmokeTests.ClickLink(details.Descendants<LinkLabel>().Single());
             Shoot(details, folder, $"alert-details_{suffix}");

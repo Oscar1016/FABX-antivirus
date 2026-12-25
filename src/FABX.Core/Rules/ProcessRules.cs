@@ -58,7 +58,7 @@ namespace Fabx.Core.Rules
             return (end < 0 ? token.Substring(start) : token.Substring(start, end - start)).Trim();
         }
 
-        private static IReadOnlyList<string> SplitCommandLine(string commandLine)
+        internal static IReadOnlyList<string> SplitCommandLine(string commandLine)
         {
             var argv = Native.NativeMethods.CommandLineToArgvW(commandLine, out var count);
             if (argv == IntPtr.Zero) return Array.Empty<string>();

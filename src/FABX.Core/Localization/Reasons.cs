@@ -204,8 +204,7 @@ namespace Fabx.Core.Localization
         public static readonly Template WatcherNotStarted = T("watcher.not-started", "no arrancó {0}: {1}", "{0} did not start: {1}");
         public static readonly Template WatcherError = T("watcher.error", "error en un vigilante: {0}: {1}", "error in a watcher: {0}: {1}");
         public static readonly Template FileEventsLost = T("watcher.events-lost",
-            "Windows no entregó a FABX {0} avisos de archivos abiertos, seguramente porque el PC iba muy cargado: puede que se le escapara algún acceso",
-            "Windows did not hand FABX {0} notices of opened files, probably because the PC was very busy: it may have missed one");
+            "pudo escapársele algo: PC muy cargado ({0} avisos de archivos perdidos)", "it may have missed something: very busy PC ({0} file notices lost)");
         public static readonly Template EtwStopped = T("watcher.session-stopped", "La sesión ETW {0} se detuvo.", "The ETW session {0} stopped.");
         public static readonly Template ConfigProblem = T("config.problem",
             "Problema con la configuración; se usa la mínima segura (sin cebos): {0}", "Problem with the configuration; the safe minimum is used (no decoys): {0}");

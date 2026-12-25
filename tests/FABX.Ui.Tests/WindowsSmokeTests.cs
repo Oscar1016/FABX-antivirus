@@ -151,16 +151,15 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void Buttons_that_need_UAC_are_themed_flat_buttons_with_a_shield_image(string culture) => Sta(culture, t =>
+        public void Buttons_that_need_UAC_look_like_the_others_and_say_so(string culture) => Sta(culture, t =>
         {
             var alert = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t, Theme.Dark);
             var allow = alert.Descendants<Button>().Single(b => b.Text == t.ItsMine);
             Assert.Equal(FlatStyle.Flat, allow.FlatStyle);
-            Assert.NotNull(allow.Image);
-            Assert.Equal(allow.LogicalToDeviceUnits(16), allow.Image!.Width);
-            Assert.True(allow.PreferredSize.Width >= allow.Image.Width + TextRenderer.MeasureText(allow.Text, allow.Font, Size.Empty, TextFormatFlags.NoPadding).Width, "there is room for the shield and the words");
+            Assert.Null(allow.Image);
+            Assert.Equal(t.NeedsUacHint, allow.AccessibleDescription);
             Assert.Equal(Theme.Dark.ButtonBack, allow.BackColor);
-            Assert.Null(alert.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine).Image);
+            Assert.Null(alert.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine).AccessibleDescription);
             _ = alert.Handle;
             alert.Dispose();
         });

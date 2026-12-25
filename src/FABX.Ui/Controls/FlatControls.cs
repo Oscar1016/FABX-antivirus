@@ -33,13 +33,11 @@ namespace Fabx.Ui
         }
 
         private int Border => FlatAppearance.BorderSize;
-        private int ImageRoom => Image == null ? 0 : Image.Width + _look.Px(6);
 
         public override Size GetPreferredSize(Size proposedSize)
         {
             var text = Draw.Measure(Text, Font);
-            return new Size(ImageRoom + text.Width + Padding.Horizontal + 2 * Border,
-                Math.Max(Image?.Height ?? 0, text.Height) + Padding.Vertical + 2 * Border);
+            return new Size(text.Width + Padding.Horizontal + 2 * Border, text.Height + Padding.Vertical + 2 * Border);
         }
 
         protected override void OnMouseEnter(EventArgs e) { _over = true; base.OnMouseEnter(e); Invalidate(); }
@@ -71,10 +69,7 @@ namespace Fabx.Ui
                 if (BackColor != theme.ButtonBack) Draw.Outline(g, Rectangle.Inflate(box, -ring, -ring), radius - ring, ForeColor, Math.Max(1, ring / 2));
             }
 
-            var text = Draw.Measure(Text, Font);
-            var left = Math.Max(Border, (Width - ImageRoom - text.Width) / 2);
-            if (Image != null) g.DrawImage(Image, new Rectangle(left, (Height - Image.Height) / 2, Image.Width, Image.Height));
-            Draw.Line(g, Text, Font, new Rectangle(left + ImageRoom, 0, Width - left - ImageRoom, Height), Enabled ? ForeColor : theme.Disabled);
+            Draw.Line(g, Text, Font, box, Enabled ? ForeColor : theme.Disabled, TextFormatFlags.HorizontalCenter);
         }
     }
 

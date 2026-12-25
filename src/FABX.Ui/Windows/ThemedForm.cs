@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -27,6 +26,7 @@ namespace Fabx.Ui
         private const int WmSysColorChange = 0x0015;
 
         private readonly List<IDisposable> _owned = new();
+        private ToolTip? _tips;
         private readonly List<Font> _fonts = new();   // disposed last: the controls use them until the end
         private readonly List<Action> _themers = new();
         private readonly List<Button> _neverByEnter = new();
@@ -229,27 +229,12 @@ namespace Fabx.Ui
             base.Dispose(disposing);
             if (disposing)
             {
+                _tips?.Dispose();
                 foreach (var owned in _owned) owned.Dispose();
                 _owned.Clear();
                 foreach (var font in _fonts) font.Dispose();
                 _fonts.Clear();
             }
-        }
-
-        /// <summary>An icon drawn at <paramref name="logicalSize"/> (scaled); the form disposes the image.</summary>
-        protected Bitmap IconImage(Icon source, int logicalSize)
-        {
-            var size = Scaled(logicalSize);
-            var image = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using (var icon = new Icon(source, size, size))
-            using (var original = icon.ToBitmap())
-            using (var g = Graphics.FromImage(image))
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(original, new Rectangle(0, 0, size, size));
-            }
-            _owned.Add(image);
-            return image;
         }
 
         /// <summary>The FABX logo (the tray icon; in the system's colours in high contrast), drawn at <paramref name="logicalSize"/>.</summary>
@@ -291,8 +276,8 @@ namespace Fabx.Ui
         }
 
         /// <summary>
-        /// A flat button. The primary one is filled with the accent colour. One that needs Windows' confirmation (UAC) shows the shield
-        /// at its left, says so to screen readers, is never primary and is never pressed by Enter.
+        /// A flat button. The primary one is filled with the accent colour. One that needs Windows' confirmation (UAC) says so to screen
+        /// readers and in its tooltip (Windows' coloured shield did not fit in here), is never primary and is never pressed by Enter.
         /// </summary>
         internal Button MakeButton(string text, bool primary = false, bool uac = false, bool selectable = true)
         {
@@ -306,8 +291,8 @@ namespace Fabx.Ui
             });
             if (uac)
             {
-                button.Image = IconImage(SystemIcons.Shield, 16);
                 button.AccessibleDescription = T.NeedsUacHint;
+                (_tips ??= new ToolTip()).SetToolTip(button, T.NeedsUacHint);
                 NeverByEnter(button);
             }
             return button;

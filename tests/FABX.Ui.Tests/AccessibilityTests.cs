@@ -166,7 +166,6 @@ namespace Fabx.Ui.Tests
             Assert.Equal(19.5f, alert.Font.SizeInPoints);
             var allow = Named(alert, t.ItsMine);
             Assert.Equal(Twice(15), allow.Padding.Left);
-            Assert.Equal(Twice(16), allow.Image!.Width);
             Assert.InRange(alert.Descendants<TextBox>().Single().Width, Twice(460) - 2, Twice(460));   // its border is not scaled
             Assert.Equal(27f, alert.Descendants<Label>().First().Font.SizeInPoints);
 
@@ -386,7 +385,7 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]
-        public void Links_shields_details_and_lists_are_described(string culture) => Sta(culture, t =>
+        public void Links_approvals_details_and_lists_are_described(string culture) => Sta(culture, t =>
         {
             using var env = new FakeEnvironment();
             foreach (var make in EveryWindow())

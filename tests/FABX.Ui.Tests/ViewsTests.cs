@@ -6,6 +6,7 @@ using System.Linq;
 using Fabx.Core.Engine;
 using Fabx.Core.State;
 using Fabx.Core.Identity;
+using Fabx.Core.Localization;
 using Xunit;
 using EngineAlert = Fabx.Core.Engine.AlertView;
 
@@ -29,7 +30,7 @@ namespace Fabx.Ui.Tests
                 Launcher = kind == FreezeKind.BrowserDebug ? Member(@"C:\Users\Test\Downloads\Parent.exe") : null,
                 Parent = kind == FreezeKind.QuarantinedChild ? Member(@"C:\Users\Test\Downloads\Parent.exe") : null,
                 Reason = "motivo del motor",
-                ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
+                ResourceLabel = "contraseñas de Chrome",
                 FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
                 QuarantinesFile = quarantines,
                 CanRemember = true,
@@ -39,6 +40,8 @@ namespace Fabx.Ui.Tests
             if (g.Launcher != null) { g.Launcher.Role = MemberRole.Launcher; g.Members.Add(g.Launcher); }
             return g;
         }
+
+        private static string Fact(FreezeAlertView v, string name) => v.Facts.Single(f => f[0].Text == name)[1].Text;
 
         [Theory]
         [InlineData(FreezeKind.Decoy)]
@@ -50,7 +53,12 @@ namespace Fabx.Ui.Tests
         public void Alert_view_per_kind_has_the_designed_buttons(FreezeKind kind)
         {
             var v = FreezeAlertView.From(Group(kind), Es);
-            Assert.Equal("He congelado un programa sospechoso", v.Title);
+            // The program to judge: the launcher of a browser, the program without internet that started a shell, else the culprit.
+            var subject = kind is FreezeKind.BrowserDebug or FreezeKind.QuarantinedChild ? "Parent.exe" : "Hack Launcher.exe";
+            Assert.Equal("He congelado " + subject, v.Title);
+            Assert.Equal(@"C:\Users\Test\Downloads\" + subject, Fact(v, "Ruta"));
+            Assert.Equal("Sin firmar", Fact(v, "Firma"));
+            Assert.Equal("00:00:00".Length, Fact(v, "Hora").Length);
             Assert.Equal(Actions.Close, v.Block.Id);
             Assert.False(v.Block.NeedsUac);
             Assert.Equal(Actions.Allow, v.Allow!.Id);
@@ -64,34 +72,16 @@ namespace Fabx.Ui.Tests
             };
             Assert.Equal(block, v.Block.Text);
             Assert.Equal(allow, v.Allow.Text);
-            var body = string.Join("\n", v.Lines) + "\n" + v.Warning;
-            switch (kind)
+            Assert.Equal(kind == FreezeKind.AdminRun ? Es.AdminWarning : null, v.Warning);
+            Assert.Equal(kind switch
             {
-                case FreezeKind.AdminRun:
-                    Assert.Equal(Es.AdminWarning, v.Warning);
-                    break;
-                case FreezeKind.BrowserDebug:
-                    // The program to judge is the launcher; the browser is only named in the sentence.
-                    Assert.Contains("Parent.exe", v.Lines[0]);
-                    Assert.DoesNotContain("Hack Launcher.exe", v.Lines[0]);
-                    Assert.Equal(@"C:\Users\Test\Downloads\Parent.exe", v.Lines[1]);
-                    Assert.Contains("Parent.exe abrió Hack Launcher.exe oculto para leer tus cookies", body);
-                    break;
-                case FreezeKind.QuarantinedChild:
-                    // The suspect is the program without internet, named in the header; the shell is what it tried to use.
-                    Assert.Contains("Parent.exe", v.Lines[0]);
-                    Assert.DoesNotContain("Hack Launcher.exe", v.Lines[0]);
-                    Assert.Equal(@"C:\Users\Test\Downloads\Parent.exe", v.Lines[1]);
-                    Assert.Contains("Parent.exe (sin internet) intentó usar Hack Launcher.exe", body);
-                    break;
-                default:
-                    Assert.Contains("Hack Launcher.exe", v.Lines[0]);
-                    Assert.Contains("sin firmar", v.Lines[0]);
-                    Assert.Contains(@"C:\Users\Test\Downloads\Hack Launcher.exe", v.Lines);
-                    Assert.Contains("Intentó abrir: contraseñas guardadas de Chrome (cebo)", v.Lines);
-                    Assert.Contains(v.Lines, l => l.StartsWith("Hora: ") && l.Length == "Hora: 00:00:00".Length);
-                    break;
-            }
+                FreezeKind.Decoy => "Intentó abrir un cebo: contraseñas de Chrome. No había datos tuyos. Seguirá congelado hasta que decidas.",
+                FreezeKind.AdminRun => "",
+                FreezeKind.BrowserDebug => "Parent.exe abrió Hack Launcher.exe oculto para leer tus cookies. Seguirán congelados hasta que decidas.",
+                FreezeKind.QuarantinedChild => "Parent.exe (sin internet) intentó usar Hack Launcher.exe.",
+                _ => "Intentó abrir: contraseñas de Chrome. Seguirá congelado hasta que decidas.",
+            }, v.Message);
+            foreach (var text in new[] { v.Message, v.Warning ?? "", subject, "Firma: Sin firmar." }) Assert.Contains(text, v.Spoken());
             Assert.Contains("motivo del motor", v.Details);
             Assert.Equal("g1", v.GroupId);
         }
@@ -118,7 +108,8 @@ namespace Fabx.Ui.Tests
             var g = Group(FreezeKind.QuarantinedChild);
             g.Parent = null;
             var v = FreezeAlertView.From(g, Es);
-            Assert.DoesNotContain(v.Lines, l => l.Contains("Parent.exe"));
+            Assert.Equal("He congelado Hack Launcher.exe", v.Title);
+            Assert.DoesNotContain("Parent.exe", v.Spoken());
             Assert.Equal("Cerrar", v.Block.Text);
         }
 
@@ -132,7 +123,7 @@ namespace Fabx.Ui.Tests
                 var v = FreezeAlertView.From(g, Es);
                 Assert.Null(v.Allow);
                 Assert.Equal(Actions.Close, v.Block.Id);
-                Assert.Contains(Es.AlertSubjectGone, v.Lines);
+                Assert.EndsWith(Es.AlertSubjectGone, v.Message);
                 Assert.NotNull(FreezeAlertView.From(Group(kind), Es).Allow);
             }
         }
@@ -154,9 +145,10 @@ namespace Fabx.Ui.Tests
             var g = new FrozenGroupView { Group = "x", Kind = FreezeKind.Decoy, QuarantinesFile = true };
             g.Members.Add(new MemberView { Pid = 3, Role = MemberRole.Child });
             var v = FreezeAlertView.From(g, Es);
-            Assert.Contains("—", v.Lines[0]);
+            Assert.Equal("He congelado un programa sospechoso", v.Title);   // no name to say
+            Assert.Equal("—", Fact(v, "Ruta"));
             Assert.Contains("—", v.Details);
-            Assert.DoesNotContain(v.Lines, l => l.Contains("Intentó abrir"));
+            Assert.Equal("", v.Message);
         }
 
         private static string Csv(IEnumerable<HistoryEntry> entries, string user = "lucia", string root = @"C:\Users", string? leaf = null, Func<string, string?>? shortName = null, string[]? others = null)
@@ -395,7 +387,7 @@ namespace Fabx.Ui.Tests
             Assert.Equal("Sí, confío", admin.YesText);
             Assert.Contains(Es.AdminWarning, admin.Consequence);
             Assert.Equal("Hack Launcher.exe", admin.ProgramName);
-            Assert.Equal("sin firmar", admin.Signer);
+            Assert.Equal("Sin firmar", admin.Signer);
             Assert.Equal("AB12", admin.Sha256);
 
             var browser = ConfirmView.ForRelease(Group(FreezeKind.BrowserDebug), Es);
@@ -541,14 +533,48 @@ namespace Fabx.Ui.Tests
             Assert.Equal(4, row.Length);
             Assert.Equal("motivo", row[1]);
             Assert.Equal("—", row[2]);
-            var forList = HistoryRows.EntryForList(new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "r", ImagePath = @"C:\Users\ana\Downloads\Hack.exe", Resource = @"C:\x\y.txt" }, Es);
-            Assert.Equal("Hack.exe", forList.Cells[2]);
-            Assert.Equal(@"C:\Users\ana\Downloads\Hack.exe", forList.ToolTip);
-            Assert.Equal(@"C:\x\y.txt", forList.Cells[3]);   // the resource keeps its whole path
-            Assert.Equal(Texts.Dash, HistoryRows.EntryForList(new HistoryEntry { Verdict = "x" }, Es).Cells[2]);
+            var forList = HistoryRows.EntryForList(new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "leyó algo", ImagePath = @"C:\Users\ana\Downloads\Hack.exe", Resource = @"C:\x\y.txt" }, Es);
+            Assert.Equal(new[] { "Hack.exe", "Leyó algo", "Congelado" }, forList.Cells.Skip(1).Select(c => c.Text));
+            Assert.Equal(Tone.Danger, forList.Cells[3].Tone);
+            Assert.Equal("Leyó algo\n" + @"C:\Users\ana\Downloads\Hack.exe" + "\n" + @"C:\x\y.txt", forList.ToolTip);   // the whole paths
             var approval = HistoryRows.Approval(new ApprovalView { Id = "a", Kind = ApprovalKind.Network, Signer = "Acme", ExeName = "tool.exe", CreatedUtc = DateTime.UtcNow }, Es);
-            Assert.Contains("Internet", approval[0]);
-            Assert.Contains("tool.exe", approval[1]);
+            Assert.Equal("tool.exe (Acme)", approval[0].Text);
+            Assert.Equal("Internet", approval[1].Text);
         }
+
+        private static HistoryEntry Line(Verdict verdict, ReasonText reason, string? path = @"C:\Program Files\Acme\Backup.exe") =>
+            new() { TimeUtc = DateTime.UtcNow, Verdict = verdict.ToString(), Reason = reason.Es, Code = reason.Code, Args = reason.Args, ImagePath = path };
+
+        [Fact] // who and what FABX did have their own columns: the sentence does not repeat them
+        public void A_warning_about_a_signed_program_is_told_in_few_words_and_whole_in_the_tooltip()
+        {
+            var read = HistoryRows.EntryForList(Line(Verdict.AlertOnly, Reasons.SignedGuarded.With("Acme Backup", "contraseñas de Chrome")), Es);
+            Assert.Equal(new[] { "Backup.exe", "Leyó un archivo protegido: contraseñas de Chrome", "Solo aviso" }, read.Cells.Skip(1).Select(c => c.Text));
+            Assert.StartsWith("Un programa firmado (Acme Backup) leyó contraseñas de Chrome; no se congela\n", read.ToolTip);
+            var decoy = HistoryRows.EntryForList(Line(Verdict.AlertOnly, Reasons.SignedDecoy.With("Acme Backup", "cartera Exodus")), En);
+            Assert.Equal(new[] { "Backup.exe", "Opened a decoy: Exodus wallet", "Alert only" }, decoy.Cells.Skip(1).Select(c => c.Text));
+        }
+
+        [Fact]
+        public void The_result_column_says_what_FABX_really_did()
+        {
+            string Result(HistoryEntry e) => HistoryRows.EntryForList(e, Es).Cells[3].Text;
+            var opened = Reasons.DecoyOpened.With("cartera Exodus");
+            Assert.Equal("Congelado", Result(Line(Verdict.Freeze, opened)));
+            Assert.Equal("Sin congelar", Result(Line(Verdict.Freeze, Reasons.NotFrozen.With(opened))));
+            Assert.Equal("Solo aviso", Result(Line(Verdict.AlertOnly, Reasons.AlreadyExited.With(opened))));
+            Assert.Equal("Cerrado", Result(Line(Verdict.AlertOnly, Reasons.ThiefWoken.With("x.exe"))));
+            Assert.Equal("Cerrado", Result(Line(Verdict.AlertOnly, Reasons.ThiefWokenQuarantined.With("x.exe"))));
+            var own = HistoryRows.EntryForList(Line(Verdict.LogOnly, Reasons.DecoyCreated.With("cartera Exodus"), path: null), Es);
+            Assert.Equal(new[] { "FABX", "Cebo creado: cartera Exodus", "" }, own.Cells.Skip(1).Select(c => c.Text));
+        }
+
+        [Theory]
+        [InlineData("abrió un cebo", "Abrió un cebo")]
+        [InlineData("élite", "Élite")]
+        [InlineData("x.exe: sin internet", "x.exe: sin internet")]   // a name keeps its letters
+        [InlineData(@"c:\a b", @"c:\a b")]
+        [InlineData("", "")]
+        public void A_message_starts_with_a_capital_unless_a_name_comes_first(string text, string sentence) => Assert.Equal(sentence, Fmt.Sentence(text));
     }
 }

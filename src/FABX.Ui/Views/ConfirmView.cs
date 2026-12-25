@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Fabx.Core.Engine;
 using Fabx.Core.State;
 
@@ -6,6 +7,13 @@ namespace Fabx.Ui
     /// <summary>What the elevated helper's confirmation window shows: who, from where, and what saying yes means.</summary>
     public sealed record ConfirmView(string Title, string ProgramName, string ImagePath, string Signer, string Sha256, string Consequence, string YesText)
     {
+        /// <summary>Who it is about, one fact per row.</summary>
+        public IReadOnlyList<Cell[]> Facts(Texts t) => new[]
+        {
+            FreezeAlertView.Fact(t.LabelProgram, ProgramName), FreezeAlertView.Fact(t.LabelPath, ImagePath),
+            FreezeAlertView.Fact(t.LabelSigner, Signer), FreezeAlertView.Fact(t.LabelHash, Sha256),
+        };
+
         /// <summary>The program the confirmation is about (and the one the service is told about): the launcher of a browser driven through debugging, else the culprit.</summary>
         internal static MemberView SubjectOf(FrozenGroupView g) =>
             g.Kind == FreezeKind.BrowserDebug && g.Launcher != null ? g.Launcher : g.Culprit ?? new MemberView();

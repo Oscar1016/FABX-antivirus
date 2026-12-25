@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Fabx.Core.Engine;
 using Fabx.Core.Identity;
@@ -32,6 +33,13 @@ namespace Fabx.Ui
                 i += length - 1;
             }
             return sb?.ToString() ?? s;
+        }
+
+        /// <summary>The catalog's messages start in lower case: here one is a sentence. A name or a path at the start is left as it is.</summary>
+        public static string Sentence(string text)
+        {
+            var first = text.TakeWhile(c => c != ' ').ToList();
+            return first.Count > 0 && first.All(char.IsLetter) ? char.ToUpper(text[0], CultureInfo.InvariantCulture) + text.Substring(1) : text;
         }
 
         public static string OrDash(string? s) => string.IsNullOrWhiteSpace(s) ? Texts.Dash : Visible(s);

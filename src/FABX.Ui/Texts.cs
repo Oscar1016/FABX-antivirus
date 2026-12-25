@@ -45,6 +45,7 @@ namespace Fabx.Ui
 
         // Alert (5.6) and its buttons
         public string AlertTitle => Get();
+        public string AlertTitleFormat => Get();
         public string CloseAndQuarantine => Get();
         public string ItsMine => Get();
         public string ItsMineDeveloperTool => Get();
@@ -61,7 +62,7 @@ namespace Fabx.Ui
         public string NotRunning => Get();
         public string NotSigned => Get();
         public string TriedToOpenFormat => Get();
-        public string TimeFormat => Get();
+        public string TriedToOpenDecoyFormat => Get();
         public string BrowserDebugFormat => Get();
         public string QuarantinedChildFormat => Get();
         public string MoreAlertsOne => Get();
@@ -71,13 +72,20 @@ namespace Fabx.Ui
 
 
         // History window
-        public string HistoryTitle => Get();
         public string TabHistory => Get();
         public string TabApprovals => Get();
         public string ColDate => Get();
         public string ColWhat => Get();
         public string ColProgram => Get();
         public string ColResource => Get();
+        public string ColResult => Get();
+        public string ResultFrozen => Get();
+        public string ResultNotFrozen => Get();
+        public string ResultClosed => Get();
+        public string ResultOnlyWarned => Get();
+        public string HistoryEmpty => Get();
+        public string ApprovalsIntro => Get();
+        public string ApprovalsEmpty => Get();
         public string ColKind => Get();
         public string ColDetail => Get();
         public string RemoveApproval => Get();
@@ -93,6 +101,7 @@ namespace Fabx.Ui
         public string LabelProgram => Get();
         public string LabelPath => Get();
         public string LabelSigner => Get();
+        public string LabelTime => Get();
         public string LabelHash => Get();
         public string ConfirmReleaseTitle => Get();
         public string ConfirmAdminTitle => Get();
@@ -154,33 +163,33 @@ namespace Fabx.Ui
         public string DetailsName => Get();
         public string DashProtectedHeadline => Get();
         public string DashProtectedDetail => Get();
-        public string DashAttentionHeadline => Get();
         public string DashFrozenOne => Get();
         public string DashFrozenFormat => Get();
-        public string DashWaitsOne => Get();
-        public string DashWaitsMany => Get();
         public string DashOfflineHeadline => Get();
         public string DashOfflineDetail => Get();
         public string DashReview => Get();
-        public string CardDecoys => Get();
-        public string CardDecoysValueFormat => Get();
-        public string CardDecoysValueOne => Get();
-        public string CardDecoysDetail => Get();
-        public string CardFiles => Get();
-        public string CardFilesValueFormat => Get();
-        public string CardFilesValueOne => Get();
-        public string CardFilesDetail => Get();
-        public string CardBrowsers => Get();
-        public string CardBrowsersValue => Get();
-        public string CardBrowsersDetail => Get();
-        public string CardFreezing => Get();
-        public string CardFreezingOn => Get();
-        public string CardFreezingDetailOn => Get();
-        public string ChipOn => Get();
-        public string ChipNoData => Get();
+        public string DashWaits => Get();
+        public string DashWaitMany => Get();
+        public string WatchTitle => Get();
+        public string WatchFiles => Get();
+        public string WatchFilesDetail => Get();
+        public string WatchFilesOne => Get();
+        public string WatchFilesFormat => Get();
+        public string WatchDecoys => Get();
+        public string WatchDecoysDetail => Get();
+        public string WatchDecoysOne => Get();
+        public string WatchDecoysFormat => Get();
+        public string WatchBrowsers => Get();
+        public string WatchBrowsersDetail => Get();
+        public string WatchBrowsersValue => Get();
+        public string NoData => Get();
         public string RecentTitle => Get();
         public string RecentEmpty => Get();
-        public string DashFooterFormat => Get();
+        public string RecentAll => Get();
+        public string PageStatus => Get();
+        public string PageSettings => Get();
+        public string MenuName => Get();
+        public string VersionFormat => Get();
 
         // New versions
         public string UpdateAvailableFormat => Get();
@@ -193,12 +202,19 @@ namespace Fabx.Ui
         public string UpdateRetry => Get();
         public string UpdateNoticeFormat => Get();
         public string MenuUpdateFormat => Get();
-        public string MenuUpdateNotices => Get();
+        public string SettingsUpdates => Get();
+        public string SettingsNotices => Get();
+        public string SettingsNoticesDetail => Get();
+        public string SettingsAbout => Get();
+        public string AboutVersion => Get();
+        public string AboutName => Get();
+        public string AboutCode => Get();
+        public string AboutLicense => Get();
 
         // Formatting helpers
         private string F(string format, params object[] args) => string.Format(_culture, format, args);
-        public string TriedToOpen(string label) => F(TriedToOpenFormat, this == Spanish ? label : Labels.InEnglish(label));
-        public string Time(string time) => F(TimeFormat, time);
+        public string AlertTitleOf(string program) => F(AlertTitleFormat, program);
+        public string TriedToOpen(string label, bool decoy) => F(decoy ? TriedToOpenDecoyFormat : TriedToOpenFormat, this == Spanish ? label : Labels.InEnglish(label));
         public string BrowserDebug(string launcher, string browser) => F(BrowserDebugFormat, launcher, browser);
         public string QuarantinedChild(string parent, string program) => F(QuarantinedChildFormat, parent, program);
         public string MoreAlerts(int count) => count == 1 ? MoreAlertsOne : F(MoreAlertsFormat, count);
@@ -227,22 +243,22 @@ namespace Fabx.Ui
         public string ApproveFailed(string reason) => F(ApproveFailedFormat, Fmt.Visible(reason));
         public string ApiFailed(string api, int code) => F(ApiFailedFormat, api, code);
         public string ApproveMaybeDone(string reason) => F(ApproveMaybeDoneFormat, Fmt.Visible(reason));
-        public string CardDecoysValue(int count) => count == 1 ? CardDecoysValueOne : F(CardDecoysValueFormat, count);
-        public string CardFilesValue(int count) => count == 1 ? CardFilesValueOne : F(CardFilesValueFormat, count);
-        public string DashFooter(string version) => F(DashFooterFormat, version);
+        public string WatchDecoysCount(int count) => count == 1 ? WatchDecoysOne : F(WatchDecoysFormat, count);
+        public string WatchFilesCount(int count) => count == 1 ? WatchFilesOne : F(WatchFilesFormat, count);
+        public string Version(string version) => F(VersionFormat, version);
         public string UpdateAvailable(string version) => F(UpdateAvailableFormat, version);
         public string UpdateDownloading(string version, int percent) => F(UpdateDownloadingFormat, version, percent);
         public string UpdateInstalling(string version) => F(UpdateInstallingFormat, version);
         public string UpdateFailedInstall(int code) => F(UpdateFailedInstallFormat, code);
         public string UpdateNotice(string installed) => F(UpdateNoticeFormat, installed);
         public string MenuUpdate(string version) => F(MenuUpdateFormat, version);
-
-        /// <summary>"2 programs frozen wait for your decision."</summary>
-        public string DashAttentionDetail(int frozen) => frozen == 1 ? DashFrozenOne + DashWaitsOne : F(DashFrozenFormat, frozen) + DashWaitsMany;
+        public string DashFrozen(int count) => count == 1 ? DashFrozenOne : F(DashFrozenFormat, count);
+        public string DashWaiting(int count) => count == 1 ? DashWaits : DashWaitMany;
 
         private static readonly Dictionary<string, string> EsMap = new()
         {
             ["AlertTitle"] = "He congelado un programa sospechoso",
+            ["AlertTitleFormat"] = "He congelado {0}",
             ["CloseAndQuarantine"] = "Cerrar y poner en cuarentena",
             ["ItsMine"] = "Es mío, dejarlo seguir",
             ["ItsMineDeveloperTool"] = "Es mío (herramienta de programador)",
@@ -255,23 +271,30 @@ namespace Fabx.Ui
             ["Understood"] = "Entendido",
             ["AdminWarning"] = "Este programa sin firmar tiene permisos de administrador. Con ellos puede apagar cualquier protección, incluida esta. ¿Seguro que confías en él?",
             ["NotRunning"] = "FABX no está en marcha",
-            ["NotSigned"] = "sin firmar",
-            ["TriedToOpenFormat"] = "Intentó abrir: {0}",
-            ["TimeFormat"] = "Hora: {0}",
-            ["BrowserDebugFormat"] = "{0} abrió {1} oculto para leer tus cookies",
-            ["QuarantinedChildFormat"] = "{0} (sin internet) intentó usar {1}",
+            ["NotSigned"] = "Sin firmar",
+            ["TriedToOpenFormat"] = "Intentó abrir: {0}. Seguirá congelado hasta que decidas.",
+            ["TriedToOpenDecoyFormat"] = "Intentó abrir un cebo: {0}. No había datos tuyos. Seguirá congelado hasta que decidas.",
+            ["BrowserDebugFormat"] = "{0} abrió {1} oculto para leer tus cookies. Seguirán congelados hasta que decidas.",
+            ["QuarantinedChildFormat"] = "{0} (sin internet) intentó usar {1}.",
             ["MoreAlertsOne"] = "y 1 aviso más",
             ["MoreAlertsFormat"] = "y {0} avisos más",
             ["ReasonLabel"] = "Motivo",
             ["MembersLabel"] = "Programas congelados",
-            ["HistoryTitle"] = "Historial de FABX",
             ["TabHistory"] = "Historial",
             ["TabApprovals"] = "Aprobaciones",
             ["ColDate"] = "Fecha",
             ["ColWhat"] = "Qué pasó",
             ["ColProgram"] = "Programa",
             ["ColResource"] = "Recurso",
-            ["ColKind"] = "Tipo",
+            ["ColResult"] = "Resultado",
+            ["ResultFrozen"] = "Congelado",
+            ["ResultNotFrozen"] = "Sin congelar",
+            ["ResultClosed"] = "Cerrado",
+            ["ResultOnlyWarned"] = "Solo aviso",
+            ["HistoryEmpty"] = "Aquí saldrá lo que haga FABX.",
+            ["ApprovalsIntro"] = "Programas que has dejado seguir. Si quitas uno, FABX volverá a avisarte cuando haga lo mismo.",
+            ["ApprovalsEmpty"] = "No hay ninguno.",
+            ["ColKind"] = "Permiso",
             ["ColDetail"] = "Detalle",
             ["RemoveApproval"] = "Quitar aprobación",
             ["Export"] = "Exportar…",
@@ -284,6 +307,7 @@ namespace Fabx.Ui
             ["LabelProgram"] = "Programa",
             ["LabelPath"] = "Ruta",
             ["LabelSigner"] = "Firma",
+            ["LabelTime"] = "Hora",
             ["LabelHash"] = "SHA-256",
             ["ConfirmReleaseTitle"] = "¿Dejar seguir este programa?",
             ["ConfirmAdminTitle"] = "¿Confiar en este programa con permisos de administrador?",
@@ -306,7 +330,7 @@ namespace Fabx.Ui
             ["TrayAttentionOne"] = "FABX — 1 aviso",
             ["TrayAttentionFormat"] = "FABX — {0} avisos",
             ["MenuPendingAlertsFormat"] = "Avisos pendientes ({0})",
-            ["MenuHistory"] = "Historial y aprobaciones",
+            ["MenuHistory"] = "Historial",
             ["MenuExit"] = "Salir de la bandeja",
             ["ActionFailed"] = "No se pudo hacer. Mira el historial o inténtalo de nuevo.",
             ["ApproveLaunchFailed"] = "No se pudo abrir el ayudante de aprobación (FABX.Approve.exe). Reinstala FABX.",
@@ -317,8 +341,8 @@ namespace Fabx.Ui
             ["ApproveChanged"] = "El programa ha cambiado desde que se avisó. No se ha hecho nada: ábrelo otra vez desde la bandeja de FABX.",
             ["ApproveMaybeDoneFormat"] = "No se recibió respuesta de FABX ({0}). Puede que sí se haya hecho: mira el historial antes de repetirlo.",
             ["ApproveAlreadyOpen"] = "Ya hay una confirmación abierta. Termina con ella primero.",
-            ["InvalidSignature"] = "firma no válida",
-            ["ValidSignatureNoName"] = "firma válida (sin nombre)",
+            ["InvalidSignature"] = "Firma no válida",
+            ["ValidSignatureNoName"] = "Firma válida (sin nombre)",
             ["ApproveSubjectGone"] = "El programa de este aviso ya no está. No se ha hecho nada: ciérralo desde la bandeja de FABX.",
             ["ApiFailedFormat"] = "{0} falló (código {1})",
             ["ApproveUnsafeEnvironmentFormat"] = "El ayudante de aprobación no se ejecuta con variables de depuración de .NET en el entorno: {0}. No se ha hecho nada.",
@@ -335,35 +359,35 @@ namespace Fabx.Ui
             ["RoleLauncher"] = "quien lo lanzó",
             ["RoleChild"] = "lanzado por él",
             ["DetailsName"] = "Detalles",
-            ["DashProtectedHeadline"] = "Estás protegido",
-            ["DashProtectedDetail"] = "FABX congela al instante a quien intente robar tus contraseñas, cookies y sesiones.",
-            ["DashAttentionHeadline"] = "Necesita tu atención",
+            ["DashProtectedHeadline"] = "Protegido",
+            ["DashProtectedDetail"] = "Ningún programa congelado.",
             ["DashFrozenOne"] = "1 programa congelado",
             ["DashFrozenFormat"] = "{0} programas congelados",
-            ["DashWaitsOne"] = " espera tu decisión.",
-            ["DashWaitsMany"] = " esperan tu decisión.",
             ["DashOfflineHeadline"] = "FABX no está en marcha",
             ["DashOfflineDetail"] = "Sin su servicio, FABX no protege este PC. Reinicia el PC; si sigue igual, vuelve a instalar FABX.",
             ["DashReview"] = "Revisar",
-            ["CardDecoys"] = "Cebos",
-            ["CardDecoysValueFormat"] = "{0} activos",
-            ["CardDecoysValueOne"] = "1 activo",
-            ["CardDecoysDetail"] = "Archivos trampa donde buscan los ladrones.",
-            ["CardFiles"] = "Tus archivos",
-            ["CardFilesValueFormat"] = "{0} vigilados",
-            ["CardFilesValueOne"] = "1 vigilado",
-            ["CardFilesDetail"] = "Contraseñas, sesiones y carteras de tus programas.",
-            ["CardBrowsers"] = "Navegadores",
-            ["CardBrowsersValue"] = "Vigilados",
-            ["CardBrowsersDetail"] = "Si un programa sin firma maneja tu navegador para robar cookies, se congela.",
-            ["CardFreezing"] = "Congelado",
-            ["CardFreezingOn"] = "Al instante",
-            ["CardFreezingDetailOn"] = "Los programas sin firma que tocan tus secretos se congelan; los firmados solo avisan.",
-            ["ChipOn"] = "Activo",
-            ["ChipNoData"] = "Sin datos",
-            ["RecentTitle"] = "Actividad reciente",
-            ["RecentEmpty"] = "Sin actividad reciente.",
-            ["DashFooterFormat"] = "FABX {0} · Fake Antivirus Blocker by Xia",
+            ["DashWaits"] = "Seguirá congelado hasta que decidas.",
+            ["DashWaitMany"] = "Seguirán congelados hasta que decidas.",
+            ["WatchTitle"] = "Qué vigila",
+            ["WatchFiles"] = "Contraseñas y sesiones",
+            ["WatchFilesDetail"] = "De tus navegadores, programas y carteras",
+            ["WatchFilesOne"] = "1 archivo",
+            ["WatchFilesFormat"] = "{0} archivos",
+            ["WatchDecoys"] = "Archivos trampa",
+            ["WatchDecoysDetail"] = "Cebos donde buscan los ladrones",
+            ["WatchDecoysOne"] = "1 colocado",
+            ["WatchDecoysFormat"] = "{0} colocados",
+            ["WatchBrowsers"] = "Navegadores",
+            ["WatchBrowsersDetail"] = "Que nadie los maneje a escondidas",
+            ["WatchBrowsersValue"] = "Vigilados",
+            ["NoData"] = "Sin datos",
+            ["RecentTitle"] = "Últimos avisos",
+            ["RecentEmpty"] = "Ningún aviso todavía.",
+            ["RecentAll"] = "Ver todo",
+            ["PageStatus"] = "Estado",
+            ["PageSettings"] = "Ajustes",
+            ["MenuName"] = "Menú",
+            ["VersionFormat"] = "Versión {0}",
             ["UpdateAvailableFormat"] = "Hay una versión nueva: FABX {0}",
             ["UpdateNow"] = "Actualizar",
             ["UpdateDownloadingFormat"] = "Descargando FABX {0}… {1} %",
@@ -374,12 +398,20 @@ namespace Fabx.Ui
             ["UpdateRetry"] = "Reintentar",
             ["UpdateNoticeFormat"] = "Tienes la {0}. Pulsa Actualizar: FABX la descarga y la instala.",
             ["MenuUpdateFormat"] = "Actualizar a FABX {0}",
-            ["MenuUpdateNotices"] = "Avisar de versiones nuevas",
+            ["SettingsUpdates"] = "Versiones nuevas",
+            ["SettingsNotices"] = "Avisar cuando haya una versión nueva",
+            ["SettingsNoticesDetail"] = "FABX pregunta a GitHub una vez al día cuál es la última. No envía ningún dato tuyo. El cambio vale para todos los usuarios de este PC.",
+            ["SettingsAbout"] = "Acerca de FABX",
+            ["AboutVersion"] = "Versión",
+            ["AboutName"] = "Nombre completo",
+            ["AboutCode"] = "Código",
+            ["AboutLicense"] = "Licencia",
         };
 
         private static readonly Dictionary<string, string> EnMap = new()
         {
             ["AlertTitle"] = "I froze a suspicious program",
+            ["AlertTitleFormat"] = "I froze {0}",
             ["CloseAndQuarantine"] = "Close and quarantine",
             ["ItsMine"] = "It's mine, let it run",
             ["ItsMineDeveloperTool"] = "It's mine (developer tool)",
@@ -392,23 +424,30 @@ namespace Fabx.Ui
             ["Understood"] = "Got it",
             ["AdminWarning"] = "This unsigned program has administrator rights. With them it can switch off any protection, this one included. Are you sure you trust it?",
             ["NotRunning"] = "FABX is not running",
-            ["NotSigned"] = "not signed",
-            ["TriedToOpenFormat"] = "Tried to open: {0}",
-            ["TimeFormat"] = "Time: {0}",
-            ["BrowserDebugFormat"] = "{0} opened {1} hidden to read your cookies",
-            ["QuarantinedChildFormat"] = "{0} (without internet) tried to use {1}",
+            ["NotSigned"] = "Not signed",
+            ["TriedToOpenFormat"] = "Tried to open: {0}. It stays frozen until you decide.",
+            ["TriedToOpenDecoyFormat"] = "Tried to open a decoy: {0}. There was no data of yours in it. It stays frozen until you decide.",
+            ["BrowserDebugFormat"] = "{0} opened {1} hidden to read your cookies. They stay frozen until you decide.",
+            ["QuarantinedChildFormat"] = "{0} (without internet) tried to use {1}.",
             ["MoreAlertsOne"] = "and 1 more alert",
             ["MoreAlertsFormat"] = "and {0} more alerts",
             ["ReasonLabel"] = "Reason",
             ["MembersLabel"] = "Frozen programs",
-            ["HistoryTitle"] = "FABX history",
             ["TabHistory"] = "History",
             ["TabApprovals"] = "Approvals",
             ["ColDate"] = "Date",
             ["ColWhat"] = "What happened",
             ["ColProgram"] = "Program",
             ["ColResource"] = "Resource",
-            ["ColKind"] = "Type",
+            ["ColResult"] = "Result",
+            ["ResultFrozen"] = "Frozen",
+            ["ResultNotFrozen"] = "Not frozen",
+            ["ResultClosed"] = "Closed",
+            ["ResultOnlyWarned"] = "Alert only",
+            ["HistoryEmpty"] = "What FABX does will show here.",
+            ["ApprovalsIntro"] = "Programs you have let run. If you remove one, FABX will warn you when it does the same again.",
+            ["ApprovalsEmpty"] = "There are none.",
+            ["ColKind"] = "Permission",
             ["ColDetail"] = "Detail",
             ["RemoveApproval"] = "Remove approval",
             ["Export"] = "Export…",
@@ -421,6 +460,7 @@ namespace Fabx.Ui
             ["LabelProgram"] = "Program",
             ["LabelPath"] = "Path",
             ["LabelSigner"] = "Signature",
+            ["LabelTime"] = "Time",
             ["LabelHash"] = "SHA-256",
             ["ConfirmReleaseTitle"] = "Let this program run?",
             ["ConfirmAdminTitle"] = "Trust this program with administrator rights?",
@@ -443,7 +483,7 @@ namespace Fabx.Ui
             ["TrayAttentionOne"] = "FABX — 1 alert",
             ["TrayAttentionFormat"] = "FABX — {0} alerts",
             ["MenuPendingAlertsFormat"] = "Pending alerts ({0})",
-            ["MenuHistory"] = "History and approvals",
+            ["MenuHistory"] = "History",
             ["MenuExit"] = "Exit the tray",
             ["ActionFailed"] = "That could not be done. Check the history or try again.",
             ["ApproveLaunchFailed"] = "The approval helper (FABX.Approve.exe) could not be opened. Reinstall FABX.",
@@ -454,8 +494,8 @@ namespace Fabx.Ui
             ["ApproveChanged"] = "The program has changed since the alert. Nothing was done: open it again from the FABX tray.",
             ["ApproveMaybeDoneFormat"] = "FABX did not answer ({0}). It may have been done: check the history before trying again.",
             ["ApproveAlreadyOpen"] = "A confirmation is already open. Finish with it first.",
-            ["InvalidSignature"] = "invalid signature",
-            ["ValidSignatureNoName"] = "valid signature (no name)",
+            ["InvalidSignature"] = "Invalid signature",
+            ["ValidSignatureNoName"] = "Valid signature (no name)",
             ["ApproveSubjectGone"] = "The program of this alert is gone. Nothing was done: close it from the FABX tray.",
             ["ApiFailedFormat"] = "{0} failed (code {1})",
             ["ApproveUnsafeEnvironmentFormat"] = "The approval helper does not run with .NET debugging variables in its environment: {0}. Nothing was done.",
@@ -472,35 +512,35 @@ namespace Fabx.Ui
             ["RoleLauncher"] = "what started it",
             ["RoleChild"] = "started by it",
             ["DetailsName"] = "Details",
-            ["DashProtectedHeadline"] = "You are protected",
-            ["DashProtectedDetail"] = "FABX instantly freezes anything that tries to steal your passwords, cookies and sessions.",
-            ["DashAttentionHeadline"] = "Needs your attention",
+            ["DashProtectedHeadline"] = "Protected",
+            ["DashProtectedDetail"] = "No programs frozen.",
             ["DashFrozenOne"] = "1 program frozen",
             ["DashFrozenFormat"] = "{0} programs frozen",
-            ["DashWaitsOne"] = " waits for your decision.",
-            ["DashWaitsMany"] = " wait for your decision.",
             ["DashOfflineHeadline"] = "FABX is not running",
             ["DashOfflineDetail"] = "Without its service, FABX does not protect this PC. Restart the PC; if it stays like this, install FABX again.",
             ["DashReview"] = "Review",
-            ["CardDecoys"] = "Decoys",
-            ["CardDecoysValueFormat"] = "{0} active",
-            ["CardDecoysValueOne"] = "1 active",
-            ["CardDecoysDetail"] = "Trap files where stealers look.",
-            ["CardFiles"] = "Your files",
-            ["CardFilesValueFormat"] = "{0} watched",
-            ["CardFilesValueOne"] = "1 watched",
-            ["CardFilesDetail"] = "Passwords, sessions and wallets of your programs.",
-            ["CardBrowsers"] = "Browsers",
-            ["CardBrowsersValue"] = "Watched",
-            ["CardBrowsersDetail"] = "If an unsigned program drives your browser to steal cookies, it is frozen.",
-            ["CardFreezing"] = "Freezing",
-            ["CardFreezingOn"] = "Instant",
-            ["CardFreezingDetailOn"] = "Unsigned programs that touch your secrets are frozen; signed ones only warn.",
-            ["ChipOn"] = "On",
-            ["ChipNoData"] = "No data",
-            ["RecentTitle"] = "Recent activity",
-            ["RecentEmpty"] = "No recent activity.",
-            ["DashFooterFormat"] = "FABX {0} · Fake Antivirus Blocker by Xia",
+            ["DashWaits"] = "It stays frozen until you decide.",
+            ["DashWaitMany"] = "They stay frozen until you decide.",
+            ["WatchTitle"] = "What it watches",
+            ["WatchFiles"] = "Passwords and sessions",
+            ["WatchFilesDetail"] = "From your browsers, programs and wallets",
+            ["WatchFilesOne"] = "1 file",
+            ["WatchFilesFormat"] = "{0} files",
+            ["WatchDecoys"] = "Trap files",
+            ["WatchDecoysDetail"] = "Decoys where stealers look",
+            ["WatchDecoysOne"] = "1 placed",
+            ["WatchDecoysFormat"] = "{0} placed",
+            ["WatchBrowsers"] = "Browsers",
+            ["WatchBrowsersDetail"] = "That nobody drives them in secret",
+            ["WatchBrowsersValue"] = "Watched",
+            ["NoData"] = "No data",
+            ["RecentTitle"] = "Latest alerts",
+            ["RecentEmpty"] = "No alerts yet.",
+            ["RecentAll"] = "See all",
+            ["PageStatus"] = "Status",
+            ["PageSettings"] = "Settings",
+            ["MenuName"] = "Menu",
+            ["VersionFormat"] = "Version {0}",
             ["UpdateAvailableFormat"] = "There is a new version: FABX {0}",
             ["UpdateNow"] = "Update",
             ["UpdateDownloadingFormat"] = "Downloading FABX {0}… {1}%",
@@ -511,7 +551,14 @@ namespace Fabx.Ui
             ["UpdateRetry"] = "Try again",
             ["UpdateNoticeFormat"] = "You have {0}. Press Update: FABX downloads and installs it.",
             ["MenuUpdateFormat"] = "Update to FABX {0}",
-            ["MenuUpdateNotices"] = "Tell me about new versions",
+            ["SettingsUpdates"] = "New versions",
+            ["SettingsNotices"] = "Tell me when there is a new version",
+            ["SettingsNoticesDetail"] = "FABX asks GitHub once a day which is the latest. It sends nothing about you. The change applies to every user of this PC.",
+            ["SettingsAbout"] = "About FABX",
+            ["AboutVersion"] = "Version",
+            ["AboutName"] = "Full name",
+            ["AboutCode"] = "Source code",
+            ["AboutLicense"] = "License",
         };
 
         // After the maps: static initializers run in textual order.

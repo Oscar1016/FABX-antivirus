@@ -53,13 +53,12 @@ namespace Fabx.Ui.Tests
             return main;
         }
 
-        private static HistoryWindow History(Texts t, Theme? theme = null)
+        private static MainWindow Page(Texts t, MainPage page, Theme? theme = null, string level = "protected")
         {
-            var history = new HistoryWindow(t, theme);
-            history.SetData(
-                new[] { new HistoryEntry { TimeUtc = DashboardSamples.Now, Verdict = "Freeze", Reason = "motivo", ImagePath = @"C:\a.exe" } },
-                new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "a.exe", Signer = "Acme" } });
-            return history;
+            var main = Main(t, level, theme);
+            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals());
+            main.ShowPage(page);
+            return main;
         }
 
         private static IEnumerable<Func<Texts, Form>> EveryWindow() => new Func<Texts, Form>[]
@@ -70,7 +69,13 @@ namespace Fabx.Ui.Tests
             t => new ConfirmWindow(ConfirmView.ForRelease(GalleryTests.Group(FreezeKind.BrowserDebug), t), t),
             t => new MessageWindow(t.ApproveNotPending, t),
             t => new InfoToast("Hack Launcher.exe", t.ApproveLaunchFailed, t, t.Understood),
-            t => History(t),
+            t => Page(t, MainPage.History),
+            t => Page(t, MainPage.Approvals),
+            t => Page(t, MainPage.Approvals, level: "offline"),
+            t => Page(t, MainPage.Settings),
+            t => Page(t, MainPage.Settings, level: "offline"),
+            t => new MainWindow(t),
+            t => Main(t, "update-failed"),
             t => Main(t),
             t => Main(t, "offline"),
         };
@@ -148,26 +153,21 @@ namespace Fabx.Ui.Tests
             ShowOffScreen(alert);
             var dpi = alert.DeviceDpi / 96f;
             int Twice(int logical) => (int)Math.Round(logical * 2 * dpi);
-            Assert.Equal(18f, alert.Font.SizeInPoints);
+            Assert.Equal(19.5f, alert.Font.SizeInPoints);
             var allow = Named(alert, t.ItsMine);
-            Assert.Equal(Twice(8), allow.Padding.Left);
+            Assert.Equal(Twice(15), allow.Padding.Left);
             Assert.Equal(Twice(16), allow.Image!.Width);
-            Assert.InRange(alert.Descendants<TextBox>().Single().Width, Twice(380) - 2, Twice(380));   // its border is not scaled
-            Assert.Equal(Twice(350), alert.Descendants<Label>().Single(l => l.Text == t.AlertTitle).MaximumSize.Width);
+            Assert.InRange(alert.Descendants<TextBox>().Single().Width, Twice(460) - 2, Twice(460));   // its border is not scaled
+            Assert.Equal(27f, alert.Descendants<Label>().First().Font.SizeInPoints);
 
             using var toast = new InfoToast("a", "b", t, t.Understood);
             ShowOffScreen(toast);
-            Assert.InRange(toast.Width, Twice(440), Twice(500));
-
-            using var history = History(t);
-            ShowOffScreen(history);
-            Assert.True(history.ClientSize == new Size(Twice(820), Twice(480)) || AtWindowsLimit(history), "history " + history.ClientSize);
+            Assert.InRange(toast.Width, Twice(360), Twice(420));
 
             using var main = Main(t);
             ShowOffScreen(main);
-            // The window's own fonts, which the painting uses too: the headline is 13 pt at 100 %.
-            Assert.Contains(main.Descendants<Label>(), l => l.Font.SizeInPoints == 26f);
-            Assert.True((main.ClientSize.Width >= Twice(820) && main.ClientSize.Height >= Twice(600)) || AtWindowsLimit(main), "main window " + main.ClientSize);
+            Assert.Contains(main.Descendants<Label>(), l => l.Font.SizeInPoints == 30f);   // the state: 15 pt at 100 %
+            Assert.True(main.ClientSize == new Size(Twice(880), Twice(580)) || AtWindowsLimit(main), "main window " + main.ClientSize);
         });
 
         /// <summary>
@@ -197,10 +197,12 @@ namespace Fabx.Ui.Tests
                     var parent = control.Parent!.DisplayRectangle;
                     Assert.True(control.Left >= 0 && control.Top >= 0 && control.Right <= parent.Right && control.Bottom <= parent.Bottom,
                         what + " sticks out of " + parent);
+                    if (control is ScrollableControl { AutoScroll: true } page && !AtWindowsLimit(form))
+                        Assert.False(page.VerticalScroll.Visible || page.HorizontalScroll.Visible, what + " needs no scroll bars at its usual size");
                     if (control is Label { AutoSize: true } or ButtonBase)
                         Assert.True(control.Width >= control.PreferredSize.Width && control.Height >= control.PreferredSize.Height,
                             what + " is smaller than " + control.PreferredSize);
-                    if (control is Panel && control.AccessibleRole == AccessibleRole.Grouping)
+                    if (control is TextLabel || (control is Panel && control.AccessibleRole == AccessibleRole.Grouping))
                         Assert.True(control.Height >= control.GetPreferredSize(new Size(control.Width, 0)).Height,
                             what + " is lower than what it draws, " + control.GetPreferredSize(new Size(control.Width, 0)));
                 }
@@ -246,7 +248,7 @@ namespace Fabx.Ui.Tests
             ShowOffScreen(alert, () => sounds++);
             Assert.Equal("FABX — " + view.Title, alert.Text);
             Assert.Equal(AccessibleRole.Alert, alert.AccessibleRole);
-            foreach (var line in view.Lines) Assert.Contains(line, alert.AccessibleDescription);
+            foreach (var fact in view.Facts) Assert.Contains(fact[0].Text + ": " + fact[1].Text, alert.AccessibleDescription);
             Assert.Contains(view.Warning!, alert.AccessibleDescription);
             Assert.Equal(new[] { AccessibleEvents.SystemAlert }, alert.Announced);
             alert.Hide();
@@ -360,19 +362,17 @@ namespace Fabx.Ui.Tests
             var panels = main.Descendants<Panel>().Where(p => p.AccessibleRole == AccessibleRole.Grouping).ToList();
             var recent = panels.Single(p => p.AccessibleName!.StartsWith(t.RecentTitle));
             foreach (var row in view.Recent)
-            {
-                Assert.Contains(row.Text, recent.AccessibleName);
-                Assert.Contains(row.TimeText, recent.AccessibleName);
-            }
-            foreach (var card in view.Cards)
-                Assert.Contains($"{card.Title}: {card.Value}. {card.Chip}.", panels.Single(p => p.AccessibleName!.StartsWith(card.Title + ":")).AccessibleName);
+                foreach (var cell in row) Assert.Contains(cell.Text, recent.AccessibleName);
+            var watched = panels.Single(p => p.AccessibleName!.StartsWith(t.WatchTitle));
+            foreach (var row in view.Watched) Assert.Contains(string.Join(", ", row.Select(c => c.Text)), watched.AccessibleName);
+            Assert.Contains(panels, p => p.AccessibleName == $"FABX: {view.Headline}. {view.Detail}");
 
             main.Announced.Clear();
             main.SetData(view);
             Assert.DoesNotContain(AccessibleEvents.NameChange, main.Announced);
             main.SetData(DashboardSamples.View("offline", t));
             Assert.Contains(AccessibleEvents.NameChange, main.Announced);
-            Assert.Contains(t.RecentEmpty, recent.AccessibleName);
+            Assert.Contains(t.NoData, recent.AccessibleName);
         });
 
         [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]
@@ -388,44 +388,53 @@ namespace Fabx.Ui.Tests
             Assert.Equal(t.NeedsUacHint, Named(alert, t.ItsMine).AccessibleDescription);
             Assert.Null(Named(alert, t.CloseAndQuarantine).AccessibleDescription);
             Assert.Equal(t.DetailsName, alert.Descendants<TextBox>().Single().AccessibleName);
-            using var history = History(t);
-            Assert.Equal(new[] { t.TabHistory, t.TabApprovals }, history.Descendants<ListView>().Select(l => l.AccessibleName).ToArray());
+            using var main = Main(t);
+            Assert.Equal(new[] { t.TabHistory, t.TabApprovals }, main.Descendants<ListView>().Select(l => l.AccessibleName).ToArray());
+            Assert.Equal(t.SettingsNoticesDetail, main.Descendants<CheckBox>().Single().AccessibleDescription);
         });
 
-        // ---- history tabs ----
+        // ---- the menu ----
 
         [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]
-        public void History_tabs_expose_the_selection_and_the_tab_order_reads_in_order(string culture) => Sta(culture, t =>
+        public void The_menu_exposes_the_page_and_the_tab_order_reads_in_order(string culture) => Sta(culture, t =>
         {
             using var env = new FakeEnvironment();
-            using var history = History(t);
-            ShowOffScreen(history);
-            var tabs = history.Descendants<RadioButton>().ToList();
-            Assert.Equal(new[] { t.TabHistory, t.TabApprovals }, tabs.Select(r => r.Text).ToArray());
-            Assert.All(tabs, r => Assert.Equal(Appearance.Button, r.Appearance));
-            Assert.True(tabs[0].Checked && tabs[0].Font.Bold && !tabs[1].Font.Bold, "the selection shows in more than colour");
+            using var main = Page(t, MainPage.Approvals);
+            ShowOffScreen(main);
+            Assert.All(main.Descendants<RadioButton>(), r => Assert.Equal(AccessibleRole.RadioButton, r.AccessibilityObject.Role));
+            Assert.True(MenuOf(main, t.TabApprovals).Checked);
 
-            var approvals = history.Descendants<ListView>().Last();
-            tabs[1].Checked = true;
-            Assert.True(approvals.Visible);
-            Assert.True(tabs[1].Font.Bold && !tabs[0].Font.Bold);
-
-            history.SelectApproval(0);
-            var order = new List<string>();
-            Control current = tabs[1];
-            for (var i = 0; i < 3; i++)
+            string[] After(Control current, int steps)
             {
-                FocusOn(history, current);
-                Assert.True(history.SelectNextControl(current, true, true, true, true));
-                current = history.ActiveControl!;
-                order.Add(current is ListView ? "list" : current.Text);
+                var order = new List<string>();
+                for (var i = 0; i < steps; i++)
+                {
+                    FocusOn(main, current);
+                    Assert.True(main.SelectNextControl(current, true, true, true, true));
+                    current = main.ActiveControl!;
+                    order.Add(current is ListView ? "list" : current.Text);
+                }
+                return order.ToArray();
             }
-            Assert.Equal(new[] { "list", t.RemoveApproval, t.Close }, order.ToArray());
-            tabs[0].Checked = true;
-            var first = history.Descendants<ListView>().First();
-            FocusOn(history, first);
-            history.SelectNextControl(first, true, true, true, true);
-            Assert.Equal(t.Export, history.ActiveControl!.Text);
+            main.SelectApproval(0);
+            Assert.Equal(new[] { "list", t.RemoveApproval }, After(MenuOf(main, t.TabApprovals), 2));
+            main.ShowPage(MainPage.History);
+            Assert.Equal(new[] { "list", t.Export }, After(MenuOf(main, t.TabHistory), 2));
+            main.ShowPage(MainPage.Status);
+            main.SetData(DashboardSamples.View("update-failed", t));
+            Assert.Equal(new[] { t.DashReview, t.UpdateRetry, t.RecentAll }, After(MenuOf(main, t.PageStatus), 3));
+        });
+
+        [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]
+        public void The_arrow_keys_go_through_the_menu(string culture) => Sta(culture, t =>
+        {
+            using var env = new FakeEnvironment();
+            using var main = Page(t, MainPage.Status);
+            ShowOffScreen(main);
+            FocusOn(main, MenuOf(main, t.PageStatus));
+            Press(MenuOf(main, t.PageStatus), Keys.Down);
+            Assert.Equal(MainPage.History, main.Page);
+            Assert.True(MenuOf(main, t.TabHistory).Focused);
         });
 
         // ---- focus ----
@@ -434,25 +443,23 @@ namespace Fabx.Ui.Tests
         {
             using var bitmap = new Bitmap(control.Width, control.Height);
             control.DrawToBitmap(bitmap, new Rectangle(Point.Empty, control.Size));
-            return bitmap.GetPixel(1, control.Height / 2);
+            return bitmap.GetPixel(1, control.Height - 1 - control.Height / 4);
         }
 
         [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]
-        public void The_keyboard_focus_is_visible_on_buttons_links_and_tabs(string culture) => Sta(culture, t =>
+        public void The_keyboard_focus_is_visible_on_everything_that_takes_it(string culture) => Sta(culture, t =>
         {
             using var env = new FakeEnvironment();
             foreach (var theme in new[] { Theme.Light, Theme.Dark })
             {
-                var forms = new Form[] { Alert(t, theme), History(t, theme), Main(t, "attention", theme) };
+                var forms = new Form[] { Alert(t, theme), Page(t, MainPage.History, theme), Page(t, MainPage.Settings, theme), Main(t, "attention", theme) };
                 foreach (var form in forms)
                 {
                     ShowOffScreen(form);
                     foreach (var control in form.Descendants<Control>().Where(c => c is ButtonBase or LinkLabel && c.Visible && c.CanSelect).ToList())
                     {
                         FocusOn(form, control);
-                        // On the header's gradient the ring takes the header's text colour.
-                        var onHeader = form is MainWindow && control is Button;
-                        Assert.Equal((onHeader ? theme.HeaderFore : theme.Fore).ToArgb(), Edge(control).ToArgb());
+                        Assert.Equal(theme.Fore.ToArgb(), Edge(control).ToArgb());
                     }
                     form.Dispose();
                 }
@@ -493,9 +500,6 @@ namespace Fabx.Ui.Tests
             Assert.True(theme.IsHighContrast);
             foreach (var p in typeof(Theme).GetProperties().Where(p => p.PropertyType == typeof(Color)))
                 Assert.True(((Color)p.GetValue(theme)!).IsSystemColor, p.Name + " is a system colour");
-            Assert.Equal(theme.Header, theme.HeaderEnd);
-            Assert.Equal(theme.HeaderWarn, theme.HeaderWarnEnd);
-            Assert.Equal(theme.HeaderOff, theme.HeaderOffEnd);
         }
 
         [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]

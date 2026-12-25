@@ -158,6 +158,7 @@ namespace Fabx.Ui.Tests
             Assert.Equal(FlatStyle.Flat, allow.FlatStyle);
             Assert.NotNull(allow.Image);
             Assert.Equal(allow.LogicalToDeviceUnits(16), allow.Image!.Width);
+            Assert.True(allow.PreferredSize.Width >= allow.Image.Width + TextRenderer.MeasureText(allow.Text, allow.Font, Size.Empty, TextFormatFlags.NoPadding).Width, "there is room for the shield and the words");
             Assert.Equal(Theme.Dark.ButtonBack, allow.BackColor);
             Assert.Null(alert.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine).Image);
             _ = alert.Handle;
@@ -179,50 +180,52 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void Captions_say_FABX_and_what_and_headings_are_large_with_a_glyph(string culture) => Sta(culture, t =>
+        public void Captions_say_FABX_and_what_and_the_heading_names_the_program(string culture) => Sta(culture, t =>
         {
-            var decoy = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t, Theme.Light);
-            Assert.Equal("FABX — " + t.AlertTitle, decoy.Text);
-            var heading = decoy.Descendants<Label>().Single(l => l.Text == t.AlertTitle);
-            Assert.Equal(12f, heading.Font.SizeInPoints);
+            var view = FreezeAlertView.From(Group(FreezeKind.Decoy), t);
+            Assert.Equal(t.AlertTitleOf("x.exe"), view.Title);
+            var decoy = new AlertWindow(view, t, Theme.Light);
+            Assert.Equal("FABX — " + view.Title, decoy.Text);
+            var heading = decoy.Descendants<Label>().Single(l => l.Text == view.Title);
+            Assert.Equal(13.5f, heading.Font.SizeInPoints);
             Assert.Equal(Theme.Light.Fore, heading.ForeColor);
-            var glyph = decoy.Descendants<PictureBox>().Single();
-            Assert.NotNull(glyph.Image);
-            Assert.Equal(decoy.LogicalToDeviceUnits(20), glyph.Image.Width);
-            Assert.True(ReferenceEquals(glyph.Parent, heading.Parent));
+            Assert.Contains(decoy.Descendants<Panel>(), p => p.BackColor == Theme.Light.Danger && p.Height == decoy.LogicalToDeviceUnits(3));   // the red line
+            Assert.Empty(decoy.Descendants<PictureBox>());
             decoy.Dispose();
 
             var admin = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.AdminRun), t), t, Theme.Light);
-            Assert.Equal(Theme.Light.Danger, admin.Descendants<Label>().Single(l => l.Text == t.AlertTitle).ForeColor);
+            Assert.Equal(Theme.Light.Danger, admin.Descendants<Label>().Single(l => l.Text == t.AdminWarning).ForeColor);
             admin.Dispose();
 
-            var confirm = new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t, Theme.Light);
+            var confirmView = ConfirmView.ForRelease(Group(FreezeKind.Decoy), t);
+            var confirm = new ConfirmWindow(confirmView, t, Theme.Light);
             Assert.StartsWith("FABX — ", confirm.Text);
-            var confirmHeading = confirm.Descendants<Label>().Single(l => l.Text == ConfirmView.ForRelease(Group(FreezeKind.Decoy), t).Title);
-            Assert.Equal(12f, confirmHeading.Font.SizeInPoints);
-            Assert.NotNull(confirm.Descendants<PictureBox>().Single().Image);
+            Assert.Equal(13.5f, confirm.Descendants<Label>().Single(l => l.Text == confirmView.Title).Font.SizeInPoints);
             confirm.Dispose();
 
             var toast = new InfoToast("x.exe", "b", t, theme: Theme.Light);
-            Assert.Equal(12f, toast.Descendants<Label>().Single(l => l.Text == "x.exe").Font.SizeInPoints);
+            Assert.Equal(Theme.StrongFontName, toast.Descendants<Label>().Single(l => l.Text == "x.exe").Font.Name);
             toast.Dispose();
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void AlertWindow_has_the_details_link_at_the_left_and_the_decisions_right_on_one_row(string culture) => Sta(culture, t =>
+        public void AlertWindow_has_the_details_link_at_the_left_and_the_decisions_right_in_a_bar(string culture) => Sta(culture, t =>
         {
-            var form = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t);
+            var form = new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t, Theme.Light);
             ShowOffScreen(form);
             var link = form.Descendants<LinkLabel>().Single(l => l.Text == t.ViewDetails);
             var block = form.Descendants<Button>().Single(b => b.Text == t.CloseAndQuarantine);
             var allow = form.Descendants<Button>().Single(b => b.Text == t.ItsMine);
-            Assert.True(ScreenX(link) < ScreenX(block));
-            Assert.True(ScreenX(block) < ScreenX(allow));   // blocking first, then the approval
+            Assert.True(ScreenX(link) < ScreenX(allow));
+            Assert.True(ScreenX(allow) < ScreenX(block));   // the main one last, at the corner
             Assert.Equal(ScreenY(block), ScreenY(allow));
             Assert.True(Math.Abs(ScreenY(link) + link.Height / 2 - (ScreenY(block) + block.Height / 2)) <= block.Height / 2);
-            var row = link.Parent;   // the row that holds the link and the buttons
-            var rowRight = ScreenX(row) + row.Width;
-            Assert.True(rowRight - (ScreenX(allow) + allow.Width) <= allow.LogicalToDeviceUnits(16), "the buttons are right aligned");
+            var bar = link.Parent!;
+            Assert.Same(bar, block.Parent);
+            Assert.Equal(Theme.Light.Side, bar.BackColor);
+            Assert.Equal(form.ClientSize.Width, bar.Width);   // across the whole window
+            Assert.Equal(form.ClientSize.Height, bar.Bottom);
+            Assert.Equal(bar.Padding.Right, bar.Width - block.Right);
 
             // The link still shows and hides the details.
             var details = form.Descendants<TextBox>().Single();
@@ -240,8 +243,8 @@ namespace Fabx.Ui.Tests
             var chosen = new List<string>();
             form.Chosen += chosen.Add;
             Assert.Contains(form.Descendants<Label>(), l => l.Text == "FABX");
-            var shield = form.Descendants<PictureBox>().Single();
-            Assert.Equal(shield.LogicalToDeviceUnits(16), shield.Image.Width);
+            var logo = form.Descendants<PictureBox>().Single();
+            Assert.Equal(logo.LogicalToDeviceUnits(16), logo.Image.Width);
             var cross = form.Descendants<Button>().Single(b => b.Text == "\u00D7");
             ShowOffScreen(form);
             typeof(Control).GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(cross, new object[] { EventArgs.Empty });
@@ -345,92 +348,153 @@ namespace Fabx.Ui.Tests
             Assert.Equal(new[] { Actions.Close }, chosen);
         });
 
-        private static HistoryWindow SampleHistory(Texts t)
+        // ---- the main window ----
+
+        /// <summary>The main window at this page, with two lines of history and two approvals.</summary>
+        private static MainWindow Sample(Texts t, MainPage page = MainPage.Status, Theme? theme = null)
         {
-            var form = new HistoryWindow(t);
-            form.SetData(
-                new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "motivo", ImagePath = @"C:\a.exe" }, new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "otro" } },
+            var form = new MainWindow(t, theme);
+            form.SetData(DashboardSamples.View("protected", t));
+            form.SetRecords(
+                new[] { new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "otro" }, new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "motivo", ImagePath = @"C:\a.exe" } },
                 new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "a.exe", Signer = "Acme" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } });
+            form.ShowPage(page);
             return form;
         }
 
-        [Theory, MemberData(nameof(Cultures))] // while Windows puts the rows in, the list changes size and has no rows to give yet
-        public void HistoryWindow_can_be_filled_before_it_is_shown(string culture) => Sta(culture, t =>
+        internal static ListView ListOf(Form form, string name) => form.Descendants<ListView>().Single(l => l.AccessibleName == name);
+        internal static RadioButton MenuOf(Form form, string name) => form.Descendants<RadioButton>().Single(r => r.Text == name);
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void The_menu_shows_one_page_at_a_time(string culture) => Sta(culture, t =>
         {
-            var form = new HistoryWindow(t);
-            form.SetData(
-                Enumerable.Range(0, 300).Select(i => new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "motivo " + i, ImagePath = @"C:\a.exe" }),
-                Enumerable.Range(0, 100).Select(i => new ApprovalView { Id = "a" + i, Kind = ApprovalKind.Resource, ExeName = "a" + i + ".exe", Signer = "Acme" }));
+            using var form = Sample(t);
             ShowOffScreen(form);
-            foreach (var list in form.Descendants<ListView>())
+            var names = new[] { t.PageStatus, t.TabHistory, t.TabApprovals, t.PageSettings };
+            Assert.Equal(names, form.Descendants<RadioButton>().Select(r => r.Text));
+            // Something only that page has.
+            var inside = new Control[]
             {
-                form.Descendants<RadioButton>().Single(r => r.Text == list.AccessibleName).Checked = true;
+                form.Descendants<LinkLabel>().Single(l => l.Text == t.RecentAll), ListOf(form, t.TabHistory), ListOf(form, t.TabApprovals), form.Descendants<CheckBox>().Single(),
+            };
+            for (var i = 0; i < names.Length; i++)
+            {
+                MenuOf(form, names[i]).Checked = true;
+                Application.DoEvents();
+                Assert.Equal((MainPage)i, form.Page);
+                Assert.Equal(inside.Select((_, j) => j == i), inside.Select(c => c.Visible));
+                Assert.Single(form.Descendants<RadioButton>(), r => r.Checked);
+            }
+            form.ShowPage(MainPage.Status);
+            Assert.True(MenuOf(form, t.PageStatus).Checked);
+            ClickLink((LinkLabel)inside[0]);
+            Assert.Equal(MainPage.History, form.Page);
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void The_box_of_the_notices_shows_what_the_service_says_and_only_asks_for_a_change(string culture) => Sta(culture, t =>
+        {
+            using var form = Sample(t, MainPage.Settings);
+            var chosen = new List<string>();
+            form.Chosen += chosen.Add;
+            ShowOffScreen(form);
+            var box = form.Descendants<CheckBox>().Single();
+            Assert.True(box is { Checked: true, Enabled: true });
+            box.AccessibilityObject.DoDefaultAction();
+            Assert.Equal(new[] { DashboardActions.Notices }, chosen);
+            Assert.True(box.Checked, "it changes when the service says so");
+
+            var status = DashboardSamples.Status("protected");
+            status.UpdateNoticesOff = true;
+            form.SetData(DashboardView.From(status, true, "", null, t, DashboardSamples.Now, "1.2.3"));
+            Assert.False(box.Checked);
+            form.SetData(DashboardView.From(null, false, t.ChannelTaken, null, t, DashboardSamples.Now, "1.2.3"));
+            Assert.False(box.Enabled);
+            Assert.Contains(form.Descendants<Label>(), l => l.Visible && l.Text == t.ChannelTaken);
+        });
+
+        [Theory, MemberData(nameof(Cultures))] // while Windows puts the rows in, the list changes size and has no rows to give yet
+        public void The_lists_can_be_filled_before_they_are_shown(string culture) => Sta(culture, t =>
+        {
+            var form = new MainWindow(t);
+            form.SetRecords(
+                Enumerable.Range(0, 300).Select(i => new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "LogOnly", Reason = "motivo " + i, ImagePath = @"C:\a.exe" }),
+                Enumerable.Range(0, 100).Select(i => new ApprovalView { Id = "a" + i, Kind = ApprovalKind.Resource, ExeName = "a" + i + ".exe", Signer = "Acme", CreatedUtc = DateTime.UtcNow }));
+            ShowOffScreen(form);
+            foreach (var (page, name, date) in new[] { (MainPage.History, t.TabHistory, 0), (MainPage.Approvals, t.TabApprovals, 2) })
+            {
+                form.ShowPage(page);
                 form.Size += new Size(40, 40);
                 Application.DoEvents();
-                var date = list.Columns[list.Columns.Count == 4 ? 0 : 2];
-                var row = list.Items[0].SubItems[date.Index];
-                Assert.True(date.Width >= TextRenderer.MeasureText(row.Text, form.Font).Width, "the date is cut");
+                var list = ListOf(form, name);
+                Assert.True(list.Columns[date].Width >= TextRenderer.MeasureText(list.Items[0].SubItems[date].Text, form.Font).Width, "the date is cut");
             }
             form.Close();
             form.Dispose();
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void HistoryWindow_opens_with_data_and_with_none(string culture) => Sta(culture, t =>
+        public void The_main_window_opens_with_data_and_with_none_at_every_page(string culture) => Sta(culture, t =>
         {
-            ShowOffScreenAndClose(new HistoryWindow(t));
-            var form = SampleHistory(t);
-            var chosen = new List<string>();
-            form.Chosen += chosen.Add;
-            _ = form.Handle;
-            form.SelectApproval(0);
-            Click(form.Descendants<Button>().First(b => b.Text == t.RemoveApproval));
-            Assert.Equal(new[] { Actions.RemoveApproval + ":a1" }, chosen);
-            ShowOffScreenAndClose(form);
+            foreach (MainPage page in Enum.GetValues(typeof(MainPage)))
+            {
+                var empty = new MainWindow(t);
+                empty.ShowPage(page);
+                ShowOffScreen(empty);
+                Assert.All(empty.Descendants<ListView>(), l => Assert.False(l.Visible));   // a sentence instead of an empty table
+                if (page == MainPage.History) Assert.Contains(empty.Descendants<Label>(), l => l.Visible && l.Text == t.HistoryEmpty);
+                if (page == MainPage.Approvals) Assert.Contains(empty.Descendants<Label>(), l => l.Visible && l.Text == t.ApprovalsEmpty);
+                empty.Close();
+                empty.Dispose();
+                ShowOffScreenAndClose(Sample(t, page));
+            }
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void HistoryWindow_keeps_the_selected_approval_when_the_data_is_replaced(string culture) => Sta(culture, t =>
+        public void An_approval_is_removed_with_its_button(string culture) => Sta(culture, t =>
         {
-            var form = SampleHistory(t);
-            _ = form.Handle;
+            using var form = Sample(t, MainPage.Approvals);
+            var chosen = new List<string>();
+            form.Chosen += chosen.Add;
+            ShowOffScreen(form);
+            var remove = form.Descendants<Button>().Single(b => b.Text == t.RemoveApproval);
+            Assert.False(remove.Enabled, "nothing is selected");
+            form.SelectApproval(0);
+            Assert.True(remove.Enabled);
+            Click(remove);
+            Assert.Equal(new[] { Actions.RemoveApproval + ":a1" }, chosen);
+
+            // While the service is away nothing can be decided, and the page says why.
+            form.SetData(DashboardView.From(null, false, t.NotRunning, null, t, DashboardSamples.Now, "1"));
+            Assert.False(remove.Enabled);
+            Assert.Contains(form.Descendants<Label>(), l => l.Visible && l.Text == t.NotRunning);
+            form.SetData(DashboardSamples.View("protected", t));
+            Assert.True(remove.Enabled);
+        });
+
+        [Theory, MemberData(nameof(Cultures))]
+        public void The_selected_approval_stays_selected_when_the_data_is_replaced(string culture) => Sta(culture, t =>
+        {
+            using var form = Sample(t, MainPage.Approvals);
+            ShowOffScreen(form);
             form.SelectApproval(1);
             Assert.Equal("a2", form.SelectedApprovalId);
 
             // The same data again, in another order: the selection follows the ids.
-            form.SetData(new HistoryEntry[0],
+            form.SetRecords(new HistoryEntry[0],
                 new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" }, new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "AB" } });
             Assert.Equal("a2", form.SelectedApprovalId);
-            Click(form.Descendants<Button>().First(b => b.Text == t.RemoveApproval));
 
             // What was selected is gone: nothing is selected (never another item).
-            form.SetData(new HistoryEntry[0], new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" } });
+            form.SetRecords(new HistoryEntry[0], new[] { new ApprovalView { Id = "a3", Kind = ApprovalKind.Network, ExeName = "c.exe" } });
             Assert.Null(form.SelectedApprovalId);
-            form.Dispose();
-        });
-
-        [Theory, MemberData(nameof(Cultures))] // deferred minor: while the service is away its buttons do nothing
-        public void HistoryWindow_buttons_are_disabled_while_offline(string culture) => Sta(culture, t =>
-        {
-            var form = SampleHistory(t);
-            _ = form.Handle;
-            Button B(string text) => form.Descendants<Button>().Single(b => b.Text == text);
-            form.SelectApproval(0);
-            Assert.True(B(t.RemoveApproval).Enabled);
-
-            form.SetOffline(t.NotRunning);
-            Assert.False(B(t.RemoveApproval).Enabled);
-            Assert.Contains(t.NotRunning, form.Text);
-
-            form.SetOffline(null);
-            Assert.True(B(t.RemoveApproval).Enabled);
-            form.Dispose();
+            Assert.False(form.Descendants<Button>().Single(b => b.Text == t.RemoveApproval).Enabled);
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void HistoryWindow_escape_closes(string culture) => Sta(culture, t =>
+        public void Escape_closes_the_main_window(string culture) => Sta(culture, t =>
         {
-            var form = SampleHistory(t);
+            var form = Sample(t);
             ShowOffScreen(form);
             Assert.True(PressEscape(form));
             Application.DoEvents();
@@ -438,38 +502,32 @@ namespace Fabx.Ui.Tests
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void HistoryWindow_columns_fit_their_content_and_the_last_one_fills_the_width(string culture) => Sta(culture, t =>
+        public void The_lists_fill_the_width_and_follow_the_window(string culture) => Sta(culture, t =>
         {
-            var form = SampleHistory(t);
+            using var form = Sample(t, MainPage.History);
             ShowOffScreen(form);
-            var list = form.Descendants<ListView>().First();
-
+            var list = ListOf(form, t.TabHistory);
             var dateText = TextRenderer.MeasureText("2026-12-08 18:30:00", form.Font).Width;
             Assert.True(list.Columns[0].Width >= dateText, "the date column shows the whole date");
             Assert.True(list.Columns[0].Width < form.LogicalToDeviceUnits(200), "...and is not wider than its content needs");
 
             int Filled() => list.Columns.Cast<ColumnHeader>().Sum(c => c.Width);
             Assert.True(Math.Abs(Filled() - list.ClientSize.Width) <= 2, $"columns {Filled()} vs list {list.ClientSize.Width}");
-            var before = list.Columns[list.Columns.Count - 1].Width;
+            var before = list.Columns[2].Width;
             form.ClientSize = new Size(form.ClientSize.Width + 300, form.ClientSize.Height);
             Application.DoEvents();
-            Assert.True(list.Columns[list.Columns.Count - 1].Width > before, "the last column grows with the window");
+            Assert.True(list.Columns[2].Width > before, "what happened gets the room there is");
             Assert.True(Math.Abs(Filled() - list.ClientSize.Width) <= 2);
-
-            foreach (var other in form.Descendants<ListView>().Skip(1))
-                Assert.True(Math.Abs(other.Columns.Cast<ColumnHeader>().Sum(c => c.Width) - other.ClientSize.Width) <= 2 || !other.Visible);
-            form.Close(); form.Dispose();
         });
 
         [Theory, MemberData(nameof(Cultures))]
-        public void HistoryWindow_shows_file_names_with_the_full_path_as_tooltip(string culture) => Sta(culture, t =>
+        public void The_history_shows_file_names_newest_first_with_the_whole_story_in_the_tooltip(string culture) => Sta(culture, t =>
         {
-            var form = SampleHistory(t);
-            var list = form.Descendants<ListView>().First();
+            using var form = Sample(t, MainPage.History);
+            var list = ListOf(form, t.TabHistory);
             Assert.True(list.ShowItemToolTips);
-            var item = list.Items.Cast<ListViewItem>().Single(i => i.ToolTipText == @"C:\a.exe");
-            Assert.Equal("a.exe", item.SubItems[2].Text);
-            form.Dispose();
+            Assert.Equal(new[] { "a.exe", "FABX" }, list.Items.Cast<ListViewItem>().Select(i => i.SubItems[1].Text));
+            Assert.Equal("Motivo\n" + @"C:\a.exe", list.Items[0].ToolTipText);
         });
 
         [Theory, MemberData(nameof(Cultures))]
@@ -505,7 +563,7 @@ namespace Fabx.Ui.Tests
             Click(yes);
             Click(cancel);
             Assert.Equal(new[] { Actions.Yes, Actions.Cancel }, chosen);
-            Assert.Contains(form.Descendants<Label>(), l => l.Text == view.Consequence && l.Font.Bold);
+            Assert.Contains(form.Descendants<Label>(), l => l.Text == view.Consequence && l.Font.Name == Theme.StrongFontName);
             ShowOffScreenAndClose(form);
         });
 
@@ -556,7 +614,7 @@ namespace Fabx.Ui.Tests
             {
                 ("alert", () => new AlertWindow(FreezeAlertView.From(Group(FreezeKind.Decoy), t), t)),
                 ("info toast", () => new InfoToast("a", "b", t, "c")),
-                ("history", () => SampleHistory(t)),
+                ("history", () => Sample(t, MainPage.History)),
                 ("confirm", () => new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t)),
                 ("message", () => new MessageWindow(t.ApproveNotPending, t)),
             };
@@ -583,7 +641,13 @@ namespace Fabx.Ui.Tests
                 var form = new MainWindow(t, Theme.Light);
                 ShowOffScreen(form);
                 foreach (var level in DashboardSamples.Names)
-                    for (var i = 0; i < 2; i++) form.SetData(DashboardSamples.View(level, t));
+                    for (var i = 0; i < 2; i++)
+                    {
+                        form.SetData(DashboardSamples.View(level, t));
+                        form.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals());
+                        form.ShowPage((MainPage)((int)(form.Page + 1) % 4));
+                        Application.DoEvents();
+                    }
                 form.Close();
                 form.Dispose();
             }
@@ -603,17 +667,23 @@ namespace Fabx.Ui.Tests
             main.ActivateOnShow = false;
             main.Show();
             main.ClientSize = main.MinimumSize;
-            foreach (var (level, buttons) in new[] { ("update-failed", 2), ("attention", 1) })   // the header's action, and "Reintentar"
+            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals());
+            // The state's action, and "Reintentar"; the button of each list; none in the settings.
+            foreach (var (level, page, buttons) in new[]
             {
+                ("update-failed", MainPage.Status, 2), ("attention", MainPage.Status, 1), ("protected", MainPage.History, 1), ("offline", MainPage.Approvals, 1), ("offline", MainPage.Settings, 0),
+            })
+            {
+                main.ShowPage(page);
                 main.SetData(DashboardSamples.View(level, t));
                 main.PerformLayout();
                 Application.DoEvents();
                 foreach (var child in main.Descendants<Control>())
                 {
                     if (!child.Visible || child.Parent == null) continue;
-                    var parent = child.Parent.ClientSize;
-                    Assert.True(child.Left >= 0 && child.Top >= 0 && child.Right <= parent.Width && child.Bottom <= parent.Height,
-                        $"{level}: {child.GetType().Name} '{child.Text}' {child.Bounds} sticks out of {parent}");
+                    var parent = child.Parent.DisplayRectangle;
+                    Assert.True(child.Left >= parent.Left && child.Top >= parent.Top && child.Right <= parent.Right && child.Bottom <= parent.Bottom,
+                        $"{level}, {page}: {child.GetType().Name} '{child.Text}' {child.Bounds} sticks out of {parent}");
                 }
                 Assert.Equal(buttons, main.Descendants<Button>().Count(b => b.Visible));
             }
@@ -636,7 +706,7 @@ namespace Fabx.Ui.Tests
             Click(update);
             Assert.Equal(new[] { DashboardActions.Update }, chosen);
 
-            var view = DashboardView.From(DashboardSamples.Status("protected"), true, "", t, DashboardSamples.Now, "1.2.3", DashboardSamples.Update(t, w => { w.Begin(); w.Downloaded(43); }));
+            var view = DashboardView.From(DashboardSamples.Status("protected"), true, "", null, t, DashboardSamples.Now, "1.2.3", DashboardSamples.Update(t, w => { w.Begin(); w.Downloaded(43); }));
             main.SetData(view);
             Assert.DoesNotContain(main.Descendants<Button>(), b => b.Visible);   // nothing to press twice
             Assert.Contains(main.Descendants<Label>(), l => l.Visible && l.Text == t.UpdateDownloading("1.3.0", 43));

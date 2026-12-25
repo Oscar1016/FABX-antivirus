@@ -13,6 +13,27 @@ namespace Fabx.Ui.Tests
 
         public static readonly string[] Names = { "protected", "attention", "offline", "update", "update-failed" };
 
+        /// <summary>A few days of history, oldest first: a thief caught, two warnings and what FABX writes down for itself.</summary>
+        public static List<HistoryEntry> History() => new()
+        {
+            Entry(-3000, Verdict.LogOnly, Reasons.DecoyCreated.With("cartera Exodus"), null),
+            Entry(-2990, Verdict.LogOnly, Reasons.UpdateNoticesOn.With(), null),
+            Entry(-1500, Verdict.AlertOnly, Reasons.SignedDecoy.With("Acme Software", "cartera Exodus"), @"C:\Program Files\Acme\Backup.exe"),
+            Entry(-40, Verdict.LogOnly, Reasons.UnsignedStart.With(), @"C:\Users\ana\Downloads\Hack Launcher.exe"),
+            Entry(-18, Verdict.Freeze, Reasons.DecoyOpened.With("contraseñas de Chromium"), @"C:\Users\ana\Downloads\Hack Launcher.exe", @"C:\Users\ana\AppData\Local\Chromium\User Data\Default\Login Data"),
+            Entry(-18, Verdict.Freeze, Reasons.ChildOfFrozen.With(), @"C:\Windows\System32\conhost.exe"),
+            Entry(-7, Verdict.AlertOnly, Reasons.SignedGuarded.With("Acme Software", "contraseñas de Chrome"), @"C:\Program Files\Acme\Backup.exe", @"C:\Users\ana\AppData\Local\Google\Chrome\User Data\Default\Login Data"),
+        };
+
+        private static HistoryEntry Entry(int minutes, Verdict verdict, ReasonText reason, string? path, string? resource = null) =>
+            new() { TimeUtc = Now.AddMinutes(minutes), Verdict = verdict.ToString(), Reason = reason.Es, Code = reason.Code, Args = reason.Args, ImagePath = path, Resource = resource };
+
+        public static List<ApprovalView> Approvals() => new()
+        {
+            new ApprovalView { Id = "a1", Kind = Fabx.Core.State.ApprovalKind.Resource, ExeName = "Tool.exe", Signer = "Acme Software", Resource = "contraseñas de Chrome", CreatedUtc = Now.AddDays(-1) },
+            new ApprovalView { Id = "a2", Kind = Fabx.Core.State.ApprovalKind.Resource, Sha256 = "9F2C41D7A0B35E86C1D4F7A92B6E03C85A17D4E9B2F60C38A1D5E7F94B20C6A3", CreatedUtc = Now.AddDays(-2) },
+        };
+
         public static List<AlertView> Alerts(int count) => Enumerable.Range(0, count).Select(i =>
         {
             var reason = i % 2 == 0
@@ -41,11 +62,11 @@ namespace Fabx.Ui.Tests
 
         public static DashboardView View(string name, Texts t) => name switch
         {
-            "offline" => DashboardView.From(null, false, t.NotRunning, t, Now, Version),
-            "update" => DashboardView.From(Status("protected"), true, t.NotRunning, t, Now, Version, Update(t, _ => { })),
+            "offline" => DashboardView.From(null, false, t.NotRunning, null, t, Now, Version),
+            "update" => DashboardView.From(Status("protected"), true, t.NotRunning, History(), t, Now, Version, Update(t, _ => { })),
             // The longest there is: something frozen and an update that did not go in.
-            "update-failed" => DashboardView.From(Status("attention"), true, t.NotRunning, t, Now, Version, Update(t, w => { w.Begin(); w.Failed(UpdateFailure.Install, 1603); })),
-            _ => DashboardView.From(Status(name), true, t.NotRunning, t, Now, Version),
+            "update-failed" => DashboardView.From(Status("attention"), true, t.NotRunning, History(), t, Now, Version, Update(t, w => { w.Begin(); w.Failed(UpdateFailure.Install, 1603); })),
+            _ => DashboardView.From(Status(name), true, t.NotRunning, History(), t, Now, Version),
         };
 
         public static UpdateView Update(Texts t, Action<UpdateWatch> then)

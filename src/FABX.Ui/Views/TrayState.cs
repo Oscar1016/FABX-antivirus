@@ -67,7 +67,7 @@ namespace Fabx.Ui
 
         public string Text(Texts t)
         {
-            var reason = Fmt.Visible(t.Reason(Alert.Code, Alert.Args, Alert.Reason));
+            var reason = Fmt.Sentence(Fmt.Visible(t.Reason(Alert.Code, Alert.Args, Alert.Reason)));
             return More > 0 ? reason + "\n" + t.MoreAlerts(More) : reason;
         }
 

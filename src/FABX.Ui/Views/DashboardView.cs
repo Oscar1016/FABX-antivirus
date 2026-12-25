@@ -8,114 +8,85 @@ namespace Fabx.Ui
 {
     public enum DashboardLevel { Protected, Attention, Offline }
 
-    public enum DashboardCardKind { Decoys, RealFiles, Browsers, Freezing }
-
-    public enum ChipTone { Good, Warn, Muted }
-
-    /// <summary>The ids the main window hands back through <c>Chosen</c>.</summary>
+    /// <summary>The ids the main window hands back through <c>Chosen</c> (and <see cref="Actions.RemoveApproval"/>).</summary>
     public static class DashboardActions
     {
         public const string Review = "review";
-        public const string History = "history";
         public const string Update = Actions.Update;
+        /// <summary>The user pressed the box of the notices about new versions.</summary>
+        public const string Notices = "notices";
     }
 
-    public sealed record DashboardCard(DashboardCardKind Kind, string Title, string Value, string Detail, string Chip, ChipTone ChipTone, string? ActionText, string? ActionId);
-
-    public sealed record RecentRow(string TimeText, string Text);
-
-    /// <summary>What the main window shows: the status header, the four cards and the latest alerts. Pure data; no WinForms.</summary>
+    /// <summary>What the main window shows, except the lists of the history and the approvals. Pure data; no WinForms.</summary>
     public sealed class DashboardView
     {
-        public const int MaxRecent = 6;
+        public const int MaxRecent = 5;
 
         public DashboardLevel Level { get; private init; }
         public string Headline { get; private init; } = "";
         public string Detail { get; private init; } = "";
         public string? ActionText { get; private init; }
         public string? ActionId { get; private init; }
-        public IReadOnlyList<DashboardCard> Cards { get; private init; } = Array.Empty<DashboardCard>();
-        public IReadOnlyList<RecentRow> Recent { get; private init; } = Array.Empty<RecentRow>();
-        public string Footer { get; private init; } = "";
+        /// <summary>What FABX watches: name, what it is, how many.</summary>
+        public IReadOnlyList<Cell[]> Watched { get; private init; } = Array.Empty<Cell[]>();
+        /// <summary>The latest alerts, newest first: when, which program, what it did, what FABX did.</summary>
+        public IReadOnlyList<Cell[]> Recent { get; private init; } = Array.Empty<Cell[]>();
+        /// <summary>What to say when there are none.</summary>
+        public string RecentEmpty { get; private init; } = "";
+        public string Version { get; private init; } = "";
         /// <summary>The strip about a new version; null when there is none.</summary>
         public UpdateView? Update { get; private init; }
+        /// <summary>Whether the user wants to hear about new versions; null while the service cannot say so.</summary>
+        public bool? UpdateNotices { get; private init; }
+        /// <summary>Why there is no service to ask for anything; null when there is one.</summary>
+        public string? OfflineReason { get; private init; }
 
-        public static DashboardView From(EngineStatus? status, bool online, string offlineText, Texts t, DateTime nowUtc, string version, UpdateView? update = null)
+        /// <param name="history">The history, oldest first; null while it is not known: the alerts of the status stand in for it.</param>
+        public static DashboardView From(EngineStatus? status, bool online, string offlineText, IReadOnlyList<HistoryEntry>? history, Texts t, DateTime nowUtc, string version, UpdateView? update = null)
         {
-            var footer = t.DashFooter(version);
-            if (status == null || !online)
-            {
-                return new DashboardView
-                {
-                    Level = DashboardLevel.Offline,
-                    Headline = t.DashOfflineHeadline,
-                    // The tray's reason, unless it only repeats the headline (the service is simply not running).
-                    Detail = offlineText.Length == 0 || offlineText == t.DashOfflineHeadline || offlineText == t.NotRunning ? t.DashOfflineDetail : offlineText,
-                    Cards = new[]
-                    {
-                        Offline(DashboardCardKind.Decoys, t.CardDecoys, t.CardDecoysDetail, t),
-                        Offline(DashboardCardKind.RealFiles, t.CardFiles, t.CardFilesDetail, t),
-                        Offline(DashboardCardKind.Browsers, t.CardBrowsers, t.CardBrowsersDetail, t),
-                        Offline(DashboardCardKind.Freezing, t.CardFreezing, t.CardFreezingDetailOn, t),
-                    },
-                    Footer = footer,
-                    Update = update,
-                };
-            }
-
-            var frozen = status.Frozen.Count;
-            DashboardLevel level;
-            string headline, detail;
-            string? actionText = null, actionId = null;
-            if (frozen > 0)
-            {
-                level = DashboardLevel.Attention;
-                headline = t.DashAttentionHeadline;
-                detail = t.DashAttentionDetail(frozen);
-                actionText = t.DashReview;
-                actionId = DashboardActions.Review;
-            }
-            else
-            {
-                level = DashboardLevel.Protected;
-                headline = t.DashProtectedHeadline;
-                detail = t.DashProtectedDetail;
-            }
-
-            var freezing = new DashboardCard(DashboardCardKind.Freezing, t.CardFreezing, t.CardFreezingOn, t.CardFreezingDetailOn, t.ChipOn, ChipTone.Good, null, null);
-
+            if (!online) status = null;
+            var frozen = status?.Frozen.Count ?? 0;
             var today = nowUtc.ToLocalTime().Date;
-            var recent = status.RecentAlerts.AsEnumerable().Reverse().Take(MaxRecent)
-                .Select(a => new RecentRow(TimeText(a.TimeUtc, today), Fmt.Visible(t.Reason(a.Code, a.Args, a.Reason))))
-                .ToList();
-
+            var known = history ?? (status == null ? null : AlertsOf(status));
+            Cell Count(string text) => status == null ? new Cell(t.NoData, Tone.Muted) : new Cell(text);
             return new DashboardView
             {
-                Level = level,
-                Headline = headline,
-                Detail = detail,
-                ActionText = actionText,
-                ActionId = actionId,
-                Cards = new[]
+                Level = status == null ? DashboardLevel.Offline : frozen > 0 ? DashboardLevel.Attention : DashboardLevel.Protected,
+                Headline = status == null ? t.DashOfflineHeadline : frozen > 0 ? t.DashFrozen(frozen) : t.DashProtectedHeadline,
+                Detail = status != null ? frozen > 0 ? t.DashWaiting(frozen) : t.DashProtectedDetail
+                    // The tray's reason, unless it only repeats the headline (the service is simply not running).
+                    : offlineText.Length == 0 || offlineText == t.DashOfflineHeadline || offlineText == t.NotRunning ? t.DashOfflineDetail : offlineText,
+                ActionText = frozen > 0 ? t.DashReview : null,
+                ActionId = frozen > 0 ? DashboardActions.Review : null,
+                Watched = new[]
                 {
-                    new DashboardCard(DashboardCardKind.Decoys, t.CardDecoys, t.CardDecoysValue(status.Decoys), t.CardDecoysDetail, t.ChipOn, ChipTone.Good, null, null),
-                    new DashboardCard(DashboardCardKind.RealFiles, t.CardFiles, t.CardFilesValue(status.GuardedFiles), t.CardFilesDetail, t.ChipOn, ChipTone.Good, null, null),
-                    new DashboardCard(DashboardCardKind.Browsers, t.CardBrowsers, t.CardBrowsersValue, t.CardBrowsersDetail, t.ChipOn, ChipTone.Good, null, null),
-                    freezing,
+                    new[] { new Cell(t.WatchFiles), new Cell(t.WatchFilesDetail, Tone.Muted), Count(t.WatchFilesCount(status?.GuardedFiles ?? 0)) },
+                    new[] { new Cell(t.WatchDecoys), new Cell(t.WatchDecoysDetail, Tone.Muted), Count(t.WatchDecoysCount(status?.Decoys ?? 0)) },
+                    new[] { new Cell(t.WatchBrowsers), new Cell(t.WatchBrowsersDetail, Tone.Muted), Count(t.WatchBrowsersValue) },
                 },
-                Recent = recent,
-                Footer = footer,
+                Recent = known == null ? Array.Empty<Cell[]>() : known.Reverse().Where(HistoryRows.IsAlert).Take(MaxRecent).Select(e => Row(e, today, t)).ToList(),
+                RecentEmpty = known == null ? t.NoData : t.RecentEmpty,
+                Version = version,
                 Update = update,
+                UpdateNotices = status == null ? null : !status.UpdateNoticesOff,
+                OfflineReason = status != null ? null : offlineText.Length == 0 ? t.NotRunning : offlineText,
             };
         }
 
-        private static DashboardCard Offline(DashboardCardKind kind, string title, string detail, Texts t) =>
-            new(kind, title, Texts.Dash, detail, t.ChipNoData, ChipTone.Muted, null, null);
+        /// <summary>What a status says about the latest alerts: what is frozen now and what only warned, oldest first.</summary>
+        private static IReadOnlyList<HistoryEntry> AlertsOf(EngineStatus status) =>
+            status.Frozen.Select(g => new HistoryEntry { TimeUtc = g.FrozenUtc, Verdict = nameof(Verdict.Freeze), Reason = g.Reason, Code = g.Code, Args = g.Args, ImagePath = g.Culprit?.ImagePath })
+                .Concat(status.RecentAlerts.Select(a => new HistoryEntry { TimeUtc = a.TimeUtc, Verdict = nameof(Verdict.AlertOnly), Reason = a.Reason, Code = a.Code, Args = a.Args, ImagePath = a.ImagePath }))
+                .OrderBy(e => e.TimeUtc).ToList();
 
-        private static string TimeText(DateTime utc, DateTime localToday)
+        private static Cell[] Row(HistoryEntry e, DateTime today, Texts t)
         {
-            var local = utc.ToLocalTime();
-            return local.ToString(local.Date == localToday ? "HH:mm" : "dd/MM HH:mm", CultureInfo.InvariantCulture);
+            var local = e.TimeUtc.ToLocalTime();
+            return new[]
+            {
+                new Cell(local.ToString(local.Date == today ? "HH:mm" : "dd/MM HH:mm", CultureInfo.InvariantCulture), Tone.Muted),
+                new Cell(HistoryRows.Program(e)), new Cell(HistoryRows.Short(e, t)), HistoryRows.Result(e, t),
+            };
         }
     }
 }

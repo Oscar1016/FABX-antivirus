@@ -1,16 +1,14 @@
 using System;
 using System.Drawing;
-using System.Linq;
 using System.Media;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using Fabx.Core.State;
 
 namespace Fabx.Ui
 {
     /// <summary>
-    /// The big alert for a frozen group (diseno 5.6): always on top and active. A warning glyph and the heading, the program, then
-    /// "Ver detalles" at the left and the two decisions (block first, then approve) aligned to the right.
+    /// The big alert for a frozen group (diseno 5.6): always on top and active. A red line, which program was frozen, what it did and how to
+    /// recognise it; then a bar with "Ver detalles" at the left and the two decisions at the right, the main one (closing it) last.
     /// </summary>
     public sealed class AlertWindow : ThemedForm
     {
@@ -29,7 +27,7 @@ namespace Fabx.Ui
             _caption = Caption + " — " + view.Title;
             Text = _caption;
             AccessibleRole = AccessibleRole.Alert;
-            AccessibleDescription = string.Join(" ", view.Lines.Concat(view.Warning == null ? new string[0] : new[] { view.Warning }));
+            AccessibleDescription = view.Spoken();
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -37,26 +35,20 @@ namespace Fabx.Ui
             ShowInTaskbar = true;
             StartPosition = FormStartPosition.CenterScreen;
 
-            var column = NewColumn();
-            // The admin warning is the serious one: its heading is red.
-            AddHeading(column, view.Title, MakePicture(IconImage(SystemIcons.Warning, 20)), view.Kind == FreezeKind.AdminRun ? c => c.Danger : null);
-            for (var i = 0; i < view.Lines.Count; i++) AddLabel(column, view.Lines[i], bold: i == 0);
-            if (view.Warning != null) AddLabel(column, view.Warning, bold: true, color: c => c.Danger);
+            var column = NewColumn(new Padding(22, 18, 22, 18));
+            column.Controls.Add(NewText(view.Title, Look.Heading, width: ContentWidth));
+            if (view.Message.Length > 0) column.Controls.Add(Below(NewText(view.Message, width: ContentWidth), 4));
+            if (view.Warning != null) column.Controls.Add(Below(NewText(view.Warning, Look.Strong, c => c.Danger, ContentWidth), 8));
+            column.Controls.Add(Below(NewFacts(T.DetailsName, view.Facts), 12));
 
             _block = MakeButton(view.Block.Text, primary: true, uac: view.Block.NeedsUac);
             _block.Click += (_, _) => Choose(view.Block.Id);
-            if (view.Allow != null)
+            if (view.Allow is { } allow)
             {
-                var allow = view.Allow;
-                _allow = MakeButton(allow.Text, primary: false, uac: allow.NeedsUac);
+                _allow = MakeButton(allow.Text, uac: allow.NeedsUac);
                 _allow.Click += (_, _) => Choose(allow.Id);
             }
             _toggle = MakeLink(T.ViewDetails, ToggleDetails);
-
-            var decisions = NewButtonRow(_allow == null ? new[] { _block } : new[] { _block, _allow });
-            decisions.WrapContents = false;
-            decisions.MaximumSize = Size.Empty;
-            column.Controls.Add(NewSplitRow(_toggle, decisions));
 
             _details = new TextBox
             {
@@ -65,14 +57,15 @@ namespace Fabx.Ui
                 ScrollBars = ScrollBars.Vertical,
                 Text = view.Details,
                 Visible = false,
-                Size = new Size(ContentWidth, 150),
+                Size = new Size(ContentWidth, 160),
                 BorderStyle = BorderStyle.FixedSingle,
+                Margin = new Padding(0, 14, 0, 0),
                 AccessibleName = T.DetailsName,
             };
-            Themed(() => { _details.BackColor = Colors.Surface; _details.ForeColor = Colors.Fore; });
+            Themed(() => { _details.BackColor = Colors.Back; _details.ForeColor = Colors.Fore; });
+            ThemeScrollBars(_details);
             column.Controls.Add(_details);
-            Controls.Add(column);
-            EndBuild(column);
+            BuildDialog(column, c => c.Danger, _toggle, _allow, _block);
             // The first focus is on something harmless: a stray Enter or space must never close or approve a program.
             ActiveControl = _toggle;
         }

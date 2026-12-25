@@ -1,5 +1,5 @@
 using System;
-using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
 
@@ -21,35 +21,25 @@ namespace Fabx.Ui
         {
             Gate = new YesGate(yesDelay);
             Text = Caption + " — " + view.Title;
-            AccessibleDescription = string.Join(" ", new[]
-            {
-                T.LabelProgram + ": " + view.ProgramName + ".", T.LabelPath + ": " + view.ImagePath + ".", T.LabelSigner + ": " + view.Signer + ".",
-                T.LabelHash + ": " + view.Sha256 + ".", view.Consequence,
-            });
+            AccessibleDescription = string.Join(" ", view.Facts(T).Select(f => f[0].Text + ": " + f[1].Text + ".")) + " " + view.Consequence;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             TopMost = true;
             StartPosition = FormStartPosition.CenterScreen;
-            var column = NewColumn();
-            AddHeading(column, view.Title, MakePicture(IconImage(SystemIcons.Shield, 20)));
-            AddField(column, T.LabelProgram, view.ProgramName);
-            AddField(column, T.LabelPath, view.ImagePath);
-            AddField(column, T.LabelSigner, view.Signer);
-            AddField(column, T.LabelHash, view.Sha256);
-            var consequence = AddLabel(column, view.Consequence, bold: true, color: c => c.Danger);
-            consequence.Margin = new Padding(0, 8, 0, 4);
+            var column = NewColumn(new Padding(22, 18, 22, 18));
+            column.Controls.Add(NewText(view.Title, Look.Heading, width: ContentWidth));
+            column.Controls.Add(Below(NewFacts(T.LabelProgram, view.Facts(T)), 12));
+            column.Controls.Add(Below(NewText(view.Consequence, Look.Strong, c => c.Danger, ContentWidth), 14));
 
-            var yes = MakeButton(view.YesText, primary: false);
+            var yes = MakeButton(view.YesText);
             yes.Enabled = false;
             NeverByEnter(yes);
             _yes = yes;
             yes.Click += (_, _) => Choose(Actions.Yes);
             var cancel = MakeButton(T.ConfirmCancel, primary: true);
             cancel.Click += (_, _) => Choose(Actions.Cancel);
-            column.Controls.Add(NewButtonRow(new[] { yes, cancel }));
-            Controls.Add(column);
-            EndBuild(column);
+            BuildDialog(column, line: null, left: null, yes, cancel);
 
             AcceptButton = cancel;
             CancelButton = cancel;
@@ -84,12 +74,6 @@ namespace Fabx.Ui
         {
             if (disposing) _tick.Dispose();
             base.Dispose(disposing);
-        }
-
-        private void AddField(Control parent, string caption, string value)
-        {
-            AddLabel(parent, caption, color: c => c.Muted).Margin = new Padding(0, 4, 0, 0);
-            AddLabel(parent, value);
         }
     }
 }

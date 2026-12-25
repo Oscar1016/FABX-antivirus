@@ -44,19 +44,16 @@ namespace Fabx.Tray
         private readonly Dictionary<string, AlertWindow> _alertWindows = new();
         private readonly HashSet<string> _busy = new();
         private readonly ToolStripMenuItem _miAlerts;
-        private readonly ToolStripMenuItem _miHistory;
         private readonly ToolStripMenuItem _miMore;
-        private HistoryWindow? _history;
         private MainWindow? _main;
         private readonly string _version;
         private DateTime _mainRefreshedUtc = DateTime.MinValue;
         private readonly ToolStripMenuItem _miOpen;
-        private List<HistoryEntry> _historyEntries = new();
+        private List<HistoryEntry>? _history;   // null until the service gives it
         private readonly UpdateWatch _updates;
         private readonly UpdateSource _releases = new();
         private readonly CancellationTokenSource _leaving = new();
         private readonly ToolStripMenuItem _miUpdate;
-        private readonly ToolStripMenuItem _miUpdateNotices;
         private EngineStatus? _status;
         private bool _online;
         private TrayIconState? _shown;
@@ -82,12 +79,12 @@ namespace Fabx.Tray
             _miOpen = new ToolStripMenuItem(_t.MenuOpen, null, (_, _) => OpenMain());
             _miOpen.Font = new Font(_miOpen.Font, FontStyle.Bold);
             _miAlerts = new ToolStripMenuItem(_t.MenuPendingAlerts(0), null, (_, _) => ShowPendingAlerts());
-            _miHistory = new ToolStripMenuItem(_t.MenuHistory, null, (_, _) => OpenHistory());
+            var miHistory = new ToolStripMenuItem(_t.MenuHistory, null, (_, _) => OpenMain(MainPage.History));
+            var miSettings = new ToolStripMenuItem(_t.PageSettings, null, (_, _) => OpenMain(MainPage.Settings));
             _miMore = new ToolStripMenuItem("", null) { Enabled = false, Visible = false };
             _miUpdate = new ToolStripMenuItem("", null, (_, _) => Guard(StartUpdate)) { Visible = false };
-            _miUpdateNotices = new ToolStripMenuItem(_t.MenuUpdateNotices, null, (_, _) => Guard(ToggleUpdateNotices));
             var miExit = new ToolStripMenuItem(_t.MenuExit, null, (_, _) => ExitTray());
-            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miUpdate, _miAlerts, _miHistory, _miMore, new ToolStripSeparator(), _miUpdateNotices, miExit });
+            menu.Items.AddRange(new ToolStripItem[] { _miOpen, _miUpdate, _miAlerts, miHistory, _miMore, miSettings, new ToolStripSeparator(), miExit });
             menu.Opening += (_, _) => RefreshMenu();
 
             _icon = new NotifyIcon { ContextMenuStrip = menu, Visible = true };
@@ -100,7 +97,7 @@ namespace Fabx.Tray
             _loop = new StatusLoop(request => _client.Send(request), status => Post(() => Apply(status)));
             _loop.Start();
             Task.Run(UpdateSource.DeleteOldDownloads);
-            if (openMain) _ui.Post(_ => Guard(OpenMain), null);
+            if (openMain) _ui.Post(_ => Guard(() => OpenMain()), null);
         }
 
         // ---- threading helpers ----
@@ -128,7 +125,6 @@ namespace Fabx.Tray
                 ShowState(TrayIconState.Offline, OfflineText);
                 // Nothing is decided while the service is away: its ids may not exist when it comes back.
                 SetWaiting(true);
-                _history?.SetOffline(OfflineText);
                 RefreshMain();
                 return;
             }
@@ -145,10 +141,9 @@ namespace Fabx.Tray
             // Before Reconcile: if it throws, the windows must not stay disabled.
             SetWaiting(false);
             if (status.UpdateNoticesOff) _updates.Forget();   // turned off here or in another session
-            _history?.SetOffline(null);
             Reconcile(status, update);
-            if (_history != null && reloadHistory) RefreshHistory();
             RefreshMain();
+            if (reloadHistory) RefreshHistory();
         }
 
         /// <summary>While the service is away its alert windows wait: no button works and the caption says why.</summary>
@@ -248,8 +243,7 @@ namespace Fabx.Tray
         private void StartUpdate()
         {
             if (_updates.Begin() is not { } version) return;
-            OpenMain();
-            RefreshMain();
+            OpenMain(MainPage.Status);
             var language = _t.IsSpanish ? "es" : "en";
             var cancel = _leaving.Token;
             Task.Run(() =>
@@ -362,7 +356,7 @@ namespace Fabx.Tray
             catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException) { return ""; }
         }
 
-        private DashboardView BuildDashboard() => DashboardView.From(_online ? _status : null, _online, OfflineText, _t, DateTime.UtcNow, _version, UpdateView.From(_updates, _t));
+        private DashboardView BuildDashboard() => DashboardView.From(_online ? _status : null, _online, OfflineText, _history, _t, DateTime.UtcNow, _version, UpdateView.From(_updates, _t));
 
         private void RefreshMain()
         {
@@ -371,14 +365,16 @@ namespace Fabx.Tray
             _main.SetData(BuildDashboard());
         }
 
-        /// <summary>Opens the main window, or brings the one that is open to the front (restored when minimized).</summary>
-        private void OpenMain()
+        /// <summary>Opens the main window, or brings the one that is open to the front (restored when minimized), at this page.</summary>
+        /// <param name="page">Null: the page it shows already.</param>
+        private void OpenMain(MainPage? page = null)
         {
             if (_exiting) return;
             if (_main != null && !_main.IsDisposed)
             {
                 if (_main.WindowState == FormWindowState.Minimized) _main.WindowState = FormWindowState.Normal;
                 _main.Activate();
+                if (page != null) _main.ShowPage(page.Value);
                 RefreshMain();
                 return;
             }
@@ -390,8 +386,11 @@ namespace Fabx.Tray
                 if (ReferenceEquals(_main, window)) _main = null;
                 window.Dispose();
             };
-            RefreshMain();   // filled before it is shown, so it opens at the size of what it says
+            if (page != null) window.ShowPage(page.Value);
+            RefreshMain();
+            ShowRecords();
             window.Show();
+            RefreshHistory();
         }
 
         private void OnMainChosen(string id)
@@ -399,25 +398,26 @@ namespace Fabx.Tray
             switch (id)
             {
                 case DashboardActions.Review: ShowPendingAlerts(); break;
-                case DashboardActions.History: OpenHistory(); break;
                 case DashboardActions.Update: StartUpdate(); break;
+                case DashboardActions.Notices: ToggleUpdateNotices(); break;
+                default:
+                    if (id.StartsWith(Actions.RemoveApproval + ":", StringComparison.Ordinal))
+                        RunAction(new PipeRequest { Op = Ops.RemoveApproval, Id = id.Substring(Actions.RemoveApproval.Length + 1) });
+                    break;
             }
         }
 
         /// <summary>Another start of the tray (the Start-menu shortcut) asked this one to show its main window.</summary>
-        public void RequestOpenMain() => Post(OpenMain);
+        public void RequestOpenMain() => Post(() => OpenMain());
 
         private void RefreshMenu()
         {
             var frozen = _status?.Frozen.Count ?? 0;
             _miAlerts.Text = _t.MenuPendingAlerts(frozen);
             _miAlerts.Enabled = _online && frozen > 0;
-            _miHistory.Enabled = _online;
             _miUpdate.Visible = _updates.Newer != null;
             _miUpdate.Enabled = _updates.Stage is UpdateStage.Available or UpdateStage.Failed;
             _miUpdate.Text = _updates.Newer is { } newer ? _t.MenuUpdate(newer.ToString(3)) : "";
-            _miUpdateNotices.Enabled = _online;
-            _miUpdateNotices.Checked = _status is { UpdateNoticesOff: false };
             var omitted = _status == null ? 0 : _status.OmittedFrozen + _status.OmittedApprovals;
             _miMore.Visible = _online && omitted > 0;
             _miMore.Text = _t.MoreInHistory(omitted);
@@ -425,30 +425,17 @@ namespace Fabx.Tray
 
         // ---- history ----
 
-        private void OpenHistory()
+        /// <summary>The lists of the main window, with what is known now.</summary>
+        private void ShowRecords()
         {
-            if (_history != null && !_history.IsDisposed)
-            {
-                if (_history.WindowState == FormWindowState.Minimized) _history.WindowState = FormWindowState.Normal;
-                _history.Activate();
-                RefreshHistory();
-                return;
-            }
-            var window = new HistoryWindow(_t);
-            _history = window;
-            window.Chosen += action => Guard(() => OnHistoryChosen(action));
-            window.FormClosed += (_, _) =>
-            {
-                if (ReferenceEquals(_history, window)) _history = null;
-                window.Dispose();
-            };
-            window.Show();
-            if (!_online) window.SetOffline(OfflineText);
-            RefreshHistory();   // fills the window (once) when the history arrives
+            if (_main == null || _main.IsDisposed) return;
+            _main.SetRecords(_history ?? new List<HistoryEntry>(), _status?.Approvals ?? new List<ApprovalView>());
         }
 
+        /// <summary>Asks for the history while the main window is open (it shows the latest alerts and the whole list).</summary>
         private void RefreshHistory()
         {
+            if (_main == null || _main.IsDisposed || !_online) return;
             Task.Run(() =>
             {
                 List<HistoryEntry>? entries = null;
@@ -460,20 +447,11 @@ namespace Fabx.Tray
                 catch (Exception e) { Trace.WriteLine("FABX tray: history: " + e.Message); }
                 Post(() =>
                 {
-                    if (_history == null || _history.IsDisposed) return;
-                    if (entries != null) _historyEntries = entries;
-                    _history.SetData(_historyEntries, _status?.Approvals ?? new List<ApprovalView>());
+                    if (entries != null) _history = entries;
+                    ShowRecords();
+                    RefreshMain();
                 });
             });
-        }
-
-        private void OnHistoryChosen(string chosen)
-        {
-            var colon = chosen.IndexOf(':');
-            if (colon <= 0) return;
-            var action = chosen.Substring(0, colon);
-            var id = chosen.Substring(colon + 1);
-            if (action == Actions.RemoveApproval) RunAction(new PipeRequest { Op = Ops.RemoveApproval, Id = id });
         }
 
         // ---- actions ----
@@ -566,7 +544,6 @@ namespace Fabx.Tray
             _icon.Dispose();
             foreach (var window in _alertWindows.Values.ToList()) window.Close();
             foreach (var toast in _allToasts.ToList()) toast.Close();
-            _history?.Close();
             _main?.Close();
             ExitThread();
         }

@@ -47,23 +47,25 @@ namespace Fabx.Ui
             Themed(() => BackColor = Colors.Border);
             Padding = new Padding(1);
 
-            var column = NewColumn(padding: 12);
-            Themed(() => column.BackColor = Colors.Surface);
+            var column = NewColumn(new Padding(16, 12, 16, 16));
+            Themed(() => column.BackColor = Colors.Back);
             column.Controls.Add(NewHeader());
-            AddHeading(column, title);
-            if (!string.IsNullOrEmpty(text)) AddLabel(column, text!);
+            column.Controls.Add(Below(NewText(title, Look.Strong, width: ContentWidth), 8));
+            if (!string.IsNullOrEmpty(text)) column.Controls.Add(Below(NewText(text!, width: ContentWidth), 2));
 
             if (action != null)
             {
-                var button = MakeButton(action.Text, primary: !action.NeedsUac, uac: action.NeedsUac, own: new QuietButton());
+                var button = MakeButton(action.Text, primary: !action.NeedsUac, uac: action.NeedsUac, selectable: false);
                 button.Click += (_, _) => Choose(action.Id);
-                column.Controls.Add(NewButtonRow(new[] { button }));
+                button.Margin = new Padding(0, 14, 0, 0);
+                button.Anchor = AnchorStyles.Right;
+                column.Controls.Add(button);
             }
             Controls.Add(column);
             EndBuild(column);
         }
 
-        protected override int ContentWidth => 440;
+        protected override int ContentWidth => 360;
 
         /// <summary>At least 20 s, or Windows' own "show notifications for" time when that is longer.</summary>
         private static TimeSpan ReadingTime()
@@ -72,34 +74,15 @@ namespace Fabx.Ui
             return system > MinimumOnScreen ? system : MinimumOnScreen;
         }
 
-        /// <summary>The small header: the FABX shield, "FABX" and a cross that closes the toast (no decision: the notice stays pending).</summary>
+        /// <summary>The small header: the FABX logo, "FABX" and a cross that closes the toast (no decision: the notice stays pending).</summary>
         private Control NewHeader()
         {
-            var shield = MakeLogo(16);
-            shield.Margin = new Padding(0, 0, 6, 0);
-            var name = new Label { Text = Caption, AutoSize = true, Font = BoldFont, BackColor = Color.Transparent, Margin = new Padding(0), UseMnemonic = false };
-            var cross = new QuietButton
-            {
-                Text = "\u00D7",
-                AccessibleName = T.Close,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlatStyle = FlatStyle.Flat,
-                UseVisualStyleBackColor = false,
-                Font = HeadingFont,
-                Cursor = Cursors.Hand,
-                Margin = new Padding(0, -4, 0, 0),
-                Padding = new Padding(0),
-                UseMnemonic = false,
-            };
+            var logo = MakeLogo(16);
+            logo.Margin = new Padding(0, 0, 6, 0);
+            var name = NewText(Caption, Look.Small, c => c.Muted, width: 200);
+            var cross = new FlatButton(Look, selectable: false) { Text = "\u00D7", AccessibleName = T.Close, Font = Look.Heading, Padding = new Padding(6, 0, 6, 0), Margin = new Padding(0) };
             cross.FlatAppearance.BorderSize = 0;
-            Themed(() =>
-            {
-                name.ForeColor = Colors.Muted;
-                Colour(cross, Colors.Surface, Colors.Muted, Colors.Surface);
-            });
-            cross.MouseEnter += (_, _) => cross.ForeColor = Colors.Fore;
-            cross.MouseLeave += (_, _) => cross.ForeColor = Colors.Muted;
+            Themed(() => { cross.BackColor = Colors.Back; cross.ForeColor = Colors.Muted; });
             cross.Click += (_, _) => Close();
             _tip.SetToolTip(cross, T.Close);
 
@@ -110,31 +93,18 @@ namespace Fabx.Ui
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 MinimumSize = new Size(ContentWidth, 0),
-                Margin = new Padding(0, 0, 0, 8),
+                Margin = new Padding(0),
                 BackColor = Color.Transparent,
             };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            shield.Anchor = AnchorStyles.Left; name.Anchor = AnchorStyles.Left; cross.Anchor = AnchorStyles.Right;
-            row.Controls.Add(shield, 0, 0);
+            logo.Anchor = AnchorStyles.Left; name.Anchor = AnchorStyles.Left; cross.Anchor = AnchorStyles.Right;
+            row.Controls.Add(logo, 0, 0);
             row.Controls.Add(name, 1, 0);
             row.Controls.Add(cross, 2, 0);
             return row;
-        }
-
-        /// <summary>
-        /// Never focused: neither showing the toast nor pressing the button takes the focus from what the user is doing. Screen
-        /// readers can still press it.
-        /// </summary>
-        private sealed class QuietButton : Button
-        {
-            public QuietButton()
-            {
-                SetStyle(ControlStyles.Selectable, false);
-                TabStop = false;
-            }
         }
 
         protected override bool ShowWithoutActivation => true;

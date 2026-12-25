@@ -37,15 +37,15 @@ namespace Fabx.Ui.Tests
         // ---- signer ----
 
         [Theory]
-        [InlineData("es", "firma no válida")]
-        [InlineData("en", "invalid signature")]
+        [InlineData("es", "Firma no válida")]
+        [InlineData("en", "Invalid signature")]
         public void An_invalid_signature_never_shows_the_claimed_signer(string lang, string expected)
         {
             var t = Texts.For(new CultureInfo(lang));
             var group = new FrozenGroupView { Group = "g", Kind = FreezeKind.Decoy, Culprit = Fake(), Launcher = Fake(), Members = { Fake() }, Reason = "r" };
             var alert = FreezeAlertView.From(group, t);
-            Assert.DoesNotContain("Google LLC", string.Join("\n", alert.Lines) + alert.Details);
-            Assert.Contains(expected, alert.Lines[0]);
+            Assert.DoesNotContain("Google LLC", alert.Spoken() + alert.Details);
+            Assert.Contains(expected, alert.Facts.Select(f => f[1].Text));
             Assert.Contains(expected, alert.Details);
 
             var confirm = ConfirmView.ForRelease(group, t);
@@ -59,7 +59,7 @@ namespace Fabx.Ui.Tests
             var valid = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = Fake(SignatureState.Valid) }, Es);
             Assert.Equal("Google LLC", valid.Signer);
             foreach (var state in new SignatureState?[] { SignatureState.Unsigned, null })
-                Assert.Equal("sin firmar", ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = Fake(state) }, Es).Signer);
+                Assert.Equal("Sin firmar", ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = Fake(state) }, Es).Signer);
             Assert.Equal("—", ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Other }, Es).Signer);
         }
 
@@ -67,9 +67,9 @@ namespace Fabx.Ui.Tests
         public void A_valid_signature_without_a_name_is_not_called_unsigned()
         {
             var view = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\a.exe", SignatureState = SignatureState.Valid, Signer = "" } }, Es);
-            Assert.Equal("firma válida (sin nombre)", view.Signer);
+            Assert.Equal("Firma válida (sin nombre)", view.Signer);
             var en = ConfirmView.ForRelease(new FrozenGroupView { Kind = FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\a.exe", SignatureState = SignatureState.Valid, Signer = null } }, En);
-            Assert.Equal("valid signature (no name)", en.Signer);
+            Assert.Equal("Valid signature (no name)", en.Signer);
         }
 
         [Fact]
@@ -111,17 +111,17 @@ namespace Fabx.Ui.Tests
                     FrozenUtc = new DateTime(2026, 12, 8, 1, 2, 3, DateTimeKind.Utc),
                 };
                 var alert = FreezeAlertView.From(group, Es);
-                AssertVisible(alert.Lines);
+                AssertVisible(new[] { alert.Title, alert.Spoken() });
                 AssertVisible(alert.Details);
                 var confirm = ConfirmView.ForRelease(group, Es);
                 AssertVisible(new[] { confirm.ProgramName, confirm.ImagePath, confirm.Signer, confirm.Sha256, confirm.Consequence, confirm.Title });
             }
             var entry = new HistoryEntry { TimeUtc = DateTime.UtcNow, Verdict = "Freeze", Reason = "r\u202E", ImagePath = evilPath, Resource = "x\u200Fy" };
             var list = HistoryRows.EntryForList(entry, Es);
-            AssertVisible(list.Cells);
+            AssertVisible(list.Cells.Select(c => c.Text));
             AssertVisible(list.ToolTip!);
-            AssertVisible(HistoryRows.Approval(new ApprovalView { Kind = ApprovalKind.Network, ExeName = "a\u202E.exe", Signer = "S\u202E", Folder = null }, Es));
-            AssertVisible(HistoryRows.Approval(new ApprovalView { Kind = ApprovalKind.Network, Folder = @"C:\a\u202E", Resource = "r\u202E" }, Es));
+            AssertVisible(HistoryRows.Approval(new ApprovalView { Kind = ApprovalKind.Network, ExeName = "a\u202E.exe", Signer = "S\u202E", Folder = null }, Es).Select(c => c.Text));
+            AssertVisible(HistoryRows.Approval(new ApprovalView { Kind = ApprovalKind.Network, Folder = @"C:\a\u202E", Resource = "r\u202E" }, Es).Select(c => c.Text));
 
             var batch = new AlertBatch(new EngineAlert { Reason = "algo\u202E pasó", ImagePath = evilPath }, 2);
             AssertVisible(batch.Text(Es));

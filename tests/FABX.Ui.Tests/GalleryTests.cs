@@ -81,7 +81,7 @@ namespace Fabx.Ui.Tests
                 Reason = Opened.Es,
                 Code = Opened.Code,
                 Args = Opened.Args,
-                ResourceLabel = "contraseñas guardadas de Chrome (cebo)",
+                ResourceLabel = "contraseñas de Chrome",
                 FrozenUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc),
                 QuarantinesFile = true,
             };
@@ -110,36 +110,28 @@ namespace Fabx.Ui.Tests
 
             Shoot(new InfoToast(t.UpdateAvailable("1.3.0"), t.UpdateNotice("1.2.3"), t, t.UpdateNow, Actions.Update, theme), folder, $"update-toast_{suffix}");
 
-            var history = new HistoryWindow(t, theme);
-            history.SetData(
-                new[]
-                {
-                    new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 42, 7, DateTimeKind.Utc), Verdict = "Freeze", Reason = Opened.Es, Code = Opened.Code, Args = Opened.Args, ImagePath = @"C:\Users\ana\Downloads\Hack Launcher.exe", Resource = @"C:\Users\ana\AppData\Local\Google\Chrome\User Data\Default\Login Data" },
-                    new HistoryEntry { TimeUtc = new DateTime(2026, 12, 8, 17, 30, 0, DateTimeKind.Utc), Verdict = "AlertOnly", Reason = Signed.Es, Code = Signed.Code, Args = Signed.Args, ImagePath = @"C:\Program Files\Acme\Backup.exe" },
-                },
-                new[]
-                {
-                    new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "Tool.exe", Signer = "Acme Software", CreatedUtc = new DateTime(2026, 12, 7, 9, 0, 0, DateTimeKind.Utc) },
-                    new ApprovalView { Id = "a2", Kind = ApprovalKind.AdminRun, Sha256 = "9F2C41D7A0B35E86", CreatedUtc = new DateTime(2026, 12, 7, 9, 5, 0, DateTimeKind.Utc) },
-                });
-            Shoot(history, folder, $"history-window_{suffix}");
-
-            var withApprovals = new HistoryWindow(t, theme);
-            withApprovals.SetData(new HistoryEntry[0], new[] { new ApprovalView { Id = "a1", Kind = ApprovalKind.Network, ExeName = "Tool.exe", Signer = "Acme Software", CreatedUtc = new DateTime(2026, 12, 7, 9, 0, 0, DateTimeKind.Utc) } });
-            withApprovals.SelectApproval(0);
-            Shoot(withApprovals, folder, $"history-window-approvals_{suffix}");
-
             Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.Decoy), t), t, theme), folder, $"confirm-release_{suffix}");
             foreach (var kind in new[] { FreezeKind.GuardedFile, FreezeKind.BrowserDebug, FreezeKind.QuarantinedChild, FreezeKind.Other })
                 Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(kind), t), t, theme), folder, $"confirm-release-{kind}_{suffix}");
             Shoot(new ConfirmWindow(ConfirmView.ForRelease(Group(FreezeKind.AdminRun), t), t, theme), folder, $"confirm-admin_{suffix}");
             Shoot(new MessageWindow(t.ApproveNotPending, t, theme), folder, $"message_{suffix}");
-            foreach (var level in DashboardSamples.Names)
-            {
-                var main = new MainWindow(t, theme);
-                main.SetData(DashboardSamples.View(level, t));
-                Shoot(main, folder, $"main-{level}_{suffix}");
-            }
+            foreach (var level in DashboardSamples.Names) Shoot(Main(t, theme, level, MainPage.Status), folder, $"main-{level}_{suffix}");
+            Shoot(Main(t, theme, "protected", MainPage.History), folder, $"main-history_{suffix}");
+            var approvals = Main(t, theme, "protected", MainPage.Approvals);
+            approvals.SelectApproval(0);
+            Shoot(approvals, folder, $"main-approvals_{suffix}");
+            Shoot(Main(t, theme, "offline", MainPage.Settings), folder, $"main-settings-offline_{suffix}");
+            Shoot(Main(t, theme, "protected", MainPage.Settings), folder, $"main-settings_{suffix}");
+            Shoot(new MainWindow(t, theme), folder, $"main-empty_{suffix}");
+        }
+
+        private static MainWindow Main(Texts t, Theme? theme, string level, MainPage page)
+        {
+            var main = new MainWindow(t, theme);
+            main.SetData(DashboardSamples.View(level, t));
+            main.SetRecords(DashboardSamples.History(), DashboardSamples.Approvals());
+            main.ShowPage(page);
+            return main;
         }
 
         private static void Shoot(Form form, string folder, string name)

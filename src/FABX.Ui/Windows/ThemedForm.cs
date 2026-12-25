@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace Fabx.Ui
 {
     /// <summary>
-    /// Base of every window: Segoe UI 9 pt, the theme's colours (kept up to date while Windows' settings change, unless a theme
+    /// Base of every window: Segoe UI, the theme's colours (kept up to date while Windows' settings change, unless a theme
     /// was given), rounded corners, scaling by DPI and "text size", never bigger than its screen. A window only shows its view and
     /// raises <see cref="Chosen"/> with the id of the button pressed (see <see cref="Actions"/>); it never talks to the service,
     /// so it never blocks on the pipe. Fonts and images are made once per window and disposed with it.
@@ -26,25 +26,23 @@ namespace Fabx.Ui
         private const int WmSettingChange = 0x001A;
         private const int WmSysColorChange = 0x0015;
 
-        private readonly Font _regularFont;
-        private readonly Font _boldFont;
-        private readonly Font _headingFont;
         private readonly List<IDisposable> _owned = new();
+        private readonly List<Font> _fonts = new();   // disposed last: the controls use them until the end
         private readonly List<Action> _themers = new();
         private readonly List<Button> _neverByEnter = new();
         private readonly bool _followsSystem;
         private Control? _body;
 
-        protected Texts T { get; }
-        protected Theme Colors { get; private set; }
-        protected Font BoldFont => _boldFont;
-        protected Font HeadingFont => _headingFont;
+        protected internal Texts T { get; }
+        protected internal Theme Colors { get; private set; }
+        /// <summary>The theme, scale and fonts for what is drawn by hand.</summary>
+        internal Look Look { get; }
 
         /// <summary>Windows' "text size" when the window was created (1 = 100 %).</summary>
         protected float TextScale { get; }
 
         /// <summary>Width of the text column, in logical pixels.</summary>
-        protected virtual int ContentWidth => 380;
+        protected virtual int ContentWidth => 460;
 
         public event Action<string>? Chosen;
 
@@ -64,16 +62,40 @@ namespace Fabx.Ui
             _followsSystem = theme == null;
             Colors = theme ?? Theme.Detect();
             TextScale = UiEnvironment.TextScale();
-            _regularFont = Theme.CreateFont(textScale: TextScale);
-            _boldFont = Theme.CreateFont(bold: true, TextScale);
-            _headingFont = new Font("Segoe UI Semibold", 12f * TextScale, FontStyle.Regular, GraphicsUnit.Point);
-            Font = _regularFont;
+            Look = new Look(() => Colors, Scaled)
+            {
+                Small = NewFont(Theme.FontName, 9f),
+                Text = NewFont(Theme.FontName, Theme.TextPoints),
+                Strong = NewFont(Theme.StrongFontName, Theme.TextPoints),
+                Heading = NewFont(Theme.StrongFontName, 13.5f),
+                Title = NewFont(Theme.StrongFontName, 15f),
+                Icons = NewIconFont(),
+            };
+            Font = Look.Text;
             Themed(() => { BackColor = Colors.Back; ForeColor = Colors.Fore; });
             ShowIcon = false;
         }
 
+        private Font NewFont(string family, float points)
+        {
+            var font = new Font(family, points * TextScale, FontStyle.Regular, GraphicsUnit.Point);
+            _fonts.Add(font);
+            return font;
+        }
+
+        /// <summary>Windows 11's icon font, or Windows 10's (the same characters); null without either.</summary>
+        private Font? NewIconFont()
+        {
+            foreach (var family in new[] { "Segoe Fluent Icons", "Segoe MDL2 Assets" })
+            {
+                var font = NewFont(family, 12f);
+                if (font.Name == family) return font;   // a family that is not there gives another font, without an error
+            }
+            return null;
+        }
+
         /// <summary>A logical size in this window's pixels: the screen's DPI and the "text size" together.</summary>
-        protected int Scaled(float logical) => (int)Math.Round(logical * DeviceDpi / 96f * TextScale);
+        protected internal int Scaled(float logical) => (int)Math.Round(logical * DeviceDpi / 96f * TextScale);
 
         /// <summary>Scales the controls built so far, lays them out and sizes the window. <paramref name="body"/> is what a dialog wraps.</summary>
         protected void EndBuild(Control? body = null)
@@ -129,10 +151,18 @@ namespace Fabx.Ui
         }
 
         /// <summary>Applies colours now and again whenever the theme changes.</summary>
-        protected void Themed(Action apply)
+        protected internal void Themed(Action apply)
         {
             apply();
             _themers.Add(apply);
+        }
+
+        /// <summary>Windows draws the scroll bars of this control: they follow the theme too.</summary>
+        protected internal void ThemeScrollBars(Control control)
+        {
+            void Apply() { if (control.IsHandleCreated) Colors.StyleScrollBars(control.Handle); }
+            control.HandleCreated += (_, _) => Apply();
+            _themers.Add(Apply);
         }
 
         private void RefreshTheme()
@@ -141,7 +171,7 @@ namespace Fabx.Ui
             if (next == Colors && !next.IsHighContrast) return;
             Colors = next;
             foreach (var apply in _themers) apply();
-            if (IsHandleCreated) Colors.StyleWindow(Handle);
+            if (IsHandleCreated) StyleHandle();
             Invalidate(true);
         }
 
@@ -159,14 +189,20 @@ namespace Fabx.Ui
             AccessibilityNotifyClients(what, -1);
         }
 
-        protected void Choose(string id) => Chosen?.Invoke(id);
+        protected internal void Choose(string id) => Chosen?.Invoke(id);
 
         protected override bool ShowWithoutActivation => !ActivateOnShow;
 
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            StyleHandle();
+        }
+
+        private void StyleHandle()
+        {
             Colors.StyleWindow(Handle);
+            Colors.StyleScrollBars(Handle);
         }
 
         /// <summary>This button lets something through: Enter never presses it (Space and the mouse do).</summary>
@@ -193,11 +229,10 @@ namespace Fabx.Ui
             base.Dispose(disposing);
             if (disposing)
             {
-                _regularFont.Dispose();
-                _boldFont.Dispose();
-                _headingFont.Dispose();
                 foreach (var owned in _owned) owned.Dispose();
                 _owned.Clear();
+                foreach (var font in _fonts) font.Dispose();
+                _fonts.Clear();
             }
         }
 
@@ -218,7 +253,7 @@ namespace Fabx.Ui
         }
 
         /// <summary>The FABX logo (the tray icon; in the system's colours in high contrast), drawn at <paramref name="logicalSize"/>.</summary>
-        protected PictureBox MakeLogo(int logicalSize)
+        private protected PictureBox MakeLogo(int logicalSize)
         {
             Bitmap Draw() => Colors.IsHighContrast
                 ? TrayIcons.DrawLogo(Scaled(logicalSize), Colors.Fore, Colors.Back)
@@ -247,114 +282,39 @@ namespace Fabx.Ui
             Margin = new Padding(0, 2, 8, 0),
         };
 
-        protected Label AddLabel(Control parent, string text, bool bold = false, Func<Theme, Color>? color = null)
+        /// <summary>A text of the window, <paramref name="width"/> logical pixels wide at most; 0 in a page of the main window, which places it.</summary>
+        internal Label NewText(string text, Font? font = null, Func<Theme, Color>? color = null, int width = 0)
         {
-            var label = new Label
-            {
-                Text = text,
-                AutoSize = true,
-                MaximumSize = new Size(ContentWidth, 0),
-                Font = bold ? _boldFont : _regularFont,
-                BackColor = Color.Transparent,
-                Margin = new Padding(0, 0, 0, 4),
-                UseMnemonic = false,
-            };
+            var label = new TextLabel(Look, width) { Font = font ?? Look.Text, Text = text };
             Themed(() => label.ForeColor = color?.Invoke(Colors) ?? Colors.Fore);
-            parent.Controls.Add(label);
-            return label;
-        }
-
-        /// <summary>The window's heading: 12 pt semibold, with an optional glyph at its left.</summary>
-        protected Label AddHeading(Control parent, string text, Control? glyph = null, Func<Theme, Color>? color = null)
-        {
-            var row = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
-                Margin = new Padding(0, 0, 0, 8),
-                BackColor = Color.Transparent,
-            };
-            if (glyph != null) row.Controls.Add(glyph);
-            var label = new Label
-            {
-                Text = text,
-                AutoSize = true,
-                MaximumSize = new Size(ContentWidth - (glyph != null ? 30 : 0), 0),
-                Font = _headingFont,
-                BackColor = Color.Transparent,
-                Margin = new Padding(0),
-                UseMnemonic = false,
-            };
-            Themed(() => label.ForeColor = color?.Invoke(Colors) ?? Colors.Fore);
-            row.Controls.Add(label);
-            parent.Controls.Add(row);
             return label;
         }
 
         /// <summary>
-        /// A themed flat button. One that needs Windows' confirmation (UAC) shows the shield image at its left, says so to screen
-        /// readers and is never pressed by Enter.
+        /// A flat button. The primary one is filled with the accent colour. One that needs Windows' confirmation (UAC) shows the shield
+        /// at its left, says so to screen readers, is never primary and is never pressed by Enter.
         /// </summary>
-        protected Button MakeButton(string text, bool primary, bool uac = false, Button? own = null)
+        internal Button MakeButton(string text, bool primary = false, bool uac = false, bool selectable = true)
         {
             primary &= !uac;   // an approval is never the eye-catching choice
-            var button = own ?? new Button();
-            button.Text = text;
-            button.AutoSize = true;
-            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            button.FlatStyle = FlatStyle.Flat;
-            button.UseVisualStyleBackColor = false;
-            button.Padding = new Padding(8, 3, 8, 3);
-            button.Margin = new Padding(0, 4, 8, 4);
-            button.UseMnemonic = false;
-            Themed(() => Colour(button, primary ? Colors.Accent : Colors.ButtonBack, primary ? Colors.AccentFore : Colors.ButtonFore,
-                primary ? Colors.Accent : Colors.ControlBorder));
-            ShowFocus(button, () => Colors.Fore);
-            button.Paint += (_, e) => DrawDisabledText(button, e.Graphics);
+            var button = new FlatButton(Look, selectable) { Text = text, Padding = new Padding(15, 6, 15, 6), Margin = new Padding(8, 0, 0, 0) };
+            Themed(() =>
+            {
+                button.BackColor = primary ? Colors.Accent : Colors.ButtonBack;
+                button.ForeColor = primary ? Colors.AccentFore : Colors.ButtonFore;
+                button.FlatAppearance.BorderColor = primary ? Colors.Accent : Colors.ControlBorder;
+            });
             if (uac)
             {
                 button.Image = IconImage(SystemIcons.Shield, 16);
-                button.ImageAlign = ContentAlignment.MiddleLeft;
-                button.TextImageRelation = TextImageRelation.ImageBeforeText;
                 button.AccessibleDescription = T.NeedsUacHint;
                 NeverByEnter(button);
             }
             return button;
         }
 
-        /// <summary>
-        /// A disabled flat button writes its text in a shade of its background, which on a black high-contrast button cannot be seen:
-        /// there, it is written again in the system's colour for disabled text.
-        /// </summary>
-        private void DrawDisabledText(Button button, Graphics g)
-        {
-            if (button.Enabled || !Colors.IsHighContrast) return;
-            var area = button.ClientRectangle;
-            area.Inflate(-Scaled(2), -Scaled(2));
-            if (button.Image != null) { area.X += button.Image.Width; area.Width -= button.Image.Width; }
-            using (var back = new SolidBrush(button.BackColor)) g.FillRectangle(back, area);
-            TextRenderer.DrawText(g, button.Text, button.Font, area, Colors.Disabled,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-        }
-
-        /// <summary>The colours of a flat button or a button-like tab. In high contrast, hovering does not invent a colour of its own.</summary>
-        protected void Colour(ButtonBase button, Color back, Color fore, Color border)
-        {
-            button.BackColor = back;
-            button.ForeColor = fore;
-            button.FlatAppearance.BorderColor = border;
-            var hover = Colors.IsHighContrast ? back : Color.Empty;
-            button.FlatAppearance.MouseOverBackColor = hover;
-            button.FlatAppearance.MouseDownBackColor = hover;
-        }
-
-        /// <summary>
-        /// While focused: a 2 px ring in <paramref name="ring"/> (the text colour of what surrounds the control) and, on a button, a
-        /// 1 px line of its own text colour inside it, so the ring also stands out on a filled button.
-        /// </summary>
-        protected void ShowFocus(Control control, Func<Color> ring)
+        /// <summary>While focused: a 2 px ring in the text colour of what surrounds the control.</summary>
+        private void ShowFocus(Control control)
         {
             control.GotFocus += (_, _) => control.Invalidate();
             control.LostFocus += (_, _) => control.Invalidate();
@@ -362,21 +322,14 @@ namespace Fabx.Ui
             {
                 if (!control.Focused) return;
                 var width = Math.Max(2, Scaled(2));
-                var bounds = control.ClientRectangle;
-                Frame(e.Graphics, bounds, ring(), width);
-                if (control is not ButtonBase) return;
-                bounds.Inflate(-width, -width);
-                Frame(e.Graphics, bounds, control.ForeColor, Math.Max(1, width / 2));
+                ControlPaint.DrawBorder(e.Graphics, control.ClientRectangle,
+                    Colors.Fore, width, ButtonBorderStyle.Solid, Colors.Fore, width, ButtonBorderStyle.Solid,
+                    Colors.Fore, width, ButtonBorderStyle.Solid, Colors.Fore, width, ButtonBorderStyle.Solid);
             };
         }
 
-        private static void Frame(Graphics g, Rectangle r, Color color, int width) =>
-            ControlPaint.DrawBorder(g, r,
-                color, width, ButtonBorderStyle.Solid, color, width, ButtonBorderStyle.Solid,
-                color, width, ButtonBorderStyle.Solid, color, width, ButtonBorderStyle.Solid);
-
         /// <summary>A text link, always underlined (keyboard and mouse both raise <paramref name="onClick"/>).</summary>
-        protected LinkLabel MakeLink(string text, Action onClick)
+        protected internal LinkLabel MakeLink(string text, Action onClick)
         {
             var link = new LinkLabel
             {
@@ -385,63 +338,100 @@ namespace Fabx.Ui
                 LinkBehavior = LinkBehavior.AlwaysUnderline,
                 BackColor = Color.Transparent,
                 Padding = new Padding(3),
-                Margin = new Padding(0, 3, 8, 3),
+                Margin = new Padding(0),
                 UseMnemonic = false,
             };
             Themed(() => link.LinkColor = link.ActiveLinkColor = link.VisitedLinkColor = Colors.Link);
-            ShowFocus(link, () => Colors.Fore);
+            ShowFocus(link);
             link.LinkClicked += (_, _) => onClick();
             return link;
         }
 
-        protected FlowLayoutPanel NewColumn(int padding = 16) => new()
+        /// <summary>What a dialog says, from top to bottom.</summary>
+        internal FlowLayoutPanel NewColumn(Padding padding) => new()
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             Margin = new Padding(0),
-            Padding = new Padding(padding),
+            Padding = padding,
             BackColor = Color.Transparent,
         };
 
-        protected FlowLayoutPanel NewButtonRow(IEnumerable<Button>? buttons = null)
+        /// <summary>The control, this far (logical pixels) from what is above it.</summary>
+        internal static T Below<T>(T control, int gap) where T : Control
         {
-            var row = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = true,
-                MaximumSize = new Size(ContentWidth, 0),
-                Margin = new Padding(0, 6, 0, 0),
-                BackColor = Color.Transparent,
-            };
-            if (buttons != null) foreach (var b in buttons) row.Controls.Add(b);
-            return row;
+            control.Margin = new Padding(0, gap, 0, 0);
+            return control;
         }
 
-        /// <summary>One row, as wide as the content: <paramref name="left"/> at the left, <paramref name="right"/> aligned to the right.</summary>
-        protected TableLayoutPanel NewSplitRow(Control? left, Control right)
+        /// <summary>A name and a value per row (path, signature, time...).</summary>
+        internal RowsPanel NewFacts(string title, IReadOnlyList<Cell[]> facts)
         {
-            var row = new TableLayoutPanel
+            var panel = new RowsPanel(Look, title, new[] { RowsPanel.Content, RowsPanel.Rest }, padding: 3, lines: false) { OwnWidth = ContentWidth, AutoSize = true, Margin = new Padding(0) };
+            panel.SetRows(facts);
+            return panel;
+        }
+
+        /// <summary>
+        /// Builds a dialog: what it says and, below, a bar across the window with the buttons at the right and a link at the left.
+        /// </summary>
+        /// <param name="line">The colour of a thin line across the top; null: none.</param>
+        protected void BuildDialog(Control content, Func<Theme, Color>? line, Control? left, params Button?[] buttons)
+        {
+            var body = new TableLayoutPanel
             {
-                ColumnCount = 3,
+                ColumnCount = 1,
+                RowCount = 3,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = new Padding(0),
+                Padding = new Padding(0),
+                BackColor = Color.Transparent,
+            };
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, line == null ? 0 : 3));
+            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            if (line != null)
+            {
+                var strip = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+                Themed(() => strip.BackColor = line(Colors));
+                body.Controls.Add(strip, 0, 0);
+            }
+            body.Controls.Add(content, 0, 1);
+
+            var bar = new TableLayoutPanel
+            {
+                ColumnCount = buttons.Length + 2,
                 RowCount = 1,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(ContentWidth, 0),
-                Margin = new Padding(0, 6, 0, 0),
-                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                Padding = new Padding(22, 12, 22, 12),
             };
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            if (left != null) { left.Anchor = AnchorStyles.Left; row.Controls.Add(left, 0, 0); }
-            right.Anchor = AnchorStyles.Right;
-            row.Controls.Add(right, 2, 0);
-            return row;
+            Themed(() => bar.BackColor = Colors.Side);
+            bar.Paint += (_, e) =>
+            {
+                using var edge = new Pen(Colors.Border);
+                e.Graphics.DrawLine(edge, 0, 0, bar.Width, 0);
+            };
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            bar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            if (left != null) { left.Anchor = AnchorStyles.Left; bar.Controls.Add(left, 0, 0); }
+            for (var i = 0; i < buttons.Length; i++)
+            {
+                bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                if (buttons[i] is not { } button) continue;
+                button.Anchor = AnchorStyles.Right;
+                bar.Controls.Add(button, i + 2, 0);
+            }
+            body.Controls.Add(bar, 0, 2);
+            Controls.Add(body);
+            EndBuild(body);
         }
     }
 }

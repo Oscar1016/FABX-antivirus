@@ -18,8 +18,8 @@ namespace Fabx.Ui.Tests
         public void The_alert_names_what_it_tried_to_open_in_the_language()
         {
             var group = new FrozenGroupView { Group = "g", Kind = Fabx.Core.State.FreezeKind.Decoy, Culprit = new MemberView { ImagePath = @"C:\x.exe" }, ResourceLabel = "contraseñas de Chrome" };
-            Assert.Contains("Tried to open: Chrome passwords", FreezeAlertView.From(group, En).Lines);
-            Assert.Contains("Intentó abrir: contraseñas de Chrome", FreezeAlertView.From(group, Es).Lines);
+            Assert.StartsWith("Tried to open a decoy: Chrome passwords.", FreezeAlertView.From(group, En).Message);
+            Assert.StartsWith("Intentó abrir un cebo: contraseñas de Chrome.", FreezeAlertView.From(group, Es).Message);
         }
 
         private static AlertView Alert() => new() { Seq = 1, Reason = Opened.Es, Code = Opened.Code, Args = Opened.Args };
@@ -30,18 +30,18 @@ namespace Fabx.Ui.Tests
         [Fact]
         public void A_toast_is_in_the_language_of_the_tray()
         {
-            Assert.Equal("opened a decoy: Exodus wallet", new AlertBatch(Alert(), 0).Text(En));
-            Assert.Equal("abrió un cebo: cartera Exodus", new AlertBatch(Alert(), 0).Text(Es));
+            Assert.Equal("Opened a decoy: Exodus wallet", new AlertBatch(Alert(), 0).Text(En));
+            Assert.Equal("Abrió un cebo: cartera Exodus", new AlertBatch(Alert(), 0).Text(Es));
         }
 
         [Fact]
         public void Recent_activity_history_list_and_export_are_in_the_language()
         {
             var status = new EngineStatus { RecentAlerts = { Alert() } };
-            Assert.Equal("opened a decoy: Exodus wallet", Assert.Single(DashboardView.From(status, true, "", En, DateTime.UtcNow, "1").Recent).Text);
+            Assert.Equal("Opened a decoy: Exodus wallet", Assert.Single(DashboardView.From(status, true, "", null, En, DateTime.UtcNow, "1").Recent)[2].Text);
             var entry = Entry(Opened.Code, Opened.Args);
             Assert.Equal("opened a decoy: Exodus wallet", HistoryRows.Entry(entry, En)[1]);
-            Assert.Equal("opened a decoy: Exodus wallet", HistoryRows.EntryForList(entry, En).Cells[1]);
+            Assert.Equal("Opened a decoy: Exodus wallet", HistoryRows.EntryForList(entry, En).Cells[2].Text);
             var writer = new StringWriter();
             HistoryExport.Write(new[] { entry }, writer, "ana", @"C:\Users", En);
             Assert.Contains("opened a decoy: Exodus wallet", writer.ToString());

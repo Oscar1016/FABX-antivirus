@@ -348,19 +348,23 @@ namespace Fabx.Core.Decoys
             if (IsReparsePoint(handle) || !FinalPathIs(handle, path)) return Deletion.NotFabx;
             try
             {
-                string hash;
-                // The stream does not own the handle: one that did would close it before the file is marked for deletion, by being disposed or,
-                // left undisposed, whenever the garbage collector came by.
-                using (var stream = new FileStream(new SafeFileHandle(handle.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, 4096, false))
-                {
-                    if (stream.Length > DecoyContent.MaxSize) return Deletion.NotFabx;
-                    using var sha = SHA256.Create();
-                    hash = string.Concat(sha.ComputeHash(stream).Select(b => b.ToString("X2")));
-                }
+                var hash = HashOf(handle);
                 return sha256.Length > 0 && string.Equals(hash, sha256, StringComparison.OrdinalIgnoreCase) && MarkForDeletion(handle)
                     ? Deletion.Done : Deletion.NotFabx;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Deletion.NotFabx; }
+        }
+
+        /// <summary>
+        /// The SHA-256 of an open file, that stays open; null when it is bigger than any decoy. The stream does not own the handle: one that did
+        /// would close it before the file is marked for deletion, by being disposed or, left undisposed, whenever the garbage collector came by.
+        /// </summary>
+        internal static string? HashOf(SafeFileHandle handle)
+        {
+            using var stream = new FileStream(new SafeFileHandle(handle.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, 4096, false);
+            if (stream.Length > DecoyContent.MaxSize) return null;
+            using var sha = SHA256.Create();
+            return string.Concat(sha.ComputeHash(stream).Select(b => b.ToString("X2")));
         }
 
         private static bool TryDeleteEmptyFolder(string path)

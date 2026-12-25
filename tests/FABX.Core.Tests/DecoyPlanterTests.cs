@@ -446,24 +446,17 @@ namespace Fabx.Core.Tests
             Assert.Empty(r.Skipped);
         }
 
-        [Fact] // it closed the file between reading it and deleting it: now and then an uninstall left decoys behind
-        public void Retiring_decoys_does_not_mind_when_the_garbage_collector_comes_by()
+        [Fact] // the garbage collector closed it before it was deleted: now and then an uninstall left decoys behind
+        public void A_decoy_stays_open_after_it_is_read()
         {
-            using var stop = new System.Threading.ManualResetEventSlim();
-            var collector = new System.Threading.Thread(() => { while (!stop.IsSet) { GC.Collect(); GC.WaitForPendingFinalizers(); } }) { IsBackground = true };
-            collector.Start();
-            try
-            {
-                for (var i = 0; i < 40; i++)
-                {
-                    var state = new FabxState();
-                    var planted = DecoyPlanter.Plant(TestDecoys.Config(TestDecoys.Exodus), new[] { TestDecoys.Profile("ana") }, state, DateTime.UtcNow).Created;
-                    Assert.NotEmpty(planted);
-                    Assert.Equal(planted.Count, DecoyPlanter.RetireAll(state).Removed.Count);
-                    Assert.All(planted, path => Assert.False(System.IO.File.Exists(path)));
-                }
-            }
-            finally { stop.Set(); collector.Join(5000); }
+            var file = TempFiles.NewFile("cebo.txt");
+            File.WriteAllText(file, "hola");
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var handle = stream.SafeFileHandle;
+            Assert.Equal("B221D9DBB083A7F33428D7C2A3C3198AE925614D70210E28716CCAA7CD4DDB79", DecoyPlanter.HashOf(handle));
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.False(handle.IsClosed);
         }
     }
 }

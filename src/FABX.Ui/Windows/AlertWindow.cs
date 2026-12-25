@@ -19,6 +19,7 @@ namespace Fabx.Ui
         private readonly TextBox _details;
         private readonly LinkLabel _toggle;
         private const int InsideLines = 7;
+        private const int FewestInsideLines = 3;
         private readonly FindingsPanel _inside;
         private readonly string _caption;
         private bool _announced;
@@ -95,6 +96,13 @@ namespace Fabx.Ui
             _inside.SetLines(lines);
             AccessibleDescription += " " + T.StoryInside + ": " + string.Join(" ", lines);
             _details.Text = T.StoryInside + ":\r\n" + string.Join("\r\n", lines.Select(line => "- " + line)) + "\r\n\r\n" + _details.Text;
+        }
+
+        /// <summary>On a low screen the list gives up lines before the window has to scroll: the buttons should be in sight.</summary>
+        protected override void Fit()
+        {
+            for (_inside.Room = InsideLines; _inside.Room > FewestInsideLines && !FitsInHeight; _inside.Room--) { }
+            base.Fit();
         }
 
         private void ToggleDetails()

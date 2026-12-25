@@ -108,6 +108,10 @@ namespace Fabx.Ui
             Fit();
         }
 
+        /// <summary>Whether the whole height of a dialog fits on its screen.</summary>
+        protected bool FitsInHeight =>
+            _body == null || _body.PreferredSize.Height + Padding.Vertical <= UiEnvironment.WorkingArea(this).Height - SizeFromClientSize(Size.Empty).Height;
+
         /// <summary>
         /// A dialog takes the size of its content, but never more than its screen has room for: what does not fit scrolls. One that is
         /// already on the screen stays on it.
@@ -356,7 +360,8 @@ namespace Fabx.Ui
             body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             if (line != null)
             {
-                var strip = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+                // AutoSize: it asks for no width. Otherwise the one it got before the scaling is scaled too, and the window is as wide as that.
+                var strip = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), AutoSize = true };
                 Themed(() => strip.BackColor = line(Colors));
                 body.Controls.Add(strip, 0, 0);
             }

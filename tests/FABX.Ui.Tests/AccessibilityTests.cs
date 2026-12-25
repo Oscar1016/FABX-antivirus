@@ -171,6 +171,7 @@ namespace Fabx.Ui.Tests
             Assert.Equal(Twice(15), allow.Padding.Left);
             Assert.InRange(alert.Descendants<TextBox>().Single().Width, Twice(460) - 2, Twice(460));   // its border is not scaled
             Assert.Equal(27f, alert.Descendants<Label>().First().Font.SizeInPoints);
+            Assert.InRange(alert.ClientSize.Width, Twice(504) - 2, Twice(504) + 2);   // its text and the margins: it was twice as wide
 
             using var toast = new InfoToast("a", "b", t, t.Understood);
             ShowOffScreen(toast);
@@ -234,6 +235,18 @@ namespace Fabx.Ui.Tests
                 Assert.True(form.Width <= env.Area.Width && form.Height <= env.Area.Height, $"{window} is {form.Size} client {form.ClientSize} v{form.VerticalScroll.Visible} h{form.HorizontalScroll.Visible} frame {form.Size - form.ClientSize} min {form.MinimumSize} auto {form.AutoSize} {form.DisplayRectangle}");
                 Assert.True(form.AutoScroll, window + " scrolls");
             }
+        });
+
+        [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]
+        public void On_a_low_screen_the_alert_lists_less_and_its_buttons_are_in_sight(string culture) => Sta(culture, t =>
+        {
+            using var env = new FakeEnvironment(textScale: 200);
+            env.Area = new Rectangle(-30000, -30000, 1920, 1032);   // 1080p with the taskbar
+            using var form = Alert(t);
+            form.SetReport(GalleryTests.Everything);
+            ShowOffScreen(form);
+            Assert.False(form.VerticalScroll.Visible || form.HorizontalScroll.Visible, form.ClientSize + " " + form.DisplayRectangle);
+            Assert.InRange(form.Descendants<FindingsPanel>().Single().Shown().Count, 3, 6);
         });
 
         [Theory, MemberData(nameof(Cultures), MemberType = typeof(WindowsSmokeTests))]

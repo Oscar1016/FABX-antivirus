@@ -15,7 +15,7 @@ namespace Fabx.Ui
         private readonly Look _look;
         private readonly string _title;
         private readonly int _width;
-        private readonly int _room;
+        private int _room;
         private readonly Func<int, string> _more;
         private IReadOnlyList<string> _lines = Array.Empty<string>();
         private bool _waiting;
@@ -41,6 +41,19 @@ namespace Fabx.Ui
             AccessibleName = _title + ": " + string.Join(" ", lines);
             Invalidate();
             AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+        }
+
+        /// <summary>How many lines of text it has room for.</summary>
+        public int Room
+        {
+            get => _room;
+            set
+            {
+                if (_room == value) return;
+                _room = value;
+                Parent?.PerformLayout(this, nameof(PreferredSize));
+                Invalidate();
+            }
         }
 
         private int Gap => _look.Px(4);

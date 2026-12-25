@@ -4,6 +4,8 @@ El instalador de FABX **todavía no está firmado**: Windows avisa de "editor de
 
 La opción gratuita para un proyecto de código abierto es [SignPath Foundation](https://signpath.org/). La solicitud la tiene que hacer quien mantiene el proyecto, con su cuenta, desde el botón "Apply" de esa página. La revisan a mano y pueden decir que no: no publican un mínimo de usuarios, pero piden "cierta reputación comprobable".
 
+**Decisión del 25 de diciembre de 2026: más adelante,** cuando FABX tenga usuarios. El formulario (<https://signpath.org/apply>) obliga a demostrar que el proyecto "se usa mucho o es de confianza" (noticias, descargas, estadísticas de GitHub, conversaciones), y todavía no es así. No frena ninguna versión.
+
 ## Qué piden y cómo está FABX
 
 (Condiciones leídas en <https://signpath.org/terms.html> el 25 de diciembre de 2026.)
@@ -21,6 +23,12 @@ La opción gratuita para un proyecto de código abierto es [SignPath Foundation]
 | Nombre de producto y versión en todos los archivos | Sí: `Directory.Build.props` |
 | Verificación en dos pasos en GitHub y en SignPath | **Lo comprueba quien mantiene el proyecto** |
 | Texto "Code signing policy" en la página del proyecto | Preparado abajo: se pone cuando acepten |
+
+## Lo que pregunta el formulario
+
+- **Del proyecto:** nombre, repositorio, página, página de descarga (tiene que decir que FABX usa SignPath Foundation), política de privacidad, resumen de una frase, categoría, descripción, **reputación**, tipo de responsable y sistema de compilación (GitHub Actions).
+- **De quien lo mantiene:** nombre, apellidos, correo y cómo conoció SignPath. Las casillas y el envío son cosa suya.
+- En la reputación, solo datos ciertos: buena parte de las descargas de las versiones son de las propias pruebas del CI y no cuentan como usuarios.
 
 ## Texto para la solicitud
 

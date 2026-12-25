@@ -35,7 +35,7 @@ Qué protege FABX, de quién, cómo, y **qué no cubre**. El diseño detallado e
 ## La cadena de suministro
 
 - **El instalador no está firmado todavía**, y Windows avisa con SmartScreen. Antes de abrirlo, comprueba su huella (`SHA256SUMS.txt`) y el certificado de origen de GitHub: `gh attestation verify <archivo> --repo Oscar1016/FABX-antivirus`. Así sabes que lo compiló GitHub a partir de este código.
-- **FABX solo se conecta para una cosa:** preguntar a GitHub, una vez al día, cuál es la última versión, y descargarla si pulsas "Actualizar" (desde la 0.6.0). No envía ningún dato tuyo ni de tu PC, y se apaga en el menú del icono ("Avisar de versiones nuevas"). Se conecta el icono, que no tiene permisos; el servicio nunca.
+- **FABX solo se conecta para una cosa:** preguntar a GitHub, una vez al día, cuál es la última versión, y descargarla si pulsas "Actualizar" (desde la 0.6.0). No envía ningún dato tuyo ni de tu PC, y se apaga en "Ajustes". Se conecta el icono, que no tiene permisos; el servicio nunca.
 - **Nunca se actualiza solo:** hace falta que pulses el botón y aceptes el aviso de Windows. Antes de instalar comprueba que la descarga es exactamente la publicada.
 - **Lo que eso no cubre:** si alguien roba la cuenta de GitHub del proyecto, podría publicar una versión mala, y FABX te la ofrecería como buena (igual que si la descargaras a mano).
 - Solo usa dependencias oficiales de Microsoft.

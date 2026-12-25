@@ -210,14 +210,16 @@ Cómo queda en la bandeja (hecho en el Plan 4): al acabar el aprendizaje, la ban
 ### 5.6 Qué ve el usuario cuando salta una alarma
 
 ```
-⚠ He congelado un programa sospechoso
-  Hack Launcher.exe   (sin firmar)
-  C:\Users\…\Downloads\Hack Launcher.exe
-  Intentó abrir: contraseñas guardadas de Chrome (cebo)
-  Hora: 18:42:07
+────────────────────────────────────────────────  (línea roja)
+ He congelado Hack Launcher.exe
+ Intentó abrir un cebo: contraseñas de Chromium. No había datos tuyos.
+ Seguirá congelado hasta que decidas.
 
-  [ Cerrar y poner en cuarentena ]   [ Es mío, dejarlo seguir ]
-                 Ver detalles
+ Ruta    C:\Users\…\Downloads\Hack Launcher.exe
+ Firma   Sin firmar
+ Hora    18:42:07
+────────────────────────────────────────────────
+ Ver detalles   [ Es mío, dejarlo seguir ]  [ Cerrar y poner en cuarentena ]
 ```
 
 - **Cerrar y poner en cuarentena:** mata el proceso y su árbol, mueve el ejecutable a una carpeta de cuarentena protegida (solo admins, sin permiso de ejecución) y lo registra.
@@ -251,11 +253,17 @@ Cómo queda en la bandeja (hecho en el Plan 4): al acabar el aprendizaje, la ban
 - **Que el aviso se vea** (0.3.0): la ventana de alarma sale siempre delante de las demás y hace parpadear su botón de la barra de tareas (en la 0.2.0 podía quedarse detrás de la ventana que tenía el foco, como la del instalador de Radmin). Lo que congela FABX en la sesión 0 (servicios, acciones de un instalador que corren como SYSTEM) sale en la bandeja de todos los usuarios con sesión, porque la sesión 0 no tiene bandeja.
 - **Icono y ventana principal** (0.2.0, pedido por el usuario el 2026-12-16; el contenido lo eligió Claude):
   - El icono es una **X blanca sobre un cuadrado verde** de esquinas redondeadas: gris si el servicio no responde, con un punto rojo si algo espera una decisión. El mismo dibujo es el icono de los programas, de los accesos directos y de "Aplicaciones instaladas". El color de los botones de todas las ventanas pasa a ser verde.
-  - **Doble clic en el icono** (o "Abrir FABX", la primera opción del menú, o el acceso del menú Inicio) abre la ventana principal, al estilo de la pantalla de inicio de un antivirus. El acceso del menú Inicio lleva `--open`: si la bandeja ya está en marcha, le pide que abra su ventana. El de inicio de sesión no lo lleva, así que al entrar en Windows no se abre nada. "Abrir FABX ahora", al final de la instalación, usa el acceso del menú Inicio.
-  - **Arriba, una franja con el estado** (verde si todo va bien, ámbar si algo necesita al usuario, gris si el servicio no responde): "Estás protegido"; "Necesita tu atención" (cuántos programas congelados esperan, con un botón "Revisar"); o "FABX no está en marcha" (con qué hacer: reiniciar el PC y, si sigue igual, volver a instalar). Hasta la 0.2.0 había además "Protegido, en modo aprendizaje" y "Activa la protección completa".
-  - **Cuatro tarjetas:** cebos activos, archivos reales vigilados, navegadores (vigilados: quien los maneja para robar cookies se congela) y el congelado ("al instante": los programas sin firma que tocan tus secretos se congelan; los firmados solo avisan). Cada una dice en una línea qué hace. Las cifras de cebos y archivos vigilados las da el servicio en su estado (`decoys`, `guardedFiles`). Hasta la 0.2.0 la tercera era "programas sin internet".
-  - **Actividad reciente:** los últimos avisos del servicio y un enlace al historial y las aprobaciones.
-  - La ventana no decide nada por sí misma: sus botones abren las ventanas de siempre (avisos, confirmaciones con UAC, historial).
+  - **Doble clic en el icono** (o "Abrir FABX", la primera opción del menú, o el acceso del menú Inicio) abre la ventana principal. El acceso del menú Inicio lleva `--open`: si la bandeja ya está en marcha, le pide que abra su ventana. El de inicio de sesión no lo lleva, así que al entrar en Windows no se abre nada. "Abrir FABX ahora", al final de la instalación, usa el acceso del menú Inicio.
+  - Hasta la 0.6.0 la ventana tenía una franja de color con el estado, cuatro tarjetas y la actividad reciente, y el historial se abría en otra ventana.
+- **La interfaz** (rehecha en la 0.7.0; el usuario pidió que fuera más profesional y que no pareciera hecha por una IA):
+  - **Una sola ventana** con un menú a la izquierda: Estado, Historial, Aprobaciones y Ajustes. Abajo del menú, la versión.
+  - **Estado:** una línea con una marca pequeña (verde "Protegido", roja si hay algo congelado, con el botón "Revisar", y gris si el servicio no responde, con qué hacer); qué vigila (archivos reales, archivos trampa y navegadores) y los cinco últimos avisos, los dos como tablas sencillas. Las cifras las da el servicio en su estado (`decoys`, `guardedFiles`); los avisos salen del historial: hora, programa, qué hizo y qué hizo FABX ("Congelado", "Sin congelar", "Cerrado" o "Solo aviso"). Lo que FABX solo apunta para sí mismo no sale aquí.
+  - **Historial:** la lista entera, con las mismas columnas y "Exportar…". El motivo completo, la ruta del programa y el archivo que tocó salen al pasar el ratón, y siempre en lo exportado.
+  - **Aprobaciones:** los programas que el usuario dejó seguir, y "Quitar aprobación".
+  - **Ajustes:** el aviso de versiones nuevas (hasta la 0.6.0 estaba en el menú del icono) y los datos de FABX.
+  - **Reglas del diseño:** filas con líneas finas en vez de tarjetas; el verde solo significa "protegido" o es el botón principal; el rojo, solo lo congelado o lo que puede hacer daño; ni eslóganes ni datos de relleno. Los iconos del menú son los de Windows (`Segoe Fluent Icons`); si no están, salen solo las palabras.
+  - **La alarma** dice primero qué programa es y qué intentó, y después los datos para reconocerlo. Solo dice que no había datos del usuario cuando es seguro: en un cebo. Los botones van abajo, en una barra, con el principal (cerrar) en la esquina.
+  - La ventana no decide nada por sí misma: sus botones abren las ventanas de siempre (avisos, confirmaciones con UAC) o se lo piden al servicio.
 
 ### 5.7 Instalar, mantenerse y desinstalar
 
@@ -311,7 +319,7 @@ Lo pidió el usuario: que a quien tenga FABX le salga un aviso cuando haya una v
   2. Abre el archivo de forma que nadie pueda cambiarlo, moverlo ni borrarlo, y solo entonces calcula su SHA-256. Si no es el publicado, lo borra y lo dice.
   3. Se lo da a Windows Installer (`/qb`, con `FABX_OPEN=1`). Es **Windows** quien pide permiso (UAC): sin él no se instala nada, y un malware sin permisos no gana nada pulsando el botón.
   4. El instalador cierra la bandeja, cambia los archivos y abre la nueva, sin privilegios. Si falla o se cancela a medias, vuelve la versión de antes y también se abre.
-- **Se apaga** en el menú del icono ("Avisar de versiones nuevas"). La opción es de todo el PC, la guarda el servicio (`updateNoticesOff`) y queda en el historial. Apagada, FABX no se conecta nunca.
+- **Se apaga** en "Ajustes" ("Avisar cuando haya una versión nueva"; en la 0.6.0, en el menú del icono). La opción es de todo el PC, la guarda el servicio (`updateNoticesOff`) y queda en el historial. Apagada, FABX no se conecta nunca.
 - **Riesgo aceptado:** la confianza está en la cuenta de GitHub, igual que al descargar a mano. Quien la robara podría publicar una versión mala con su huella correcta, y FABX la ofrecería. Por eso esa cuenta tiene que tener verificación en dos pasos. La firma de código lo reduciría.
 - **Otro riesgo:** un programa sin firma que descarga y ejecuta un instalador se parece a lo que hace un malware, y algún antivirus podría marcarlo. Se descarga solo cuando el usuario lo pide, sin intérpretes ni archivos ocultos, para que se parezca lo menos posible.
 - **Quien tenga la 0.5.1 o una anterior no recibe el aviso** (no lleva este código): tiene que instalar la 0.6.0 a mano, una vez.

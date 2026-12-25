@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography;
@@ -24,18 +25,19 @@ namespace Fabx.Tray
     internal sealed class UpdateSource
     {
         private const int MaxRedirects = 5;
-        private const int MaxSumsBytes = 64 * 1024;
+        private const int MaxSmallBytes = 64 * 1024;
         internal const long MaxPackageBytes = 200L * 1024 * 1024;
         private const int TimeoutMs = 20_000;
         private const string FolderPrefix = "FABX-update-";
 
         private readonly Uri _site;
         private readonly Func<Uri, bool> _trusted;
+        private readonly IReadOnlyList<string> _keys;
 
-        public UpdateSource() : this(new Uri("https://github.com/Oscar1016/FABX-antivirus/"), IsGitHub) { }
+        public UpdateSource() : this(new Uri("https://github.com/Oscar1016/FABX-antivirus/"), IsGitHub, ReleaseSignature.Keys) { }
 
-        /// <summary>Tests: another site.</summary>
-        internal UpdateSource(Uri site, Func<Uri, bool> trusted) { _site = site; _trusted = trusted; }
+        /// <summary>Tests: another site and another key.</summary>
+        internal UpdateSource(Uri site, Func<Uri, bool> trusted, IReadOnlyList<string> keys) { _site = site; _trusted = trusted; _keys = keys; }
 
         /// <summary>GitHub over https, and the servers it keeps the published files on: no answer can send FABX anywhere else.</summary>
         internal static bool IsGitHub(Uri address) =>
@@ -66,7 +68,7 @@ namespace Fabx.Tray
 
         /// <summary>
         /// Downloads the installer of <paramref name="version"/> in one language ("es" or "en") and checks it against the published
-        /// SHA256SUMS.txt. What it returns stays open, so nobody can change it before Windows Installer has read it.
+        /// SHA256SUMS.txt, once that list is known to be FABX's (<see cref="ReleaseSignature"/>). What it returns stays open, so nobody can change it before Windows Installer has read it.
         /// </summary>
         /// <exception cref="UpdateException">It could not be downloaded, or it is not the published file.</exception>
         /// <exception cref="OperationCanceledException">The tray is leaving.</exception>
@@ -77,13 +79,13 @@ namespace Fabx.Tray
             string? folder = null;
             try
             {
-                string sums;
-                using (var memory = new MemoryStream())
-                {
-                    Fetch(new Uri(from, "SHA256SUMS.txt"), memory, MaxSumsBytes, _ => { }, cancel);
-                    sums = Encoding.ASCII.GetString(memory.ToArray());
-                }
-                if (HashOf(sums, name) is not { } expected) throw new UpdateException(UpdateFailure.Mismatch, "SHA256SUMS.txt does not list " + name);
+                var signed = Small(new Uri(from, "SHA256SUMS.txt"));
+                string signature;
+                try { signature = Encoding.ASCII.GetString(Small(new Uri(from, ReleaseSignature.FileName))); }
+                catch (WebException e) when (e.Response is HttpWebResponse { StatusCode: HttpStatusCode.NotFound }) { signature = ""; }   // published without one
+                if (!ReleaseSignature.IsValid(signed, signature, _keys)) throw new UpdateException(UpdateFailure.Unsigned, "SHA256SUMS.txt is not signed by FABX");
+                // An old list, signed in its day, does not name the files of this version.
+                if (HashOf(Encoding.ASCII.GetString(signed), name) is not { } expected) throw new UpdateException(UpdateFailure.Mismatch, "SHA256SUMS.txt does not list " + name);
 
                 folder = Path.Combine(Path.GetTempPath(), FolderPrefix + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
@@ -104,12 +106,19 @@ namespace Fabx.Tray
             }
             catch (Exception e)
             {
-                if (folder is not null) TryDelete(folder);
+                if (folder is not null) TryDelete(folder);   // nothing of it stays
                 if (e is UpdateException) throw;
                 cancel.ThrowIfCancellationRequested();
                 if (e is WebException or IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException or UriFormatException)
                     throw new UpdateException(UpdateFailure.Download, e.Message, e);
                 throw;
+            }
+
+            byte[] Small(Uri address)
+            {
+                using var memory = new MemoryStream();
+                Fetch(address, memory, MaxSmallBytes, _ => { }, cancel);
+                return memory.ToArray();
             }
         }
 

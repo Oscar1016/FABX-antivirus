@@ -350,7 +350,7 @@ namespace Fabx.Installer.Tests
             }
             Assert.Equal(expected.ToList(), actual.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList());
             foreach (var must in new[] { "FABX.Service.exe", "FABX.Service.exe.config", "FABX.Tray.exe", "FABX.Tray.exe.config", "FABX.Approve.exe", "FABX.Approve.exe.config",
-                                         @"amd64\KernelTraceControl.dll", @"amd64\msdia140.dll", @"config\fabx.json", "FABX.Core.dll", "FABX.Ui.dll" })
+                                         @"amd64\KernelTraceControl.dll", @"amd64\msdia140.dll", @"config\fabx.json", @"config\rasgos.json", "FABX.Core.dll", "FABX.Ui.dll" })
                 Assert.Contains(must, actual, StringComparer.OrdinalIgnoreCase);
             Assert.DoesNotContain(actual, f => f.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(actual, f => f.Contains("FakeStealer", StringComparison.OrdinalIgnoreCase));

@@ -15,6 +15,7 @@
 - **Tus archivos de verdad:** vigila quién abre las contraseñas, cookies y sesiones de tus navegadores, Discord, Roblox, Telegram, Steam y tus carteras. Mientras la aplicación está cerrada, nadie los lee sin que FABX lo decida antes. Da igual con qué truco escriba la ruta el ladrón.
 - **Tu navegador:** congela a quien lo abre a escondidas para sacarle las cookies, y al navegador que abrió.
 - **Al ladrón pillado** lo congela antes de que lea, le quita internet y te pregunta. Si otro programa intenta despertarlo, lo cierra y pone su archivo en cuarentena.
+- **Te explica qué ha pasado:** por qué congeló un programa, qué buscaba y qué más sabe hacer ese programa ("puede enviar lo que encuentre a un canal de Discord"). Lo averigua leyendo su archivo en tu PC, sin ejecutarlo ni enviarlo a ningún sitio.
 - **Bloquear es un clic; dejar pasar, no:** "Es mío" y "Confío" piden el aviso de Windows (UAC) y una ventana que ningún programa puede pulsar.
 - **Un programa firmado** que toca lo mismo solo provoca un aviso: así no se rompen los navegadores que importan contraseñas ni las copias de seguridad.
 - **Te avisa de las versiones nuevas** y las instala con un botón, si tú quieres. Es lo único para lo que se conecta a internet: pregunta a GitHub una vez al día, no envía ningún dato y se puede apagar.
@@ -27,6 +28,7 @@ Qué cubre y qué no, sin adornos: [modelo de amenazas](docs/amenazas.md). Cómo
 - **Your real files:** it watches who opens the passwords, cookies and sessions of your browsers, Discord, Roblox, Telegram, Steam and your wallets. While the app is closed, nobody reads them before FABX has decided, whatever trick the stealer uses to spell the path.
 - **Your browser:** it freezes whatever opens it behind your back to take its cookies, and the browser it opened.
 - **A caught stealer** is frozen before it reads, loses its internet, and FABX asks you. If another program tries to wake it up, FABX closes it and quarantines its file.
+- **It explains what happened:** why it froze a program, what it was after and what else that program can do ("it can send what it finds to a Discord channel"). It finds out by reading its file on your PC, without running it or sending it anywhere.
 - **Blocking takes one click; letting something through does not:** "It is mine" and "I trust it" ask for the Windows prompt (UAC) and a window no program can click.
 - **A signed program** that touches the same things only gets you a warning, so browsers importing passwords and backup tools keep working.
 - **It tells you about new versions** and installs them with one button, if you want. That is the only thing it connects to the internet for: it asks GitHub once a day, sends no data and can be turned off.

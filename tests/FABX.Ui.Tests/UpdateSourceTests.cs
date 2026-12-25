@@ -24,14 +24,24 @@ namespace Fabx.Ui.Tests
         private static string Sha(byte[] bytes) { using var sha = SHA256.Create(); return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(); }
         private static string[] Downloads() => Directory.GetDirectories(Path.GetTempPath(), "FABX-update-*");
 
+        // FABX's key in these tests, and somebody else's.
+        private static readonly ECDsa Ours = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        private static readonly ECDsa Theirs = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        private static string PublicOf(ECDsa key) { var q = key.ExportParameters(false).Q; return Convert.ToBase64String(q.X.Concat(q.Y).ToArray()); }
+        private static string Sign(string sums, ECDsa? key = null) => Convert.ToBase64String((key ?? Ours).SignData(Encoding.ASCII.GetBytes(sums), HashAlgorithmName.SHA256));
+
         /// <summary>A published 0.7.0 whose files come, as in GitHub, through a redirection.</summary>
-        private static Server Published(byte[]? package = null, string? sums = null)
+        /// <param name="signature">Null: the right one.</param>
+        private static Server Published(byte[]? package = null, string? sums = null, string? signature = null)
         {
+            sums ??= $"{Sha(Package)}  {Name}\n{new string('a', 64)}  FABX-0.7.0-x64-en.msi\n";
             var server = new Server();
             server.Redirect("/repo/releases/latest", "/repo/releases/tag/v0.7.0");
             server.Redirect(Files + "SHA256SUMS.txt", "/store/sums");
             server.Redirect(Files + Name, "/store/msi");
-            server.Answer("/store/sums", Encoding.ASCII.GetBytes(sums ?? $"{Sha(Package)}  {Name}\n{new string('a', 64)}  FABX-0.7.0-x64-en.msi\n"));
+            server.Redirect(Files + "SHA256SUMS.txt.sig", "/store/sig");
+            server.Answer("/store/sums", Encoding.ASCII.GetBytes(sums));
+            server.Answer("/store/sig", Encoding.ASCII.GetBytes((signature ?? Sign(sums)) + "\n"));
             server.Answer("/store/msi", package ?? Package);
             return server;
         }
@@ -115,6 +125,66 @@ namespace Fabx.Ui.Tests
             Assert.Equal(before, Downloads());
         }
 
+        [Theory] // who takes over the GitHub account can publish a file and its hash, not FABX's signature
+        [InlineData("none")]
+        [InlineData("empty")]
+        [InlineData("not base64")]
+        [InlineData("somebody else's")]
+        [InlineData("of another list")]
+        [InlineData("cut")]
+        public void A_version_without_the_signature_of_FABX_is_not_even_downloaded(string how)
+        {
+            var before = Downloads();
+            var evil = Enumerable.Reverse(Package).ToArray();
+            var sums = $"{Sha(evil)}  {Name}\n";
+            using var server = Published(evil, sums, how switch
+            {
+                "empty" => "",
+                "not base64" => "¡hola!",
+                "somebody else's" => Sign(sums, Theirs),
+                "of another list" => Sign($"{Sha(Package)}  {Name}\n"),
+                "cut" => Sign(sums).Substring(0, 40),
+                _ => null,
+            });
+            if (how == "none") server.Remove("/store/sig");
+            var e = Assert.Throws<UpdateException>(() => server.Source().Download(Next, "es", _ => { }, CancellationToken.None));
+            Assert.Equal(UpdateFailure.Unsigned, e.Failure);
+            Assert.DoesNotContain(server.Requests, r => r.Contains("/store/msi"));
+            Assert.Equal(before, Downloads());
+        }
+
+        [Fact] // an old list keeps its good signature: it does not name the new version
+        public void The_signed_list_of_an_old_version_does_not_pass_for_a_new_one()
+        {
+            using var server = Published(sums: $"{Sha(Package)}  FABX-0.6.0-x64-es.msi\n");
+            var e = Assert.Throws<UpdateException>(() => server.Source().Download(Next, "es", _ => { }, CancellationToken.None));
+            Assert.Equal(UpdateFailure.Mismatch, e.Failure);
+        }
+
+        [Fact]
+        public void While_a_key_is_replaced_both_are_good_and_a_broken_key_is_none()
+        {
+            var signed = Encoding.ASCII.GetBytes("lista");
+            string By(ECDsa key) => Convert.ToBase64String(key.SignData(signed, HashAlgorithmName.SHA256));
+            var both = new[] { "", "AAAA", Convert.ToBase64String(new byte[64]), PublicOf(Theirs), PublicOf(Ours) };
+            Assert.True(ReleaseSignature.IsValid(signed, By(Ours), both));
+            Assert.True(ReleaseSignature.IsValid(signed, By(Theirs), both));
+            Assert.False(ReleaseSignature.IsValid(signed, By(Theirs), new[] { PublicOf(Ours) }));
+            Assert.False(ReleaseSignature.IsValid(signed, By(Ours), new string[0]));
+        }
+
+        [Fact]
+        public void FABX_ships_with_a_key_that_can_be_used()
+        {
+            Assert.NotEmpty(ReleaseSignature.Keys);
+            foreach (var key in ReleaseSignature.Keys)
+            {
+                var point = Convert.FromBase64String(key);
+                Assert.Equal(64, point.Length);
+                using var _ = ECDsa.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new ECPoint { X = point.Take(32).ToArray(), Y = point.Skip(32).ToArray() } });   // a point of the curve
+            }
+        }
+
         [Theory]
         [InlineData("missing")]
         [InlineData("cut short")]
@@ -196,7 +266,7 @@ namespace Fabx.Ui.Tests
 
             public string Address => $"http://127.0.0.1:{_port}/";
             public string[] Requests => _requests.ToArray();
-            public UpdateSource Source() => new(new Uri(Address + "repo/"), a => a.Host == "127.0.0.1" && a.Port == _port);
+            public UpdateSource Source() => new(new Uri(Address + "repo/"), a => a.Host == "127.0.0.1" && a.Port == _port, new[] { PublicOf(Ours) });
 
             public void Answer(string path, byte[] body, int? saidLength = null) => _answers[path] = ($"HTTP/1.1 200 OK\r\nContent-Length: {saidLength ?? body.Length}\r\n", body);
             public void Redirect(string path, string location) => _answers[path] = ($"HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n", Array.Empty<byte>());

@@ -76,12 +76,14 @@ Nunca lee un cebo ni un archivo real, y nunca envía nada. Aun así, **no lo apu
 - El trabajo `coverage` mide cuánto código pasan las pruebas sin administrador y lo escribe en el resumen del run (`.github/scripts/coverage-summary.ps1`). Es informativo: si falla, no para nada. Cada Release lleva además la lista de componentes (`FABX-<versión>-sbom.spdx.json`).
 - Ver un run: `gh run list --branch <rama>`; si falla, `gh run view <id> --log-failed`. Si falla una prueba, la carpeta de logs se sube como artefacto `fabx-test-logs`.
 - `.github/workflows/codeql.yml`: análisis estático de seguridad (CodeQL) del C# y de los propios workflows, sin compilar, en cada push a `main`, en cada pull request y los lunes. Los resultados salen en la pestaña Security del repositorio (`gh api repos/Oscar1016/FABX-antivirus/code-scanning/alerts`).
+- **Firmar antes de publicar** (desde la 0.7.0): los FABX instalados solo aceptan una versión cuyo `SHA256SUMS.txt` esté firmado. Con el borrador ya creado por la etiqueta, el usuario ejecuta `tools\release\Sign-Release.ps1 <versión>` y escribe la contraseña que pide Windows; después se publica. La clave privada está solo en su PC y en su copia de seguridad: nunca la pidas, la leas ni la muevas. La pública está en `src/FABX.Tray/ReleaseSignature.cs`.
 - `.github/dependabot.yml`: Dependabot propone cada lunes, como pull requests, las nuevas versiones de las acciones y de los paquetes NuGet (agrupadas). WiX se queda en la 5: las versiones mayores de `WixToolset.*` se ignoran (la 6 y la 7 cobran una cuota). **Nunca fusiones un pull request de Dependabot sin el permiso del usuario**, aunque el CI esté en verde.
 
 ## Reglas
 
 - Target `net481`, x64, Windows 11 22H2+. C# moderno con polyfills en `src/FABX.Core/Polyfills.cs`.
 - La única conexión de red del producto es la de las versiones nuevas (`src/FABX.Tray/UpdateSource.cs`, diseño §5.8, pedida por el usuario en la 0.6.0): solo la bandeja, solo a GitHub, sin enviar datos, y se puede apagar. **Ni el servicio ni el ayudante elevado se conectan nunca.** Dependencias solo oficiales de Microsoft.
+- Las palabras que delatan a un ladrón van en `src/FABX.Tray/config/rasgos.json`, nunca en el código: un antivirus podría tomar a FABX por lo que busca (`ThiefStoryTests` lo comprueba).
 - Prohibido: ofuscar, empaquetar, inyectar en otros procesos, lanzar PowerShell, claves `Run`, tocar Defender, descargar o ejecutar código (salvo el instalador publicado de FABX, cuando el usuario pulsa "Actualizar").
 - **Nunca tocar datos reales del usuario**: tests y mediciones usan carpetas temporales propias. Cualquier cambio de sistema (auditoría) se restaura exactamente.
 - Código e identificadores en inglés; documentación en español (README en español e inglés).

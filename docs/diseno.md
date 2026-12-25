@@ -38,7 +38,7 @@ Idea de partida: el proyecto *A Better Antivirus* (ABA), que pone contraseñas y
 
 - Windows 11 **22H2 o posterior** (trae .NET Framework 4.8.1; 21H2 ya no tiene soporte de Microsoft). x64 primero; Arm64 después si no complica. Ediciones Home y Pro.
 - Sin driver de núcleo (exigiría firma EV y aprobación de Microsoft). Consecuencia aceptada: no se puede interceptar nada *antes* de que ocurra con garantía; todo es "reaccionar en milisegundos", y por eso la capa 3 es la red de seguridad.
-- Sin firma de código: SmartScreen avisará de "editor desconocido". Se compensa con código limpio (§7).
+- Sin firma de código: SmartScreen avisará de "editor desconocido". Se compensa con código limpio (§7). Qué hace falta para pedirla gratis, y la solicitud ya preparada: [firma-de-codigo.md](firma-de-codigo.md).
 - Con Smart App Control encendido Windows lo bloqueará: el instalador lo dice claramente y **no** pide apagarlo.
 - Ningún dato del usuario sale del PC.
 
@@ -55,6 +55,13 @@ Descartados para el *cómo*: driver de núcleo (inviable sin firma EV + Microsof
 ### 5.1 Piezas
 
 - **Servicio de Windows** (`LocalSystem`, inicio automático, reinicio automático si se cae, permisos por defecto: solo administradores pueden pararlo). Hace todo lo que necesita privilegios: cebos, sesiones ETW de procesos y archivos, oplocks, congelar procesos, reglas de firewall. Sin ventana. Guarda su estado (procesos congelados pendientes, aprobaciones, inventario de cambios) en una carpeta de `ProgramData` solo para administradores.
+- **El motor, por dentro** (`FABX.Core/Engine`, dividido en la 0.7.0; antes era una sola clase de 2.459 líneas). `FabxEngine` es solo la fachada: arranca, para y une las piezas. Cada pieza tiene un trabajo:
+  - `Watchers` vigila (ETW), `EventIntake` recibe y para al momento lo que tiene que esperar, y `EventDecider` decide, con `ProcessInspector` (quién es), `HoldRules` (quién se para mientras se le identifica) y `DecisionEngine` (las reglas);
+  - `DecoyKeeper` cuida los cebos y `RealFileKeeper` los archivos reales;
+  - `ProcessGroupFreezer` congela, `FrozenWatchdog` vigila que nadie despierte a un congelado, `ThiefNetwork` lleva sus reglas de internet y `GroupDecisions` hace lo que dice el usuario;
+  - `StatusReport` es lo que ve la bandeja, y `UpgradeFrom02` deshace lo que quede de la 0.2.0.
+
+  Comparten un `EngineCore`: el estado, su único cerrojo y los avisos. **Con el cerrojo puesto nadie espera a nada:** no se calcula ningún hash, no se habla con el firewall y, desde la 0.7.0, no se escribe en el disco. Lo que se guarda se copia a memoria y lo escribe `StateWriter` fuera, siempre lo último y nunca dos veces lo mismo; quien necesita saber que ya está en el disco (al crear un cebo, al decidir sobre un congelado) lo espera sin el cerrojo. Lo que se sabe de cada proceso es una sola ficha (`KnownProcesses`): al llenarse se olvida la más antigua, nunca la de un congelado.
 - **App de bandeja** (una por usuario con sesión, sin privilegios, arranca al iniciar sesión mediante el mecanismo estándar del instalador; nunca claves `Run` escritas por el servicio). Muestra avisos, ventanas de decisión, historial y la ventana principal (§5.6).
 - **Comunicación** servicio ↔ bandeja por *named pipe* local con ACL restringida. El servicio comprueba que el cliente es nuestra app instalada: su ejecutable está en la carpeta de confianza (la del propio servicio, en la que solo escriben SYSTEM, Administradores y TrustedInstaller, y cuyo contenido y carpeta superior también son suyos) y el cliente tiene el nivel que esa ruta y su token permiten. No compara hashes.
 - **Las aprobaciones se confirman con el aviso de Windows (UAC).** Un malware que corre como el usuario podría inyectarse en la bandeja o simular clics en "Es mío". Por eso las decisiones que *dejan pasar* algo ("Es mío", "Confío") las confirma un pequeño ayudante que se eleva con UAC: ese aviso sale en el escritorio seguro, donde ningún programa puede pulsar por el usuario. Las decisiones que *bloquean* ("Cerrar") no piden nada. Las aprobaciones son poco frecuentes.
@@ -212,16 +219,34 @@ Cómo queda en la bandeja (hecho en el Plan 4): al acabar el aprendizaje, la ban
 ```
 ────────────────────────────────────────────────  (línea roja)
  He congelado Hack Launcher.exe
- Intentó abrir un cebo: contraseñas de Chromium. No había datos tuyos.
  Seguirá congelado hasta que decidas.
 
  Ruta    C:\Users\…\Downloads\Hack Launcher.exe
  Firma   Sin firmar
  Hora    18:42:07
+
+ Por qué lo he congelado
+ Abrió un cebo: contraseñas de Chromium. Es un archivo trampa de FABX que los
+ programas normales no buscan. No había datos tuyos.
+
+ Qué buscaba
+ Contraseñas guardadas. Con ellas se entra en tus cuentas.
+
+ Qué más sabe hacer
+ • Busca tu sesión de Discord.
+ • Puede enviar lo que encuentre a un canal de Discord.
+ • Se descargó de cdn.discordapp.com.
+ Lo sé por lo que lleva escrito dentro; no lo he ejecutado ni enviado a ningún sitio.
 ────────────────────────────────────────────────
  Ver detalles   [ Es mío, dejarlo seguir ]  [ Cerrar y poner en cuarentena ]
 ```
 
+- **La explicación** (0.7.0, pedida por el usuario: que la alarma diga por qué se congeló, qué intentó robar y qué hace el programa).
+  - **Por qué** y **qué buscaba** se saben al momento, por lo que tocó: qué es ese archivo y para qué le sirve a un ladrón.
+  - **Qué más sabe hacer** sale de leer el archivo del programa (`FABX.Core/Analysis`), **sin ejecutarlo y sin enviarlo a ningún sitio**. Lo hace la bandeja, que no tiene privilegios: el archivo es de un desconocido y el servicio no lo abre para esto. Busca palabras que delatan para qué está hecho (`config\rasgos.json`: texto a la vista, con lo que se dice en cada idioma), también dentro de los scripts de un programa hecho con PyInstaller y en el script de un intérprete (`python.exe`, PowerShell…). Además dice si va comprimido u oculto, si está hinchado con datos vacíos y de qué web se descargó (la marca que deja el navegador).
+  - **Nunca inventa:** si va comprimido, si el archivo ya no está o ya no es el mismo, lo dice. Que una palabra esté dentro no prueba que se use: por eso dice "sabe" y "puede".
+  - **No sirve para decidir.** FABX congela por lo que un programa hace, no por lo que lleva dentro; esto solo se lee de lo que ya está congelado.
+  - El hueco de la lista está reservado desde el principio, para que los botones no se muevan cuando llega.
 - **Cerrar y poner en cuarentena:** mata el proceso y su árbol, mueve el ejecutable a una carpeta de cuarentena protegida (solo admins, sin permiso de ejecución) y lo registra.
 - **Es mío** (con confirmación de Windows): reanuda y lo permite para ese archivo — por editor + nombre si está firmado, por hash si no. Se puede deshacer desde el historial.
 - **Reanudar o cerrar es para todo el grupo** (añadido tras las pruebas del Plan 2): el programa y los hijos que se congelaron con él, como su `conhost.exe` (todos están en los pendientes). Si solo se trata el programa, sus hijos se quedan congelados para siempre. Y se reanuda hasta que ningún hilo quede suspendido: si algo lo congeló dos veces, una sola reanudación lo deja congelado.
@@ -261,9 +286,10 @@ Cómo queda en la bandeja (hecho en el Plan 4): al acabar el aprendizaje, la ban
   - **Estado:** una línea con una marca pequeña (verde "Protegido", roja si hay algo congelado, con el botón "Revisar", y gris si el servicio no responde, con qué hacer); qué vigila (archivos reales, archivos trampa y navegadores) y los cinco últimos avisos, los dos como tablas sencillas. Las cifras las da el servicio en su estado (`decoys`, `guardedFiles`); los avisos salen del historial: hora, programa, qué hizo y qué hizo FABX ("Congelado", "Sin congelar", "Cerrado" o "Solo aviso"). Lo que FABX solo apunta para sí mismo no sale aquí.
   - **Historial:** la lista entera, con las mismas columnas y "Exportar…". El motivo completo, la ruta del programa y el archivo que tocó salen al pasar el ratón, y siempre en lo exportado.
   - **Aprobaciones:** los programas que el usuario dejó seguir, y "Quitar aprobación".
+  - **Sin internet** (solo está en el menú mientras hay alguno): los programas que FABX cerró porque otro intentó despertarlos y cuyo archivo no pudo mover (§5.4). "Devolver internet" quita su regla; como deja pasar algo, lo confirman Windows (UAC) y el ayudante. Hasta la 0.6.0 solo se veían en el historial.
   - **Ajustes:** el aviso de versiones nuevas (hasta la 0.6.0 estaba en el menú del icono) y los datos de FABX.
   - **Reglas del diseño:** filas con líneas finas en vez de tarjetas; el verde solo significa "protegido" o es el botón principal; el rojo, solo lo congelado o lo que puede hacer daño; ni eslóganes ni datos de relleno. Los iconos del menú son los de Windows (`Segoe Fluent Icons`); si no están, salen solo las palabras.
-  - **La alarma** dice primero qué programa es y qué intentó, y después los datos para reconocerlo. Solo dice que no había datos del usuario cuando es seguro: en un cebo. Los botones van abajo, en una barra, con el principal (cerrar) en la esquina.
+  - **La alarma** dice primero qué programa es, y después los datos para reconocerlo y la explicación. Solo dice que no había datos del usuario cuando es seguro: en un cebo. Los botones van abajo, en una barra, con el principal (cerrar) en la esquina.
   - La ventana no decide nada por sí misma: sus botones abren las ventanas de siempre (avisos, confirmaciones con UAC) o se lo piden al servicio.
 
 ### 5.7 Instalar, mantenerse y desinstalar
@@ -316,12 +342,18 @@ Lo pidió el usuario: que a quien tenga FABX le salga un aviso cuando haya una v
 - **Qué pregunta:** un `HEAD` a `https://github.com/Oscar1016/FABX-antivirus/releases/latest`. GitHub contesta con la dirección de la última versión publicada (`…/releases/tag/v0.6.0`) y FABX lee el número de ahí; no descarga ninguna página. No envía la versión instalada, el idioma ni nada del PC: GitHub ve la dirección IP y la palabra `FABX`, como cuando se abre su web.
 - **Qué enseña:** un aviso (uno por versión, y otro a la semana si sigue sin instalarse), una franja en la ventana principal y una línea en el menú, los tres con "Actualizar". Lo que llega de la red solo se usa como tres números: nunca se enseña un texto suyo.
 - **"Actualizar":**
-  1. Descarga `SHA256SUMS.txt` y el `.msi` del idioma de la ventana, de la misma página de la que lo descargaría una persona. Cada redirección se comprueba antes de seguirla: solo `https` y solo `github.com` o `*.githubusercontent.com`.
-  2. Abre el archivo de forma que nadie pueda cambiarlo, moverlo ni borrarlo, y solo entonces calcula su SHA-256. Si no es el publicado, lo borra y lo dice.
-  3. Se lo da a Windows Installer (`/qb`, con `FABX_OPEN=1`). Es **Windows** quien pide permiso (UAC): sin él no se instala nada, y un malware sin permisos no gana nada pulsando el botón.
-  4. El instalador cierra la bandeja, cambia los archivos y abre la nueva, sin privilegios. Si falla o se cancela a medias, vuelve la versión de antes y también se abre.
+  1. Descarga `SHA256SUMS.txt` y su firma, `SHA256SUMS.txt.sig`, de la misma página de la que los descargaría una persona. Cada redirección se comprueba antes de seguirla: solo `https` y solo `github.com` o `*.githubusercontent.com`.
+  2. **Comprueba la firma** (0.7.0) con la clave pública que lleva dentro (`ReleaseSignature`). Sin ella, o si no es buena, no descarga nada más y lo dice.
+  3. Descarga el `.msi` del idioma de la ventana. Abre el archivo de forma que nadie pueda cambiarlo, moverlo ni borrarlo, y solo entonces calcula su SHA-256. Si no es el publicado, lo borra y lo dice.
+  4. Se lo da a Windows Installer (`/qb`, con `FABX_OPEN=1`). Es **Windows** quien pide permiso (UAC): sin él no se instala nada, y un malware sin permisos no gana nada pulsando el botón.
+  5. El instalador cierra la bandeja, cambia los archivos y abre la nueva, sin privilegios. Si falla o se cancela a medias, vuelve la versión de antes y también se abre.
 - **Se apaga** en "Ajustes" ("Avisar cuando haya una versión nueva"; en la 0.6.0, en el menú del icono). La opción es de todo el PC, la guarda el servicio (`updateNoticesOff`) y queda en el historial. Apagada, FABX no se conecta nunca.
-- **Riesgo aceptado:** la confianza está en la cuenta de GitHub, igual que al descargar a mano. Quien la robara podría publicar una versión mala con su huella correcta, y FABX la ofrecería. Por eso esa cuenta tiene que tener verificación en dos pasos. La firma de código lo reduciría.
+- **La firma de las versiones** (0.7.0). El instalador y su huella salen del mismo sitio, así que quien robara la cuenta de GitHub podía publicar los dos y FABX los daba por buenos. Ahora la lista de huellas va firmada (ECDSA P-256) con una clave que nunca ha estado en GitHub:
+  - la crea una sola vez `tools\release\New-SigningKey.ps1` en el PC de quien publica. Una copia se queda en el almacén de claves de Windows, no se puede sacar de ahí y pide su contraseña en cada firma; otra, de seguridad, se guarda en un USB;
+  - `tools\release\Sign-Release.ps1` firma una versión ya compilada: antes comprueba que cada archivo es el de la lista y que lo compiló el workflow de este repositorio, en esa etiqueta. Se firma **antes de publicar**: una versión sin firma no la instala ningún FABX desde la 0.7.0;
+  - una lista antigua, bien firmada en su día, no vale para una versión nueva: no nombra sus archivos;
+  - para cambiar de clave, una versión firmada con la vieja lleva las dos. Si se pierden la clave y su copia, hay que publicar una versión para instalar a mano.
+- **Riesgo que queda:** quien descarga a mano solo tiene la huella, la atestación de GitHub y SmartScreen. Y la firma dice que quien publica dio el visto bueno, no que el código esté libre de fallos. La cuenta de GitHub debe tener verificación en dos pasos, mejor con llave física o *passkey*.
 - **Otro riesgo:** un programa sin firma que descarga y ejecuta un instalador se parece a lo que hace un malware, y algún antivirus podría marcarlo. Se descarga solo cuando el usuario lo pide, sin intérpretes ni archivos ocultos, para que se parezca lo menos posible.
 - **Quien tenga la 0.5.1 o una anterior no recibe el aviso** (no lleva este código): tiene que instalar la 0.6.0 a mano, una vez.
 
@@ -346,7 +378,7 @@ Lo pidió el usuario: que a quien tenga FABX le salga un aviso cuando haya una v
 
 - Sin ofuscar, sin empaquetadores (UPX, etc.), sin descargar ni ejecutar código, sin inyectar en otros procesos, sin lanzar PowerShell, sin claves `Run`, sin tocar Defender.
 - Metadatos completos (nombre, descripción, versión, copyright) en ejecutables y MSI.
-- Listas de rutas en JSON, no en el ejecutable (§5.2).
+- Listas de rutas en JSON, no en el ejecutable (§5.2). Lo mismo con las palabras que se buscan en un programa congelado (`config\rasgos.json`): una prueba comprueba que los programas de FABX no llevan ninguna.
 - El programa nunca lee el contenido de los archivos reales del usuario: solo observa quién los abre (ETW).
 - Compilación determinista en GitHub Actions desde el código público, hashes SHA-256 publicados y atestación de origen de GitHub.
 - Si Defender marca una versión: enviarla a Microsoft como falso positivo y avisarlo en las notas de versión.

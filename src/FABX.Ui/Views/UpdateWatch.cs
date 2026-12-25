@@ -5,7 +5,7 @@ namespace Fabx.Ui
 {
     public enum UpdateStage { None, Available, Downloading, Installing, Failed }
 
-    public enum UpdateFailure { None, Download, Mismatch, Install }
+    public enum UpdateFailure { None, Download, Unsigned, Mismatch, Install }
 
     /// <summary>
     /// What the tray knows about new versions: when to look for one, whether there is one and how its installation goes. It neither
@@ -125,6 +125,7 @@ namespace Fabx.Ui
                 UpdateStage.Failed => new UpdateView(watch.Stage, watch.Failure switch
                 {
                     UpdateFailure.Download => t.UpdateFailedDownload,
+                    UpdateFailure.Unsigned => t.UpdateFailedUnsigned,
                     UpdateFailure.Mismatch => t.UpdateFailedMismatch,
                     _ => t.UpdateFailedInstall(watch.Code),
                 }, t.UpdateRetry),

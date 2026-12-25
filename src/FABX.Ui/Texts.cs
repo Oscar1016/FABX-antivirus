@@ -231,6 +231,7 @@ namespace Fabx.Ui
         public string UpdateInstallingFormat => Get();
         public string UpdateFailedDownload => Get();
         public string UpdateFailedMismatch => Get();
+        public string UpdateFailedUnsigned => Get();
         public string UpdateFailedInstallFormat => Get();
         public string UpdateRetry => Get();
         public string UpdateNoticeFormat => Get();
@@ -467,6 +468,7 @@ namespace Fabx.Ui
             ["UpdateInstallingFormat"] = "Instalando FABX {0}. Acepta el aviso de Windows: FABX se cierra y se vuelve a abrir solo.",
             ["UpdateFailedDownload"] = "No se pudo descargar la versión nueva. Comprueba tu conexión.",
             ["UpdateFailedMismatch"] = "Lo descargado no coincide con lo publicado: no lo he instalado.",
+            ["UpdateFailedUnsigned"] = "La versión nueva no lleva la firma de FABX: no la he instalado.",
             ["UpdateFailedInstallFormat"] = "La versión nueva no se instaló (código {0}). Sigues con la que tenías.",
             ["UpdateRetry"] = "Reintentar",
             ["UpdateNoticeFormat"] = "Tienes la {0}. Pulsa Actualizar: FABX la descarga y la instala.",
@@ -654,6 +656,7 @@ namespace Fabx.Ui
             ["UpdateInstallingFormat"] = "Installing FABX {0}. Accept the Windows prompt: FABX closes and opens again by itself.",
             ["UpdateFailedDownload"] = "The new version could not be downloaded. Check your connection.",
             ["UpdateFailedMismatch"] = "The download does not match what was published: I did not install it.",
+            ["UpdateFailedUnsigned"] = "The new version does not carry FABX's signature: I did not install it.",
             ["UpdateFailedInstallFormat"] = "The new version was not installed (code {0}). You still have the one you had.",
             ["UpdateRetry"] = "Try again",
             ["UpdateNoticeFormat"] = "You have {0}. Press Update: FABX downloads and installs it.",

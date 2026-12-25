@@ -348,11 +348,15 @@ namespace Fabx.Core.Decoys
             if (IsReparsePoint(handle) || !FinalPathIs(handle, path)) return Deletion.NotFabx;
             try
             {
-                // The stream is not disposed here: that would close the handle before marking it for deletion.
-                var stream = new FileStream(handle, FileAccess.Read, 4096, false);
-                if (stream.Length > DecoyContent.MaxSize) return Deletion.NotFabx;
-                using var sha = SHA256.Create();
-                var hash = string.Concat(sha.ComputeHash(stream).Select(b => b.ToString("X2")));
+                string hash;
+                // The stream does not own the handle: one that did would close it before the file is marked for deletion, by being disposed or,
+                // left undisposed, whenever the garbage collector came by.
+                using (var stream = new FileStream(new SafeFileHandle(handle.DangerousGetHandle(), ownsHandle: false), FileAccess.Read, 4096, false))
+                {
+                    if (stream.Length > DecoyContent.MaxSize) return Deletion.NotFabx;
+                    using var sha = SHA256.Create();
+                    hash = string.Concat(sha.ComputeHash(stream).Select(b => b.ToString("X2")));
+                }
                 return sha256.Length > 0 && string.Equals(hash, sha256, StringComparison.OrdinalIgnoreCase) && MarkForDeletion(handle)
                     ? Deletion.Done : Deletion.NotFabx;
             }

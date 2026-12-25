@@ -445,5 +445,25 @@ namespace Fabx.Core.Tests
             Assert.Single(r.Created);
             Assert.Empty(r.Skipped);
         }
+
+        [Fact] // it closed the file between reading it and deleting it: now and then an uninstall left decoys behind
+        public void Retiring_decoys_does_not_mind_when_the_garbage_collector_comes_by()
+        {
+            using var stop = new System.Threading.ManualResetEventSlim();
+            var collector = new System.Threading.Thread(() => { while (!stop.IsSet) { GC.Collect(); GC.WaitForPendingFinalizers(); } }) { IsBackground = true };
+            collector.Start();
+            try
+            {
+                for (var i = 0; i < 40; i++)
+                {
+                    var state = new FabxState();
+                    var planted = DecoyPlanter.Plant(TestDecoys.Config(TestDecoys.Exodus), new[] { TestDecoys.Profile("ana") }, state, DateTime.UtcNow).Created;
+                    Assert.NotEmpty(planted);
+                    Assert.Equal(planted.Count, DecoyPlanter.RetireAll(state).Removed.Count);
+                    Assert.All(planted, path => Assert.False(System.IO.File.Exists(path)));
+                }
+            }
+            finally { stop.Set(); collector.Join(5000); }
+        }
     }
 }

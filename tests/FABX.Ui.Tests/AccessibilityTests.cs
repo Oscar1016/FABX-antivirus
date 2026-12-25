@@ -21,8 +21,14 @@ namespace Fabx.Ui.Tests
         private const int WmSettingChange = 0x001A;
         private const int WmChangeUiState = 0x0127;
 
-        /// <summary>What Windows does with a window the first time the keyboard is used in it: from then on the focus shows.</summary>
-        private static void KeyboardInUse(Form form) => SendMessage(form.Handle, WmChangeUiState, (IntPtr)((1 << 16) | 2), IntPtr.Zero);   // UISF_HIDEFOCUS, UIS_CLEAR
+        /// <summary>
+        /// What happens to a window the first time the keyboard is used in it: the focus, hidden since the window was first painted
+        /// (UIS_SET, UISF_HIDEFOCUS), shows from then on (UIS_CLEAR).
+        /// </summary>
+        private static void KeyboardInUse(Form form)
+        {
+            foreach (var action in new[] { 1, 2 }) SendMessage(form.Handle, WmChangeUiState, (IntPtr)((1 << 16) | action), IntPtr.Zero);
+        }
 
         [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
 

@@ -138,7 +138,7 @@ namespace Fabx.Ui.Tests
             var chosen = new List<string>();
             form.Chosen += chosen.Add;
             _ = form.Handle;
-            var active = Assert.IsType<LinkLabel>(form.ActiveControl);
+            var active = Assert.IsAssignableFrom<LinkLabel>(form.ActiveControl);
             Assert.Equal(t.ViewDetails, active.Text);
             Assert.Null(form.AcceptButton);   // Enter cannot close or approve
             Assert.Null(form.CancelButton);

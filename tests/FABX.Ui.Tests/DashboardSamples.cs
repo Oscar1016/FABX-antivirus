@@ -19,6 +19,7 @@ namespace Fabx.Ui.Tests
             Entry(-3000, Verdict.LogOnly, Reasons.DecoyCreated.With("cartera Exodus"), null),
             Entry(-2990, Verdict.LogOnly, Reasons.UpdateNoticesOn.With(), null),
             Entry(-1500, Verdict.AlertOnly, Reasons.SignedDecoy.With("Acme Software", "cartera Exodus"), @"C:\Program Files\Acme\Backup.exe"),
+            Entry(-600, Verdict.LogOnly, Reasons.FileEventsLost.With(1240), null),
             Entry(-40, Verdict.LogOnly, Reasons.UnsignedStart.With(), @"C:\Users\ana\Downloads\Hack Launcher.exe"),
             Entry(-18, Verdict.Freeze, Reasons.DecoyOpened.With("contraseñas de Chromium"), @"C:\Users\ana\Downloads\Hack Launcher.exe", @"C:\Users\ana\AppData\Local\Chromium\User Data\Default\Login Data"),
             Entry(-18, Verdict.Freeze, Reasons.ChildOfFrozen.With(), @"C:\Windows\System32\conhost.exe"),

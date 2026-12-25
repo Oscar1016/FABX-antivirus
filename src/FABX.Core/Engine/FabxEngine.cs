@@ -65,6 +65,8 @@ namespace Fabx.Core.Engine
         private readonly UpgradeFrom02 _upgrade;
         private readonly object _selfCheckGate = new();
         private Timer? _selfCheckTimer;
+        private Timer? _restartTimer;
+        private DateTime _restartedUtc = DateTime.MinValue;
 
         public FabxEngine(FabxConfig config, StateStore store, IEngineActions actions, EngineOptions options) : this(config, store, actions, options, null) { }
 
@@ -91,6 +93,7 @@ namespace Fabx.Core.Engine
             _upgrade = new UpgradeFrom02(core, _network, _watchdog);
             _watchdog.Woken = _groups.CloseWoken;
             _decoys.WatchedChanged = OnWatchedChanged;
+            _watchers.Stopped += OnWatcherStopped;
 
             // State files from before the tray have approvals without an id: they get one now, and it is saved.
             var missing = false;
@@ -173,9 +176,11 @@ namespace Fabx.Core.Engine
         /// firewall rules) and saves. Never runs twice at once; its errors go to the history.
         /// Without <see cref="Start"/> it leaves oplocks and watchers alone.
         /// </summary>
-        internal void SelfCheck()
+        /// <param name="wait">When one is running now: true waits for it and runs after it.</param>
+        internal void SelfCheck(bool wait = false)
         {
-            if (!Monitor.TryEnter(_selfCheckGate)) return;
+            if (wait) Monitor.Enter(_selfCheckGate);
+            else if (!Monitor.TryEnter(_selfCheckGate)) return;
             try
             {
                 bool started;
@@ -189,6 +194,7 @@ namespace Fabx.Core.Engine
                 _realFiles.Resolve(_decoys.DecoyPaths);
                 OnWatchedChanged();
 
+                _watchers.TellLostEvents();   // before a stopped session, and its count, are replaced
                 if (started)
                 {
                     _watchers.RestartDeadWatchers();
@@ -205,6 +211,28 @@ namespace Fabx.Core.Engine
                 _core.Alert(new EngineAlert(Verdict.LogOnly, Reasons.SelfCheckError.With(e.GetType().Name, Reasons.ArgOf(e)), null, null, DateTime.UtcNow));
             }
             finally { Monitor.Exit(_selfCheckGate); }
+        }
+
+        internal static readonly TimeSpan RestartSoon = TimeSpan.FromSeconds(1);
+        internal static readonly TimeSpan RestartInterval = TimeSpan.FromMinutes(1);
+
+        /// <summary>A session that ends is replaced at once; one that keeps ending, once a minute.</summary>
+        internal static TimeSpan RestartDelay(TimeSpan sinceLast) =>
+            sinceLast < TimeSpan.Zero || sinceLast >= RestartInterval - RestartSoon ? RestartSoon : RestartInterval - sinceLast;
+
+        /// <summary>Without its session FABX does not see who opens what: it does not wait for the next self-check.</summary>
+        private void OnWatcherStopped()
+        {
+            lock (_gate)
+            {
+                if (_core.Disposed || _selfCheckTimer is null) return;   // still starting: the first self-check replaces it
+                _restartTimer?.Dispose();
+                _restartTimer = new Timer(_ =>
+                {
+                    lock (_gate) _restartedUtc = DateTime.UtcNow;
+                    SelfCheck(wait: true);
+                }, null, RestartDelay(DateTime.UtcNow - _restartedUtc), Timeout.InfiniteTimeSpan);
+            }
         }
 
         /// <summary>The decoys FABX treats as decoys and the guarded real files that exist now (what the status reports).</summary>
@@ -280,9 +308,10 @@ namespace Fabx.Core.Engine
             }
             _core.Stop.Cancel();
             _core.Changes.Stop();
-            Timer? timer;
-            lock (_gate) timer = _selfCheckTimer;
+            Timer? timer, restart;
+            lock (_gate) (timer, restart) = (_selfCheckTimer, _restartTimer);
             timer?.Dispose();
+            restart?.Dispose();
             _watchdog.Dispose();
             lock (_selfCheckGate) { }   // a self-check running now finishes before the watchers go
             _decoys.Dispose();
@@ -302,6 +331,7 @@ namespace Fabx.Core.Engine
         internal void PrepareDecoys() => _decoys.PrepareDecoys();
         internal void RenewAndPrepareDecoys() => _decoys.RenewAndPrepareDecoys();
         internal GroupOutcome Release(string group) => _groups.Release(group, null);
+        internal Func<int> FileEventsLost { get => _watchers.FileEventsLost; set => _watchers.FileEventsLost = value; }
         internal Func<string, bool> OwnerCheck { get => _groups.OwnerCheck; set => _groups.OwnerCheck = value; }
         /// <summary>The engine's lock, to check that disk access and actions never happen while it is held.</summary>
         internal object GateForTests => _gate;

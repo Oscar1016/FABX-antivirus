@@ -54,6 +54,9 @@ namespace Fabx.Core.Watching
 
         public event Action<FileOpenEvent>? FileOpened;
 
+        /// <summary>The session ended without <see cref="Dispose"/> (stopped from outside, error): this watcher hears nothing more.</summary>
+        public event Action? Stopped;
+
         /// <summary>Errors from the session or from a subscriber; the watcher keeps running when it can.</summary>
         public event Action<Exception>? Error;
 
@@ -136,7 +139,14 @@ namespace Fabx.Core.Watching
                 if (!stopping) Report(Reasons.Attach(new InvalidOperationException(Reasons.EtwStopped.With(_sessionName).Es), Reasons.EtwStopped.With(_sessionName)));
             }
             catch (Exception e) when (e is not OutOfMemoryException) { Report(e); }
-            finally { _alive = false; }
+            finally { Ended(session); }
+        }
+
+        private void Ended(TraceEventSession session)
+        {
+            _alive = false;
+            lock (_gate) if (!ReferenceEquals(_session, session)) return;   // disposed: on purpose
+            try { Stopped?.Invoke(); } catch (Exception) { /* a faulty handler must not crash the thread */ }
         }
 
         private void OnCreate(FileIOCreateTraceData data)

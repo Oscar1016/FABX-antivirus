@@ -17,6 +17,7 @@ namespace Fabx.Core.Engine
         private readonly EventIntake _intake;
         private volatile ProcessStartWatcher? _processes;
         private volatile FileOpenWatcher? _files;
+        private readonly LostEvents _lost = new();
 
         public Watchers(EngineCore core, DecoyKeeper decoys, RealFileKeeper realFiles, ProcessInspector inspector, EventIntake intake) : base(core)
         {
@@ -24,6 +25,26 @@ namespace Fabx.Core.Engine
             _realFiles = realFiles;
             _inspector = inspector;
             _intake = intake;
+            FileEventsLost = () => _files?.EventsLost ?? 0;
+        }
+
+        /// <summary>The session of one of them ended on its own: FABX is deaf to it until <see cref="RestartDeadWatchers"/>.</summary>
+        internal event Action? Stopped;
+
+        /// <summary>How many notices of opened files Windows has dropped in the session of now.</summary>
+        internal Func<int> FileEventsLost { get; set; }
+
+        /// <summary>
+        /// A dropped notice may have been the one of a secret. It is only written down: a busy PC is by far the usual reason, and nobody can
+        /// say which file it was.
+        /// </summary>
+        internal void TellLostEvents()
+        {
+            int total;
+            try { total = FileEventsLost(); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return; }   // the session has just stopped: it is replaced
+            if (_lost.Take(total, DateTime.UtcNow) is > 0 and var lost)
+                SafeAlert(new EngineAlert(Verdict.LogOnly, Reasons.FileEventsLost.With(lost), null, null, DateTime.UtcNow));
         }
 
         private static ReasonText ProcessWatcherName => Reasons.ProcessWatcher.With();
@@ -98,6 +119,7 @@ namespace Fabx.Core.Engine
                 _realFiles.OnOwnerMaybeStopped(e.Pid);
             };
             watcher.Error += _core.OnError;
+            watcher.Stopped += () => Stopped?.Invoke();
             return watcher;
         }
 
@@ -107,6 +129,7 @@ namespace Fabx.Core.Engine
             watcher.SetWatched(_decoys.Planted.Keys.Concat(_realFiles.Guarded.Paths), _realFiles.Guarded.Folders);
             watcher.FileOpened += _intake.OnFileOpened;
             watcher.Error += _core.OnError;
+            watcher.Stopped += () => Stopped?.Invoke();
             return watcher;
         }
 

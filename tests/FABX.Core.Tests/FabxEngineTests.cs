@@ -2045,6 +2045,28 @@ namespace Fabx.Core.Tests
             Assert.Contains(fake.Alerts, a => a.Reason.EndsWith("vuelve a tener internet: " + path));
         }
 
+        [Theory]
+        [InlineData(-5, 1)]      // the clock went back
+        [InlineData(0, 60)]
+        [InlineData(20, 40)]
+        [InlineData(59.5, 1)]
+        [InlineData(60, 1)]
+        [InlineData(1e6, 1)]     // the first time in a long while
+        public void A_watcher_that_stops_is_replaced_at_once_but_not_over_and_over(double secondsSinceLast, double delay) =>
+            Assert.Equal(TimeSpan.FromSeconds(delay), FabxEngine.RestartDelay(TimeSpan.FromSeconds(secondsSinceLast)));
+
+        [Fact, Trait("Category", "RequiresAdmin")] // it used to wait for the next self-check, up to five minutes
+        public void A_stopped_etw_session_comes_back_by_itself_in_a_moment()
+        {
+            Elevation.RequireAdmin();
+            var fileSession = "FABX-Test-" + Guid.NewGuid().ToString("N");
+            using var engine = StartedEngine(TestDecoys.Config(TestDecoys.Exodus), out var fake, TestDecoys.Profile("ana"), fileSession);
+            Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSession(fileSession)!.Stop();
+            Assert.True(SpinWait.SpinUntil(() => { lock (fake.Alerts) return fake.Alerts.Any(a => a.Reason.Contains("reiniciado el vigilante de archivos")); }, 15000), "FABX stayed deaf");
+            using var back = Microsoft.Diagnostics.Tracing.Session.TraceEventSession.GetActiveSession(fileSession);
+            Assert.NotNull(back);
+        }
+
         [Fact, Trait("Category", "RequiresAdmin")]
         public void Stopped_etw_session_is_restarted_and_decoys_still_work()
         {

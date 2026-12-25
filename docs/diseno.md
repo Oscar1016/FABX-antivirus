@@ -313,7 +313,8 @@ Cómo quedó (Plan 5).
   - retira los cebos de las aplicaciones reales que aparecieron;
   - planta los que faltan;
   - recoge archivos vigilados nuevos (un perfil nuevo de Chrome);
-  - rearma los oplocks y reinicia el vigilante cuya sesión ETW se paró;
+  - rearma los oplocks y reinicia el vigilante cuya sesión ETW se paró. Desde la 0.7.1 no espera a la siguiente: si una sesión termina sola, el vigilante avisa (`Stopped`) y la autocomprobación corre un segundo después; si termina una y otra vez, una vez por minuto;
+  - mira cuántos avisos de archivos abiertos ha descartado Windows (`EventsLost`) y anota los que no había dicho, una línea por hora como mucho (0.7.1). Solo se anota: lo normal es un PC muy cargado, y no se puede saber de qué archivos eran;
   - quita las reglas del firewall de programas que ya no existen.
 **Desinstalar** (desde "Aplicaciones instaladas" o con `msiexec /x`)
 - **La pregunta:** si hay programas congelados, el desinstalador los nombra y pregunta si cerrarlos. **Sí** los cierra (recomendado). **No** los deja seguir, ya sin la protección de FABX. Si hay archivos en la cuarentena, la misma ventana avisa de que se borrarán. Es un cuadro de mensaje del propio MSI, no un diálogo nuestro: "Aplicaciones instaladas" desinstala con la interfaz básica, donde los diálogos propios no salen. Sin ventana (instalación silenciosa), o con `FABX_PENDING=close` o `FABX_PENDING=resume` en la línea de órdenes, no pregunta: cierra (o reanuda, según el valor). Nunca queda nada congelado.

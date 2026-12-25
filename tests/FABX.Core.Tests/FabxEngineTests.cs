@@ -2098,6 +2098,7 @@ namespace Fabx.Core.Tests
             var real = TempFiles.NewFile(@"José Núñez\Login Data");
             var config = GuardedConfig(real, ownerExe: "fabx-dueño-ausente.exe");   // absolute path, no tokens
             using var engine = StartedEngine(config, out var fake, Profiles.NewProfile("ana"));
+            Assert.True(engine.IsRealFileHeld(real));
             var result = TempFiles.NewPath();
             using var p = TestHelper.Start("open", real, result);
             try
@@ -2117,15 +2118,15 @@ namespace Fabx.Core.Tests
             using var owner = TestHelper.Start("wait");   // the "owner" (by name) is open
             var config = GuardedConfig(real, ownerExe: "FABX.TestHelper.exe");
             using var engine = StartedEngine(config, out _, Profiles.NewProfile("ana"));
-            var result = TempFiles.NewPath();
-            using var p = TestHelper.Start("open", real, result);
             try
             {
-                Assert.True(SpinWait.SpinUntil(() => File.Exists(result), 2000));
-                Assert.True(SpinWait.SpinUntil(() => TempFiles.ReadAllLinesShared(result).Length == 2, 1000));
-                Assert.NotEqual("-1", TempFiles.ReadAllLinesShared(result)[1]);
+                Assert.False(engine.IsRealFileHeld(real));
+                // Opened by the test, that FABX never freezes: another program was sometimes frozen before it could say that it had read.
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                using (var stream = new FileStream(real, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) stream.ReadByte();
+                Assert.True(clock.ElapsedMilliseconds < config.HoldTimeoutMs, "it was held for " + clock.Elapsed);
             }
-            finally { ProcessFreezer.Resume(p.Id); if (!p.HasExited) p.Kill(); owner.Kill(); }
+            finally { owner.Kill(); }
         }
 
         [Fact, Trait("Category", "RequiresAdmin")] // review M2

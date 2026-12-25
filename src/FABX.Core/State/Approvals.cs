@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using Fabx.Core.Identity;
 using Fabx.Core.Rules;

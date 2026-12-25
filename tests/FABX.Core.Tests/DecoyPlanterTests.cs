@@ -62,7 +62,7 @@ namespace Fabx.Core.Tests
             var created = DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Created;
             Assert.Equal(2, created.Count);
             Assert.All(created, path => Assert.True(DecoyPlanter.IsIntactDecoy(state, path), path));
-            var (decoys, realFiles) = Fabx.Core.Engine.FabxEngine.ResolveDecoys(cfg, new[] { p }, state);
+            var (decoys, realFiles) = Fabx.Core.Engine.DecoyKeeper.ResolveDecoys(cfg, new[] { p }, state);
             Assert.Equal(2, decoys.Count);
             Assert.Empty(realFiles);
         }
@@ -99,7 +99,7 @@ namespace Fabx.Core.Tests
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             Assert.Empty(DecoyPlanter.Plant(cfg, new[] { p }, state, Now).Skipped);
-            var (decoys, _) = Fabx.Core.Engine.FabxEngine.ResolveDecoys(cfg, new[] { p }, state);
+            var (decoys, _) = Fabx.Core.Engine.DecoyKeeper.ResolveDecoys(cfg, new[] { p }, state);
             sw.Stop();
             Assert.Equal(new[] { decoy }, decoys.Keys);
             Assert.Equal(0, breaks);

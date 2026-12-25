@@ -188,7 +188,7 @@ namespace Fabx.Core.Tests
             var profile = Profiles.NewProfile("ana", @"AppData\Roaming\discord\Local Storage\leveldb\000003.ldb");
             var config = FabxConfig.SafeDefault();
             config.GuardedFiles.Add(new GuardedFileSpec { Path = @"{AppData}\discord\Local Storage\leveldb\*.ldb", Label = "sesión de Discord" });
-            var guarded = FabxEngine.ResolveGuarded(config, new[] { profile }, Array.Empty<string>());
+            var guarded = GuardedFiles.Resolve(config, new[] { profile }, Array.Empty<string>());
             var folder = Path.Combine(profile.ProfileDir, @"AppData\Roaming\discord\Local Storage\leveldb");
             Assert.NotNull(guarded.Match(Path.Combine(folder, "000003.ldb")));
             Assert.NotNull(guarded.Match(Path.Combine(folder, "000099.ldb")));   // created after start
@@ -223,7 +223,7 @@ namespace Fabx.Core.Tests
             state.Inventory.Add(new CreatedItem { Path = exodus, Sha256 = ProcessIdentity.Sha256Of(exodus) });
             state.Inventory.Add(new CreatedItem { Path = atomic, Sha256 = "00" });   // FABX made it, but it has been replaced since
 
-            var (decoys, realFiles) = FabxEngine.ResolveDecoys(config, new[] { profile }, state);
+            var (decoys, realFiles) = DecoyKeeper.ResolveDecoys(config, new[] { profile }, state);
 
             Assert.Equal(new[] { exodus }, decoys.Keys);
             Assert.Equal("cartera Exodus", decoys[exodus].Label);
@@ -1019,10 +1019,10 @@ namespace Fabx.Core.Tests
             PendingFreeze M(FreezeKind kind, MemberRole role, string image = @"C:\Users\ana\Downloads\x.exe", string? hash = null) =>
                 new() { Kind = kind, Role = role, ImagePath = image, Sha256 = hash ?? sha };
             PendingFreeze Signed(PendingFreeze p) { p.SignatureState = SignatureState.Valid; p.Signer = "Python Software Foundation"; return p; }
-            string Why(params PendingFreeze[] group) { var c = FabxEngine.ChooseFile(config, group); Assert.Null(c.File); return c.WhyNot!.Es; }
+            string Why(params PendingFreeze[] group) { var c = GroupDecisions.ChooseFile(config, group); Assert.Null(c.File); return c.WhyNot!.Es; }
 
-            Assert.Equal(MemberRole.Culprit, FabxEngine.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit), M(FreezeKind.Decoy, MemberRole.Child) })!.Role);
-            Assert.Equal(MemberRole.Launcher, FabxEngine.FileToQuarantine(config, new[] { M(FreezeKind.BrowserDebug, MemberRole.Culprit), M(FreezeKind.BrowserDebug, MemberRole.Launcher) })!.Role);
+            Assert.Equal(MemberRole.Culprit, GroupDecisions.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit), M(FreezeKind.Decoy, MemberRole.Child) })!.Role);
+            Assert.Equal(MemberRole.Launcher, GroupDecisions.FileToQuarantine(config, new[] { M(FreezeKind.BrowserDebug, MemberRole.Culprit), M(FreezeKind.BrowserDebug, MemberRole.Launcher) })!.Role);
             Assert.Contains("no mueve archivos", Why(M(FreezeKind.AdminRun, MemberRole.Culprit)));
             Assert.Contains("no mueve archivos", Why(M(FreezeKind.QuarantinedChild, MemberRole.Culprit)));
             Assert.Contains("no mueve archivos", Why(M(FreezeKind.Other, MemberRole.Culprit)));
@@ -1037,11 +1037,11 @@ namespace Fabx.Core.Tests
             // A validly signed interpreter is not moved (the threat is its script); an unsigned file with the same name is.
             Assert.Contains("intérprete", Why(Signed(M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\AppData\Local\Programs\Python\python.exe"))));
             Assert.Contains("intérprete", Why(Signed(M(FreezeKind.BrowserDebug, MemberRole.Launcher, image: @"C:\Users\ana\node.exe"))));
-            Assert.NotNull(FabxEngine.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\Downloads\cmd.exe") }));
-            Assert.NotNull(FabxEngine.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\Downloads\powershell.exe") }));
+            Assert.NotNull(GroupDecisions.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\Downloads\cmd.exe") }));
+            Assert.NotNull(GroupDecisions.FileToQuarantine(config, new[] { M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\Downloads\powershell.exe") }));
             var invalid = M(FreezeKind.Decoy, MemberRole.Culprit, image: @"C:\Users\ana\Downloads\rundll32.exe"); invalid.SignatureState = SignatureState.Invalid; invalid.Signer = "X";
-            Assert.NotNull(FabxEngine.FileToQuarantine(config, new[] { invalid }));
-            Assert.Null(FabxEngine.FileToQuarantine(config, Array.Empty<PendingFreeze>()));
+            Assert.NotNull(GroupDecisions.FileToQuarantine(config, new[] { invalid }));
+            Assert.Null(GroupDecisions.FileToQuarantine(config, Array.Empty<PendingFreeze>()));
         }
 
         [Fact] // a stealer named like a script host, unsigned, in a user folder: moved like any culprit
@@ -1228,7 +1228,7 @@ namespace Fabx.Core.Tests
         {
             var (engine, fake) = NewEngine();
             const string path = @"C:\Users\ana\Downloads\x.exe";
-            engine.CurrentState.PendingUnblocks.Add(new PendingUnblock { ApprovalId = FabxEngine.FreezeApprovalId, Path = path });
+            engine.CurrentState.PendingUnblocks.Add(new PendingUnblock { ApprovalId = ThiefNetwork.FreezeApprovalId, Path = path });
             fake.Blocked.Add(path);
             fake.BlockedPathsFail = true;
 
@@ -1285,7 +1285,7 @@ namespace Fabx.Core.Tests
             var status = engine.Status(null);
             var bytes = Fabx.Core.Ipc.Messages.Serialize(new Fabx.Core.Ipc.PipeResponse { Ok = true, Status = status });
             Assert.True(bytes.Length < 700_000, "status is " + bytes.Length + " bytes");
-            Assert.True(status.Frozen.Sum(f => f.Members.Count) <= FabxEngine.MaxStatusTotalMembers);
+            Assert.True(status.Frozen.Sum(f => f.Members.Count) <= StatusReport.MaxStatusTotalMembers);
             Assert.Equal(400, status.Frozen.Count + status.OmittedFrozen);
             Assert.Equal("g399", status.Frozen.Last().Group);   // the oldest groups are the ones left out
         }
@@ -1457,7 +1457,7 @@ namespace Fabx.Core.Tests
             Assert.Equal(2, view.Launcher!.Pid);
             Assert.Equal(1, view.Culprit.Pid);
             Assert.True(view.QuarantinesFile);   // the launcher's file moves for a browser driven through debugging
-            Assert.Equal(Fabx.Core.Engine.FabxEngine.FileToQuarantine(FabxConfig.SafeDefault(), engine.CurrentState.Pending) is not null, view.QuarantinesFile);
+            Assert.Equal(Fabx.Core.Engine.GroupDecisions.FileToQuarantine(FabxConfig.SafeDefault(), engine.CurrentState.Pending) is not null, view.QuarantinesFile);
 
             engine.CurrentState.Pending.Clear();
             engine.CurrentState.Pending.Add(Member(3, MemberRole.Culprit, @"C:\Program Files\Python\python.exe", "Python Software Foundation", FreezeKind.Decoy));
@@ -1795,7 +1795,7 @@ namespace Fabx.Core.Tests
             Assert.Empty(engine.CurrentState.NetworkNotices);   // the notice goes whatever came of the rule
             var pending = Assert.Single(engine.CurrentState.PendingUnblocks);
             Assert.Equal(path, pending.Path);
-            Assert.Equal(FabxEngine.MigrationApprovalId, pending.ApprovalId);
+            Assert.Equal(ThiefNetwork.MigrationApprovalId, pending.ApprovalId);
 
             fake.UnblockWorks = true;
             engine.SelfCheck();

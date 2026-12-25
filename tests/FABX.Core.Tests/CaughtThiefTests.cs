@@ -256,7 +256,7 @@ namespace Fabx.Core.Tests
                 member.NetworkBlocked = true;
                 engine.CurrentState.Pending.Add(member);
                 fake.Blocked.Add(path);
-                engine.CurrentState.PendingUnblocks.Add(new PendingUnblock { ApprovalId = FabxEngine.FreezeApprovalId, Path = path });
+                engine.CurrentState.PendingUnblocks.Add(new PendingUnblock { ApprovalId = ThiefNetwork.FreezeApprovalId, Path = path });
                 engine.SelfCheck();
                 Assert.Empty(fake.Unblocked);
                 Assert.Contains(path, fake.Blocked);

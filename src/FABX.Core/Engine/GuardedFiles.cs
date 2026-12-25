@@ -16,12 +16,16 @@ namespace Fabx.Core.Engine
     {
         private readonly Dictionary<string, GuardedFileSpec> _exact = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<(string Folder, Regex Name, GuardedFileSpec Spec)> _patterns = new();
+        private readonly Dictionary<string, List<GuardedFileSpec>> _byOwner = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Files watched by exact path.</summary>
         public IReadOnlyCollection<string> Paths => _exact.Keys;
 
         /// <summary>The files watched by exact path and their spec (the ones that can be held with an oplock).</summary>
         public IReadOnlyDictionary<string, GuardedFileSpec> Exact => _exact;
+
+        /// <summary>The specs of the files watched by exact path whose application has this exe name (asked at every program start).</summary>
+        public IReadOnlyList<GuardedFileSpec> OwnedBy(string exe) => _byOwner.TryGetValue(exe, out var specs) ? specs : Array.Empty<GuardedFileSpec>();
 
         /// <summary>Folders whose files are all reported to the engine, which then applies the name pattern.</summary>
         public IReadOnlyList<string> Folders => _patterns.Select(p => p.Folder).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -64,6 +68,12 @@ namespace Fabx.Core.Engine
                 foreach (var path in PathPattern.ExpandForAll(spec.Path, profiles))
                     if (!decoys.Contains(path)) result._exact[path] = spec;
             }
+            foreach (var spec in result._exact.Values.Distinct())
+                foreach (var exe in spec.Owners.Select(o => o.ExeName).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!result._byOwner.TryGetValue(exe, out var specs)) result._byOwner[exe] = specs = new List<GuardedFileSpec>();
+                    specs.Add(spec);
+                }
             return result;
         }
     }

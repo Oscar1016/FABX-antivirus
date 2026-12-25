@@ -5,7 +5,6 @@ using System.IO;
 using System.IO.Pipes;
 using System.Runtime.ExceptionServices;
 using System.Security.Principal;
-using System.Text;
 
 namespace Fabx.Core.Ipc
 {

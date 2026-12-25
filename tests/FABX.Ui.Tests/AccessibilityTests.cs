@@ -245,7 +245,9 @@ namespace Fabx.Ui.Tests
             using var form = Alert(t);
             form.SetReport(GalleryTests.Everything);
             ShowOffScreen(form);
-            Assert.False(form.VerticalScroll.Visible || form.HorizontalScroll.Visible, form.ClientSize + " " + form.DisplayRectangle);
+            var frame = SystemInformation.CaptionHeight + 2 * SystemInformation.FixedFrameBorderSize.Height;
+            Assert.InRange(form.Controls[0].Height, 1, env.Area.Height - frame);   // what it says, whatever the size of the screen the test runs on
+            Assert.False(!AtWindowsLimit(form) && (form.VerticalScroll.Visible || form.HorizontalScroll.Visible), form.ClientSize + " " + form.DisplayRectangle);
             Assert.InRange(form.Descendants<FindingsPanel>().Single().Shown().Count, 3, 6);
         });
 

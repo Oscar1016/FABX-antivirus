@@ -313,36 +313,11 @@ namespace Fabx.Ui
             return button;
         }
 
-        /// <summary>While focused: a 2 px ring in the text colour of what surrounds the control.</summary>
-        private void ShowFocus(Control control)
-        {
-            control.GotFocus += (_, _) => control.Invalidate();
-            control.LostFocus += (_, _) => control.Invalidate();
-            control.Paint += (_, e) =>
-            {
-                if (!control.Focused) return;
-                var width = Math.Max(2, Scaled(2));
-                ControlPaint.DrawBorder(e.Graphics, control.ClientRectangle,
-                    Colors.Fore, width, ButtonBorderStyle.Solid, Colors.Fore, width, ButtonBorderStyle.Solid,
-                    Colors.Fore, width, ButtonBorderStyle.Solid, Colors.Fore, width, ButtonBorderStyle.Solid);
-            };
-        }
-
         /// <summary>A text link, always underlined (keyboard and mouse both raise <paramref name="onClick"/>).</summary>
         protected internal LinkLabel MakeLink(string text, Action onClick)
         {
-            var link = new LinkLabel
-            {
-                Text = text,
-                AutoSize = true,
-                LinkBehavior = LinkBehavior.AlwaysUnderline,
-                BackColor = Color.Transparent,
-                Padding = new Padding(3),
-                Margin = new Padding(0),
-                UseMnemonic = false,
-            };
+            var link = new TextLink(Look) { Text = text };
             Themed(() => link.LinkColor = link.ActiveLinkColor = link.VisitedLinkColor = Colors.Link);
-            ShowFocus(link);
             link.LinkClicked += (_, _) => onClick();
             return link;
         }
@@ -410,7 +385,7 @@ namespace Fabx.Ui
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0),
-                Padding = new Padding(22, 12, 22, 12),
+                Padding = new Padding(left == null ? 22 : 17, 12, 22, 12),   // the text of a link, in line with what is above
             };
             Themed(() => bar.BackColor = Colors.Side);
             bar.Paint += (_, e) =>

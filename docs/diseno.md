@@ -248,6 +248,7 @@ Cómo queda en la bandeja (hecho en el Plan 4): al acabar el aprendizaje, la ban
   - Enter nunca pulsa un botón que deja pasar algo, aunque tenga el foco; Espacio y el ratón, sí.
   - La alarma, la confirmación y los mensajes dicen de qué tratan a un lector de pantalla, y la alarma suena una vez con el sonido de aviso de Windows.
   - Las ventanas crecen con la escala de la pantalla y con el "Tamaño del texto" de Windows, y se desplazan antes que salirse de la pantalla.
+  - El control que tiene el teclado lleva un borde grueso. Como en el resto de Windows, sale en cuanto se usa el teclado, o siempre si el usuario lo tiene así en Windows (0.7.0; antes salía siempre).
   - Con el contraste alto de Windows se usan solo sus colores. En los temas propios, el texto tiene un contraste de 4,5:1 como mínimo, y los bordes y el foco, de 3:1; una prueba lo calcula.
   - Los avisos de error no se cierran solos; los demás, a los 20 s o lo que diga Windows si es más, y nunca con el ratón encima.
 - **Que el aviso se vea** (0.3.0): la ventana de alarma sale siempre delante de las demás y hace parpadear su botón de la barra de tareas (en la 0.2.0 podía quedarse detrás de la ventana que tenía el foco, como la del instalador de Radmin). Lo que congela FABX en la sesión 0 (servicios, acciones de un instalador que corren como SYSTEM) sale en la bandeja de todos los usuarios con sesión, porque la sesión 0 no tiene bandeja.

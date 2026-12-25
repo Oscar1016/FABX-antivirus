@@ -6,7 +6,8 @@ namespace Fabx.Ui
 {
     /// <summary>
     /// A flat button with Windows 11's small rounded corners. Its colours are those of the control (<see cref="Control.BackColor"/>,
-    /// <see cref="Control.ForeColor"/>, <see cref="FlatButtonAppearance.BorderColor"/>); the focus is a 2 px ring in the text colour.
+    /// <see cref="Control.ForeColor"/>, <see cref="FlatButtonAppearance.BorderColor"/>). The focus is a 2 px ring in the text colour, shown as everywhere in Windows: once the
+    /// keyboard is used, or always if the user asked for it.
     /// </summary>
     internal sealed class FlatButton : Button
     {
@@ -62,7 +63,7 @@ namespace Fabx.Ui
             using (var path = Draw.RoundRect(box, radius))
             using (var fill = new SolidBrush(back)) g.FillPath(fill, path);
             if (Border > 0) Draw.Outline(g, box, radius, Enabled ? FlatAppearance.BorderColor : theme.IsHighContrast ? theme.Disabled : theme.Border, Border);
-            if (Focused)
+            if (Focused && ShowFocusCues)
             {
                 var ring = Math.Max(2, _look.Px(2));
                 Draw.Outline(g, box, radius, theme.Fore, ring);
@@ -105,6 +106,34 @@ namespace Fabx.Ui
         }
 
         protected override void OnPaint(PaintEventArgs e) => Draw.Wrapped(e.Graphics, Text, Font, ClientRectangle, ForeColor);
+    }
+
+    /// <summary>A link with the same focus ring as the buttons.</summary>
+    internal sealed class TextLink : LinkLabel
+    {
+        private readonly Look _look;
+
+        public TextLink(Look look)
+        {
+            _look = look;
+            LinkBehavior = LinkBehavior.AlwaysUnderline;
+            BackColor = Color.Transparent;
+            Padding = new Padding(3);
+            Margin = new Padding(0);
+            UseMnemonic = false;
+            AutoSize = true;
+        }
+
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (!Focused || !ShowFocusCues) return;
+            Draw.Smooth(e.Graphics);
+            Draw.Outline(e.Graphics, ClientRectangle, 1, _look.Theme.Fore, Math.Max(2, _look.Px(2)));
+        }
     }
 
     /// <summary>A page in the main window's menu: a radio button, so that screen readers and the arrow keys know it is one of several.</summary>
@@ -154,15 +183,17 @@ namespace Fabx.Ui
             var g = e.Graphics;
             var theme = _look.Theme;
             g.Clear(_over && !Checked && !theme.IsHighContrast ? Draw.Blend(ForeColor, BackColor, 0.05) : BackColor);
-            if (Checked)
-                using (var bar = new SolidBrush(theme.IsHighContrast ? theme.SelectedFore : theme.Accent))
+            if (Checked && !theme.IsHighContrast)   // there, the whole row has the colour of what is selected
+                using (var bar = new SolidBrush(theme.Accent))
                     g.FillRectangle(bar, 0, 0, _look.Px(3), Height);
             var left = _look.Px(15);
             if (_look.Icons != null)
                 Draw.Line(g, _icon, _look.Icons, new Rectangle(left, 0, _look.Px(20), Height), ForeColor, TextFormatFlags.Left | TextFormatFlags.NoClipping);
             left += IconRoom;
             Draw.Line(g, Text, Checked ? _look.Strong : _look.Text, new Rectangle(left, 0, Width - left, Height), ForeColor);
-            if (Focused) Draw.Outline(g, ClientRectangle, 1, theme.IsHighContrast ? ForeColor : theme.Fore, Math.Max(2, _look.Px(2)));
+            if (!Focused || !ShowFocusCues) return;
+            Draw.Smooth(g);
+            Draw.Outline(g, ClientRectangle, 1, theme.IsHighContrast ? ForeColor : theme.Fore, Math.Max(2, _look.Px(2)));
         }
     }
 
@@ -184,11 +215,13 @@ namespace Fabx.Ui
         }
 
         private int Box => _look.Px(18);
+        /// <summary>The room at the left of the box for the focus ring.</summary>
+        public int RingRoom => _look.Px(4);
 
         public override Size GetPreferredSize(Size proposedSize)
         {
             var text = Draw.Measure(Text, Font);
-            return new Size(_look.Px(4) + Box + _look.Px(10) + text.Width + _look.Px(6), Math.Max(Box, text.Height) + _look.Px(8));
+            return new Size(RingRoom + Box + _look.Px(10) + text.Width + _look.Px(6), Math.Max(Box, text.Height) + _look.Px(8));
         }
 
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
@@ -202,7 +235,7 @@ namespace Fabx.Ui
             var theme = _look.Theme;
             g.Clear(Draw.Behind(this));
             Draw.Smooth(g);
-            var box = new Rectangle(_look.Px(4), (Height - Box) / 2, Box, Box);
+            var box = new Rectangle(RingRoom, (Height - Box) / 2, Box, Box);
             var radius = _look.Px(3);
             if (Checked)
             {
@@ -213,7 +246,7 @@ namespace Fabx.Ui
             else Draw.Outline(g, box, radius, Enabled ? theme.ControlBorder : theme.Disabled, Math.Max(1, _look.Px(1)));
             var left = box.Right + _look.Px(10);
             Draw.Line(g, Text, Font, new Rectangle(left, 0, Width - left, Height), Enabled ? ForeColor : theme.Disabled);
-            if (Focused) Draw.Outline(g, ClientRectangle, radius, theme.Fore, Math.Max(2, _look.Px(2)));
+            if (Focused && ShowFocusCues) Draw.Outline(g, ClientRectangle, radius, theme.Fore, Math.Max(2, _look.Px(2)));
         }
     }
 }

@@ -84,9 +84,14 @@ namespace Fabx.Ui
                 {
                     top += Look.Px(part.Gap);
                     var height = HeightAt(part.Control, width);
-                    // A check box is as wide as what it says (its focus ring goes around it); the rest, as the page.
-                    var own = part.Control is CheckBox ? Math.Min(width, part.Control.GetPreferredSize(Size.Empty).Width) : width;
-                    part.Control.SetBounds(around.Left, top, own, height);
+                    // What is seen is in line with the rest: the room that a check box and a link keep for their focus ring sticks out.
+                    var (left, own) = part.Control switch
+                    {
+                        FlatCheckBox box => (around.Left - box.RingRoom, Math.Min(width, box.GetPreferredSize(Size.Empty).Width)),
+                        HeadingRow => (around.Left, width + Look.Px(6)),
+                        _ => (around.Left, width),
+                    };
+                    part.Control.SetBounds(left, top, own, height);
                     top += height;
                 }
             }

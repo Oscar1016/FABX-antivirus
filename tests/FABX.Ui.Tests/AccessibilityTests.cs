@@ -19,6 +19,10 @@ namespace Fabx.Ui.Tests
         private const int WmKeyDown = 0x0100;
         private const int WmKeyUp = 0x0101;
         private const int WmSettingChange = 0x001A;
+        private const int WmChangeUiState = 0x0127;
+
+        /// <summary>What Windows does with a window the first time the keyboard is used in it: from then on the focus shows.</summary>
+        private static void KeyboardInUse(Form form) => SendMessage(form.Handle, WmChangeUiState, (IntPtr)((1 << 16) | 2), IntPtr.Zero);   // UISF_HIDEFOCUS, UIS_CLEAR
 
         [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
 
@@ -456,6 +460,7 @@ namespace Fabx.Ui.Tests
                 foreach (var form in forms)
                 {
                     ShowOffScreen(form);
+                    KeyboardInUse(form);
                     foreach (var control in form.Descendants<Control>().Where(c => c is ButtonBase or LinkLabel && c.Visible && c.CanSelect).ToList())
                     {
                         FocusOn(form, control);

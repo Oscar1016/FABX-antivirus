@@ -42,12 +42,16 @@ namespace Fabx.Ui
         /// <summary>Wraps between words and, when one word (a path, a hash) is wider than the room, inside it: nothing is cut.</summary>
         private const TextFormatFlags Wrap = Plain | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
 
+        // Without a device to measure on, TextRenderer forgets NoPadding and every text comes out some pixels wider than it is drawn.
+        [ThreadStatic] private static Graphics? _device;
+        private static Graphics Device => _device ??= Graphics.FromHwnd(IntPtr.Zero);
+
         public static Size Measure(string text, Font font) =>
-            TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue), Plain | TextFormatFlags.SingleLine);
+            TextRenderer.MeasureText(Device, text, font, new Size(int.MaxValue, int.MaxValue), Plain | TextFormatFlags.SingleLine);
 
         /// <summary>The height of the text wrapped at this width.</summary>
         public static int Height(string text, Font font, int width) =>
-            Math.Max(font.Height, TextRenderer.MeasureText(text, font, new Size(Math.Max(10, width), int.MaxValue), Wrap).Height);
+            Math.Max(font.Height, TextRenderer.MeasureText(Device, text, font, new Size(Math.Max(10, width), int.MaxValue), Wrap).Height);
 
         public static void Wrapped(Graphics g, string text, Font font, Rectangle area, Color color, bool right = false) =>
             TextRenderer.DrawText(g, text, font, area, color, Wrap | (right ? TextFormatFlags.Right : TextFormatFlags.Left));

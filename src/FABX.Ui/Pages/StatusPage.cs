@@ -103,7 +103,7 @@ namespace Fabx.Ui
                 var (width, headline, detail) = (TextWidth(Width), HeadlineHeight(Width), DetailHeight(Width));
                 var top = Math.Max(0, (Height - headline - detail) / 2);
                 _headline.SetBounds(TextLeft, top, width, headline);
-                _detail.SetBounds(TextLeft + Look.Px(1), top + headline, width, detail);
+                _detail.SetBounds(TextLeft, top + headline, width, detail);
                 _action.Location = new Point(Width - _action.PreferredSize.Width, (Height - _action.PreferredSize.Height) / 2);
                 base.OnLayout(levent);
             }

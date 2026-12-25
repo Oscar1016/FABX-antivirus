@@ -46,7 +46,7 @@ namespace Fabx.Ui
             StartPosition = FormStartPosition.CenterScreen;
             AutoScroll = true;
             ClientSize = new Size(880, 580);
-            MinimumSize = new Size(700, 420);
+            MinimumSize = new Size(640, 420);
 
             _status = new StatusPage(this, () => ShowPage(MainPage.History));
 
@@ -80,7 +80,8 @@ namespace Fabx.Ui
             _menu.Width = _menu.GetPreferredSize(Size.Empty).Width;
             MinimumSize = new Size(Math.Min(minimum.Width, area.Width), Math.Min(minimum.Height, area.Height));
             Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
-            AutoScrollMinSize = minimum - SizeFromClientSize(Size.Empty);
+            // Low, the pages and the lists scroll by themselves: only what the menu needs is kept.
+            AutoScrollMinSize = new Size((minimum - SizeFromClientSize(Size.Empty)).Width, Scaled(300));
         }
 
         /// <summary>The page shown.</summary>
